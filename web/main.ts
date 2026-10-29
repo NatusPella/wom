@@ -15,6 +15,7 @@ const world = new VoxelWorld(1234);
 await world.load();
 (window as any).__wom = { frames: 0, renderables: 0 };
 (window as any).__wom.world = world;
+(window as any).__wom.pos = () => ({ x: px, y: py, z: pz });
 console.info('wom: loop gestart, renderables =', world.renderables().length);
 
 const input = new InputState({
@@ -27,6 +28,9 @@ const input = new InputState({
 // first-person camera state (y is up)
 let px = 12, py = 7, pz = 12;
 let yaw = 0, pitch = -0.15;
+const EYE = 1.6;
+let vy = 0;
+let onGround = false;
 
 function keyName(e: KeyboardEvent): string {
   return e.key.length === 1 ? e.key.toLowerCase() : e.key;
@@ -70,6 +74,21 @@ const engine = new Engine({ fixedDt: 1 / 30, maxSteps: 5 }, {
     const sin = Math.sin(yaw), cos = Math.cos(yaw);
     px += (-sin * fwd + cos * strafe) * SPEED * dt;
     pz += (-cos * fwd - sin * strafe) * SPEED * dt;
+
+    // gravity + simple vertical collision (feet = eye - EYE)
+    vy -= 20 * dt;
+    py += vy * dt;
+    const bx = Math.floor(px), bz = Math.floor(pz);
+    const belowY = Math.floor(py - EYE - 0.01);
+    if (world.isSolidAt(bx, belowY, bz)) {
+      py = belowY + 1 + EYE;
+      vy = 0;
+      onGround = true;
+    } else {
+      onGround = false;
+    }
+    if (onGround && input.isDown('jump')) vy = 8;
+
     world.update(dt, { x: px, y: py, z: pz });
   },
   render(_alpha) {
