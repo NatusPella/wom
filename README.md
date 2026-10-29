@@ -1,0 +1,57 @@
+# World of Macedonia (reborn)
+
+Voxel survival-sandbox met utility-AI-natuur, browser-first, herbouwd als drie
+losse repo's die samen één spel vormen. De kern is een **wereld-agnostische
+runtime** die later ook GDE Groningen draagt, en een **sync-kernel** voor
+"Samen spelen" (P2P, maximaal 16 spelers).
+
+## Wat dit is
+
+- **World of Macedonia** — de game: voxel-chunks, survival en utility-AI-natuur.
+- **engine** — de wereld-agnostische runtime (lus, scene, camera, input,
+  save/migratie, audio, quality, spatial grid, workers, a11y, dev-tools).
+- **net** — de sync-kernel (transport, protocol, interp, klok, session).
+
+Deze repo (`wom`) is de **contract-repo / bron van waarheid voor de naad**: hier
+liggen de TypeScript-contracten en de canonieke spec, niet de implementaties.
+
+## Drie-repo-splitsing
+
+| Repo | Verantwoordelijkheid | Definieert |
+| --- | --- | --- |
+| `engine` | wereld-agnostische runtime | `WorldProvider` |
+| `net` | sync-kernel: transport, protocol, interp, klok, session | `Transport`, `Sim` |
+| `world-of-macedonia` | game: voxel-chunks, survival, utility-AI-natuur | implementeert `Sim` én `WorldProvider` |
+| `gde-groningen` (later) | game: OSM-stad, voertuigen, verhaal | implementeert `Sim` én `WorldProvider` |
+
+De afhankelijkheid loopt maar één kant op: de game hangt af van `engine` en
+`net`; `engine` en `net` weten niets van een specifieke game.
+
+## De naad
+
+Drie contracten leggen de grens vast (zie `contracts/`):
+
+1. `Transport` (`net`) — één verbinding (`send`, `onmessage`, `isOpen`, `close`,
+   `onstate`); de enige netwerkafhankelijkheid van de kernel.
+2. `Sim` (`net` definieert, game implementeert) — de deterministische wereld
+   (`applyInput`, `step`, `snapshot`, `fullState`, `serialize`, `deserialize`).
+3. `WorldProvider` (`engine` definieert, game implementeert) — de wereld als
+   renderbare bron (`load`, `update`, `renderables`, `raycast`, `dispose`).
+
+Eén sim, drie modi: solo, Samen spelen (host + gasten, max 16) en dedicated
+server. Dat is een deployment-modus, geen keuze in de kernel.
+
+## Methode
+
+We werken met **specsmd en de FIRE-methode: bord eerst**. Elk werk hoort bij een
+GitHub-issue; één work item = één run = één branch/worktree. De spec-bestanden
+zijn het *hoe*, de GitHub-issues het *wat*.
+
+## Waar het staat
+
+- **Constitution / werkwijze**: `AGENTS.md` (wint bij twijfel boven alle specs).
+- **Naad-spec**: `.specs-fire/standards/system-architecture.md`.
+- **Besluit over de grens runtime vs wereld**:
+  `.specs-fire/standards/adr/0001-de-naad-runtime-vs-wereld.md`.
+- **Uitvoerbare contracten**: `contracts/` (TypeScript; `npm run check` = `tsc --noEmit`).
+- **Epics**: `epics/` — één GitHub-issue-body per epic.
