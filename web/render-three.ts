@@ -13,6 +13,10 @@ import type { GeometryData, Renderable, V3 } from '../contracts/world-provider.t
 export interface RenderBackend {
   mount(canvas: HTMLCanvasElement): void;
   setCamera(pos: V3, yaw: number, pitch: number, fov?: number): void;
+  /** Fixed isometric orthographic view (SimCity-2000 style). */
+  setIsoCamera(center: V3, zoom: number): void;
+  /** A world-space ray through a canvas-local screen pixel. */
+  pickRay(screenX: number, screenY: number): { origin: V3; direction: V3 } | null;
   render(renderables: ReadonlyArray<Renderable>): void;
   resize(w: number, h: number): void;
 }
@@ -71,6 +75,11 @@ export function createRenderBackend(): RenderBackend {
   let renderer: THREE.WebGLRenderer | null = null;
   let scene: THREE.Scene | null = null;
   let camera: THREE.PerspectiveCamera | null = null;
+  let isoCamera: THREE.OrthographicCamera | null = null;
+  let isoActive = false;
+  let lastIso: { center: V3; zoom: number } | null = null;
+  let lastW = 1;
+  let lastH = 1;
 
   const materials = new Map<string, THREE.Material>();
   const entries = new Map<number, MeshEntry>();
@@ -91,6 +100,8 @@ export function createRenderBackend(): RenderBackend {
   }
 
   function applyResize(w: number, h: number): void {
+    lastW = w;
+    lastH = h;
     if (!renderer || !camera) {
       pendingSize = { w, h };
       return;
@@ -99,9 +110,30 @@ export function createRenderBackend(): RenderBackend {
     // A zero-height canvas would make the aspect NaN; keep the last usable one.
     camera.aspect = h > 0 ? w / h : 1;
     camera.updateProjectionMatrix();
+    if (lastIso) applyIso(lastIso.center, lastIso.zoom);
+  }
+
+  /** Fixed isometric orthographic view: camera at center + (d,d,d), looking in. */
+  function applyIso(center: V3, zoom: number): void {
+    lastIso = { center, zoom };
+    isoActive = true;
+    if (!renderer) return;
+    if (!isoCamera) isoCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 2000);
+    const aspect = lastH > 0 ? lastW / lastH : 1;
+    const halfH = zoom;
+    const halfW = halfH * aspect;
+    isoCamera.left = -halfW;
+    isoCamera.right = halfW;
+    isoCamera.top = halfH;
+    isoCamera.bottom = -halfH;
+    const d = 300;
+    isoCamera.position.set(center.x + d, center.y + d, center.z + d);
+    isoCamera.lookAt(center.x, center.y, center.z);
+    isoCamera.updateProjectionMatrix();
   }
 
   function applyCamera(pos: V3, yaw: number, pitch: number, fov: number): void {
+    isoActive = false;
     if (!camera) {
       pendingCamera = { pos, yaw, pitch, fov };
       return;
@@ -150,6 +182,21 @@ export function createRenderBackend(): RenderBackend {
 
     setCamera(pos: V3, yaw: number, pitch: number, fov: number = 60): void {
       applyCamera(pos, yaw, pitch, fov);
+    },
+
+    setIsoCamera(center: V3, zoom: number): void {
+      applyIso(center, zoom);
+    },
+
+    pickRay(screenX: number, screenY: number): { origin: V3; direction: V3 } | null {
+      const cam = isoActive && isoCamera ? isoCamera : camera;
+      if (!cam) return null;
+      const ndcX = (screenX / lastW) * 2 - 1;
+      const ndcY = -(screenY / lastH) * 2 + 1;
+      const near = new THREE.Vector3(ndcX, ndcY, -1).unproject(cam);
+      const far = new THREE.Vector3(ndcX, ndcY, 1).unproject(cam);
+      const dir = far.sub(near).normalize();
+      return { origin: { x: near.x, y: near.y, z: near.z }, direction: { x: dir.x, y: dir.y, z: dir.z } };
     },
 
     render(renderables: ReadonlyArray<Renderable>): void {
@@ -211,7 +258,7 @@ export function createRenderBackend(): RenderBackend {
         entries.delete(id);
       }
 
-      renderer.render(scene, camera);
+      renderer.render(scene, isoActive && isoCamera ? isoCamera : camera);
     },
 
     resize(w: number, h: number): void {

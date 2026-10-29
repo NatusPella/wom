@@ -147,10 +147,10 @@ function valueNoise(x: number, z: number, seed: number): number {
  * Built from seeded value noise plus a slow sine, never from Math.random.
  */
 export function terrainHeightAt(bx: number, bz: number, seed: number): number {
-  const broad = valueNoise(bx / 9, bz / 9, seed);
-  const detail = valueNoise(bx / 3.5, bz / 3.5, seed + 101);
-  const wave = Math.sin((bx + bz) * 0.22 + (seed % 360) * (Math.PI / 180)) * 0.5;
-  const height = 2 + broad * 3.6 + detail * 1.4 + wave;
+  const broad = valueNoise(bx / 14, bz / 14, seed);
+  const detail = valueNoise(bx / 5, bz / 5, seed + 101);
+  const wave = Math.sin((bx + bz) * 0.18 + (seed % 360) * (Math.PI / 180)) * 0.4;
+  const height = 1.4 + broad * 2.0 + detail * 0.7 + wave;
   return Math.max(1, Math.floor(height));
 }
 
@@ -202,6 +202,7 @@ export function buildGeometry(grid: VoxelGrid): GeometryData {
   const positions = new Float32Array(vertexCount * 3);
   const normals = new Float32Array(vertexCount * 3);
   const uvs = new Float32Array(vertexCount * 2);
+  const colors = new Float32Array(vertexCount * 3);
   const indices = new Uint32Array(faceCount * 6);
 
   let vertex = 0;
@@ -214,6 +215,21 @@ export function buildGeometry(grid: VoxelGrid): GeometryData {
           if (isSolid(grid, bx + face.offset[0], by + face.offset[1], bz + face.offset[2])) {
             continue;
           }
+
+          // Tycoon palette: grass on top, dirt on the cliffs, plus a subtle
+          // per-column tint so the terraces do not read as flat Minecraft cubes.
+          const tint = (((bx * 7 + bz * 13) % 5) - 2) * 0.012;
+          let r: number;
+          let g: number;
+          let b: number;
+          if (face.normal[1] > 0) {
+            r = 0.34 + tint; g = 0.62 + tint; b = 0.26 + tint;
+          } else if (face.normal[1] < 0) {
+            r = 0.18; g = 0.16; b = 0.13;
+          } else {
+            r = 0.44 + tint; g = 0.35 + tint; b = 0.23 + tint;
+          }
+
           const base = vertex;
           for (let corner = 0; corner < 4; corner++) {
             const [ox, oy, oz] = face.corners[corner];
@@ -225,6 +241,9 @@ export function buildGeometry(grid: VoxelGrid): GeometryData {
             normals[vertex * 3 + 2] = face.normal[2];
             uvs[vertex * 2] = QUAD_UVS[corner][0];
             uvs[vertex * 2 + 1] = QUAD_UVS[corner][1];
+            colors[vertex * 3] = r;
+            colors[vertex * 3 + 1] = g;
+            colors[vertex * 3 + 2] = b;
             vertex++;
           }
 
@@ -239,5 +258,5 @@ export function buildGeometry(grid: VoxelGrid): GeometryData {
     }
   }
 
-  return { positions, normals, uvs, indices };
+  return { positions, normals, uvs, indices, colors };
 }
