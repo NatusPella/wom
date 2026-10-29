@@ -41,20 +41,20 @@ check(seqDiff(65535, 0) === -1, 'seqDiff(65535,0) = -1');
     const f = decode(bytes);
     if (!f) return;
     if (f.type === MsgType.ACK) a.onAck(f.ack);
-    else if (f.type === MsgType.RELIABLE) link.a.send(a.receive(f.seq, f.payload, () => {}));
+    else if (f.type === MsgType.RELIABLE) link.a.send(a.receive(f.seq, f.ack, f.payload, () => {}));
   };
   link.b.onmessage = (bytes) => {
     const f = decode(bytes);
     if (!f) return;
     if (f.type === MsgType.ACK) b.onAck(f.ack);
-    else if (f.type === MsgType.RELIABLE) link.b.send(b.receive(f.seq, f.payload, (body) => delivered.push(body[0])));
+    else if (f.type === MsgType.RELIABLE) link.b.send(b.receive(f.seq, f.ack, f.payload, (body) => delivered.push(body[0])));
   };
 
   const N = 100;
-  for (let i = 0; i < N; i++) link.a.send(a.queue(new Uint8Array([i])));
-
   const rto = 0.05;
   let now = 0;
+  for (let i = 0; i < N; i++) link.a.send(a.queue(new Uint8Array([i]), now));
+
   for (let s = 0; s < 4000; s++) {
     now += 0.01;
     for (const f of a.tick(now, rto)) link.a.send(f);
