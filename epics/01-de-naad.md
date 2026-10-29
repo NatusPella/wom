@@ -28,9 +28,10 @@ en `net` weten niets van een specifieke game.
 - `contracts/world-provider.ts` — `WorldProvider` + hulptypes `V3`, `Renderable`,
   `RaycastHit`. De wereld als renderbare bron: `load`, `update` (streamen),
   `renderables`, `raycast`, `dispose`.
-- `contracts/sim.ts` — `Sim<Input, Snapshot, FullState>`. De deterministische
-  wereld: `seed`, `applyInput(slot, input)`, `step(dt)`, `snapshot`, `fullState`,
-  `serialize`, `deserialize`. Headless: geen DOM/THREE/klok.
+- `contracts/sim.ts` — `Sim`. De deterministische wereld als bytes: `seed`,
+  `applyInput(slot, bytes)`, `step(dt)`, `snapshot` (delta, best-effort),
+  `serialize`/`deserialize` (volledige toestand: save én resync/join). Headless:
+  geen DOM/THREE/klok.
 - `contracts/transport.ts` — `Transport` + `TransportState` + `TransportListener`.
   Eén verbinding: `send`, `onmessage`, `isOpen`, `close`, `onstate`; plus de
   host-kant die gasten als eigen transports accepteert.

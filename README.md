@@ -31,10 +31,11 @@ De afhankelijkheid loopt maar één kant op: de game hangt af van `engine` en
 
 Drie contracten leggen de grens vast (zie `contracts/`):
 
-1. `Transport` (`net`) — één verbinding (`send`, `onmessage`, `isOpen`, `close`,
-   `onstate`); de enige netwerkafhankelijkheid van de kernel.
+1. `Transport` (`net`) — één onbetrouwbare, ongeordende verbinding (`send`,
+   `onmessage`, `isOpen`, `close`, `onstate`), plus `TransportListener` voor de
+   host-kant; de enige netwerkafhankelijkheid van de kernel.
 2. `Sim` (`net` definieert, game implementeert) — de deterministische wereld
-   (`applyInput`, `step`, `snapshot`, `fullState`, `serialize`, `deserialize`).
+   als bytes (`applyInput`, `step`, `snapshot`, `serialize`, `deserialize`).
 3. `WorldProvider` (`engine` definieert, game implementeert) — de wereld als
    renderbare bron (`load`, `update`, `renderables`, `raycast`, `dispose`).
 

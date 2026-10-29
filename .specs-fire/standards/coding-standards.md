@@ -53,7 +53,7 @@ De naad is bepalend: de sim en de net-kernel zijn **puur**.
 - **Glue**: DOM/THREE/klok hoort in de render- en net-laag, niet in de sim.
 
 Concreet uit de contracten: `Sim` is headless (`applyInput`, `step`, `snapshot`,
-`fullState`, `serialize`, `deserialize`, een readonly `seed`) en mag niets
+`serialize`, `deserialize`, een `seed` die `deserialize` herstelt) en mag niets
 aanraken wat niet deterministisch is. Alles wat niet deterministisch is, hoort
 in de render- of net-laag.
 
@@ -75,8 +75,8 @@ in de render- of net-laag.
 
 ## Import-graaf
 
-- **De import-graaf is acyclisch; import-cyclus = 0.** Er is een check die dit
-  bewaakt en bij 0 blijft.
+- **De import-graaf is acyclisch; import-cyclus = 0.** De engine-repo bouwt de
+  check die dit bewaakt (die komt mee met de eerste net-kernel/runtime-code).
 - Breek een cyclus met een bladmodule, een query-facade of een hook die de
   andere kant registreert — nooit met een `import()` die de cyclus verbergt
   zonder reden.

@@ -2,6 +2,10 @@
 // the world itself. The runtime only knows this interface: load, stream
 // around the camera, hand out renderables and forward raycasts. GDE
 // implements it with an OSM city; WoM with voxel chunks.
+//
+// Renderables carry plain geometry data, never GPU objects: the engine builds
+// the GPU/THREE object from GeometryData. The game never imports THREE (the
+// engine owns rendering).
 
 export interface V3 {
   x: number;
@@ -9,13 +13,23 @@ export interface V3 {
   z: number;
 }
 
-/** A mesh (or merged batch) the renderer must draw this frame. */
+export interface GeometryData {
+  positions: Float32Array;
+  normals: Float32Array;
+  uvs: Float32Array;
+  indices: Uint32Array | Uint16Array;
+}
+
 export interface Renderable {
   readonly id: number;
   /** Current LOD level (0 = full detail, higher = coarser). */
   readonly lod: number;
-  /** Geometry handle owned by the renderer (THREE object in practice). */
-  readonly object: unknown;
+  /** Geometry as plain typed arrays (references, stable until next update). */
+  readonly geometry: GeometryData;
+  /** Material key the engine resolves to a material (color/texture/opacity). */
+  readonly materialKey: string;
+  /** Local-to-world transform (column-major 4x4); omitted = identity. */
+  readonly matrix?: Float32Array;
 }
 
 export interface RaycastHit {

@@ -34,8 +34,8 @@ bytes en slots.
   transport, plus de handshake die host en gast op één lijn brengt.
 - `interp` — interpolatie over de binnenkomende snapshots (20 Hz), zodat gasten
   een vloeiende toestand zien ondanks jitter/loss.
-- klok-sync — een lichte synchronisatie tussen host- en gast-klok voor de
-  simulatiestap.
+- klok-sync — een lichte synchronisatie tussen host- en gast-klok voor
+  interpolatie (niet voor de sim-stap; die is een vaste stap).
 - Sterntopologie en de grens van 16 slots, afgedwongen in de session-laag.
 
 ## Acceptatiecriteria

@@ -81,7 +81,7 @@ reproduceerbaar is.
 
 Een test bewijst gedrag, geen implementatie. Concreet:
 
-- **Sim**: zelfde `seed` + zelfde inputs = zelfde `snapshot`/`fullState`
+- **Sim**: zelfde `seed` + zelfde inputs = zelfde `snapshot`/`serialize`
   (determinisme); `serialize`→`deserialize` is identiek aan de bron.
 - **Transport-kernel**: berichten komen aan ondanks loss/latency; volgorde en
   `onstate` kloppen; een gast die wegvalt kan zijn token terugkrijgen.

@@ -83,7 +83,7 @@ in dezelfde commit als de code die hem volgt.
 - De volledige suite draait de coördinator, niet de agent. De agent test alleen
   wat bij zijn eigen wijziging hoort.
 - Sim-first: een wijziging aan `Sim` of `contracts/sim.ts` krijgt een
-  determinisme-test (zelfde seed en invoer → zelfde snapshot en fullState).
+  determinisme-test (zelfde seed en invoer → zelfde snapshot en serialize).
 - Tests schrijven nooit naar echte opslag of echte netwerkdiensten.
 - Zeg eerlijk wat niet is getest. Alles wat een agent niet in beeld heeft
   gezien, staat als "nog niet bekeken" in het issue.

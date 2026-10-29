@@ -25,14 +25,16 @@ Afhankelijkheid loopt maar één kant op: de game hangt af van `engine` en `net`
 
 ## De naad: drie contracten
 
-1. **`Transport`** (`net`) — één verbinding: `send`, `onmessage`, `isOpen`,
-   `close`, `onstate`. De enige netwerkafhankelijkheid van de kernel; dezelfde
-   kernel draait op memtransport (tests/lokaal), WebRTC (browser), IPC
-   (Electron) en een dedicated server.
+1. **`Transport`** (`net`) — één onbetrouwbare, ongeordende verbinding:
+   `send`, `onmessage`, `isOpen`, `close`, `onstate`; plus `TransportListener`
+   (de host accepteert gasten als eigen transports). De enige netwerk-
+   afhankelijkheid van de kernel; dezelfde kernel draait op memtransport
+   (tests/lokaal), WebRTC (browser), IPC (Electron) en een dedicated server.
 
 2. **`Sim`** (`net` definieert, game implementeert) — de deterministische
-   wereld: `applyInput`, `step`, `snapshot`, `fullState`, `serialize`,
-   `deserialize`. Headless, geen DOM/THREE/klok. Eén sim, drie modi (zie
+   wereld als bytes: `applyInput(slot, bytes)`, `step`, `snapshot` (delta,
+   best-effort), `serialize`/`deserialize` (volledige toestand: save én
+   resync/join). Headless, geen DOM/THREE/klok. Eén sim, drie modi (zie
    onder).
 
 3. **`WorldProvider`** (`engine` definieert, game implementeert) — de wereld
@@ -61,10 +63,10 @@ bouwt eerst de Samen spelen-modus; dedicated server is een later work item.
 
 ```
 gast                       host                         gast
-input  ──Transport──►  sim.applyInput(slot, input)
+input  ──Transport──►  sim.applyInput(slot, bytes)
                        sim.step(dt)  (deterministisch)
 sim.snapshot() ◄──Transport──  (20 Hz, onbetrouwbaar)
-sim.fullState() ◄──Transport──  (late join / resync)
+sim.serialize() ◄──Transport──  (late join / resync, betrouwbaar)
 ```
 
 De host simuleert alles; gasten sturen alleen invoer en ontvangen toestand
