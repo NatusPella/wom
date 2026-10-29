@@ -1,6 +1,6 @@
 # Epic: De naad — WorldProvider + Sim + Transport-contracten
 
-> Epic-issue: TBD. Verwijs op het bord naar `Refs #NNN` zodra het nummer bestaat.
+> Epic-issue: #1
 > Repo: `wom` (de gedeelde contract-repo / bron van waarheid voor de naad).
 
 ## Doel

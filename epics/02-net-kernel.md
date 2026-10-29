@@ -1,6 +1,6 @@
 # Epic: Net-kernel (Samen spelen)
 
-> Epic-issue: TBD. Verwijs op het bord naar `Refs #NNN` zodra het nummer bestaat.
+> Epic-issue: #2
 > Repo: `net`.
 
 ## Doel
