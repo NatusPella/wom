@@ -170,5 +170,15 @@ function removeBox<T>(grid: SpatialGrid<T>, item: T, x: number, y: number, r: nu
   check(left.every((n) => n % 2 === 1), 'alleen de niet-verwijderde items blijven over');
 }
 
+{
+  // update moves an item: remove(old) then insert(new)
+  const grid = new SpatialGrid<string>(10);
+  grid.insert('a', 0, 0, 5, 5);
+  grid.update('a', 0, 0, 5, 5, 50, 50, 55, 55);
+  check(grid.query(0, 0, 4, 4).length === 0, 'update: item weg uit oude cellen');
+  check(grid.query(50, 50, 54, 54).length === 1, 'update: item aanwezig in nieuwe cellen');
+  check(grid.query(-100, -100, 200, 200).length === 1, 'update: item bestaat precies één keer');
+}
+
 console.log(failures === 0 ? 'ALLE TESTS OK' : `${failures} TEST(S) GEFAALD`);
 process.exit(failures === 0 ? 0 : 1);

@@ -150,5 +150,23 @@ function readEnvelope(storage: MemoryStorage, key: string): { version?: unknown;
   check(storage.get('other') === 'keep', 'clear raakt andere keys niet aan');
 }
 
+{
+  // invalid currentVersion throws
+  let threw = false;
+  try { new SaveStore(new MemoryStorage(), KEY, 1.5); } catch { threw = true; }
+  check(threw, 'niet-gehele currentVersion gooit een RangeError');
+  threw = false;
+  try { new SaveStore(new MemoryStorage(), KEY, -1); } catch { threw = true; }
+  check(threw, 'negatieve currentVersion gooit een RangeError');
+}
+{
+  // save(undefined) is normalised to null and stays loadable
+  const storage = new MemoryStorage();
+  const store = new SaveStore(storage, KEY, 1);
+  store.save(undefined);
+  check(store.load() === null, 'save(undefined) laadt als null (geen onleesbare envelope)');
+  check((storage.get(KEY) ?? '').includes('"data"'), 'envelope bevat een data-sleutel');
+}
+
 console.log(failures === 0 ? 'ALLE TESTS OK' : `${failures} TEST(S) GEFAALD`);
 process.exit(failures === 0 ? 0 : 1);

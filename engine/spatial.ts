@@ -63,6 +63,18 @@ export class SpatialGrid<T> {
     }
   }
 
+  // Moves item from old bounds to new bounds. Use this for moving items: calling
+  // insert(new) before remove(old) would delete the item from cells the two
+  // boxes share (the dedupe leaves only one copy there).
+  update(
+    item: T,
+    oldMinX: number, oldMinY: number, oldMaxX: number, oldMaxY: number,
+    newMinX: number, newMinY: number, newMaxX: number, newMaxY: number,
+  ): void {
+    this.remove(item, oldMinX, oldMinY, oldMaxX, oldMaxY);
+    this.insert(item, newMinX, newMinY, newMaxX, newMaxY);
+  }
+
   // All items stored in a cell that overlaps the box, at most once each. This
   // is a superset: the caller still does the exact overlap test.
   query(minX: number, minY: number, maxX: number, maxY: number): T[] {

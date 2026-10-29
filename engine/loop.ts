@@ -17,13 +17,19 @@ export function advanceLoop(
   fixedDt: number,
   maxSteps = 5,
 ): LoopStep {
+  // A non-finite or negative dt must never poison the accumulator.
+  if (!Number.isFinite(dt) || dt < 0) dt = 0;
+  if (!Number.isFinite(fixedDt) || fixedDt <= 0) {
+    return { steps: 0, alpha: 0, accumulator: 0 };
+  }
   let acc = accumulator + dt;
   let steps = 0;
   while (acc >= fixedDt && steps < maxSteps) {
     acc -= fixedDt;
     steps++;
   }
-  // drop the backlog if we hit the cap (avoids the spiral of death)
-  if (steps >= maxSteps && acc >= fixedDt) acc = 0;
-  return { steps, alpha: fixedDt > 0 ? acc / fixedDt : 0, accumulator: acc };
+  // drop the whole-step backlog beyond the cap (spiral of death) but keep the
+  // fractional remainder so the render still interpolates smoothly
+  if (steps >= maxSteps && acc >= fixedDt) acc = acc % fixedDt;
+  return { steps, alpha: acc / fixedDt, accumulator: acc };
 }

@@ -23,6 +23,9 @@ export class SaveStore {
   migrations: Record<number, Migration>;
 
   constructor(storage: Storage, key: string, currentVersion: number, migrations?: Record<number, Migration>) {
+    if (!Number.isInteger(currentVersion) || currentVersion < 0) {
+      throw new RangeError('SaveStore: currentVersion must be a non-negative integer');
+    }
     this.storage = storage;
     this.key = key;
     this.currentVersion = currentVersion;
@@ -30,7 +33,9 @@ export class SaveStore {
   }
 
   save(data: unknown): void {
-    const envelope: SaveEnvelope = { version: this.currentVersion, data: data };
+    // Normalise undefined to null so the envelope always carries a data key
+    // (JSON.stringify would otherwise omit it and load() would reject the save).
+    const envelope: SaveEnvelope = { version: this.currentVersion, data: data === undefined ? null : data };
     this.storage.set(this.key, JSON.stringify(envelope));
   }
 

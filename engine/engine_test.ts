@@ -30,5 +30,14 @@ function check(cond: boolean, msg: string) {
   check(renders === 3 && lastAlpha > 0 && lastAlpha < 1, 'alpha in (0,1) bij een halve step');
 }
 
+{
+  let threw = false;
+  try { new Engine({ fixedDt: 0, maxSteps: 5 }, { step: () => {}, render: () => {} }); } catch { threw = true; }
+  check(threw, 'fixedDt = 0 gooit een RangeError');
+  threw = false;
+  try { new Engine({ fixedDt: 1 / 30, maxSteps: 0 }, { step: () => {}, render: () => {} }); } catch { threw = true; }
+  check(threw, 'maxSteps = 0 gooit een RangeError');
+}
+
 console.log(failures === 0 ? 'ALLE TESTS OK' : `${failures} TEST(S) GEFAALD`);
 process.exit(failures === 0 ? 0 : 1);

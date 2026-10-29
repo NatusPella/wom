@@ -25,6 +25,12 @@ export class Engine {
   private acc = 0;
 
   constructor(cfg: EngineConfig, hooks: EngineHooks) {
+    if (!Number.isFinite(cfg.fixedDt) || cfg.fixedDt <= 0) {
+      throw new RangeError('Engine: fixedDt must be a finite number > 0');
+    }
+    if (!Number.isInteger(cfg.maxSteps) || cfg.maxSteps < 1) {
+      throw new RangeError('Engine: maxSteps must be an integer >= 1');
+    }
     this.cfg = cfg;
     this.hooks = hooks;
   }
