@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "check": "tsc --noEmit",
-    "test": "node net/memtransport_test.ts"
+    "test": "node scripts/test-all.mjs"
   },
   "devDependencies": {
     "@types/node": "^26.6.6",
