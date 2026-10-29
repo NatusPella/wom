@@ -1,36 +1,38 @@
-// Browser bootstrap: create the canvas, the voxel world, the THREE backend and
-// the engine loop; wire input and a first-person camera. This is the glue; the
-// pure engine and the voxel world stay free of DOM/THREE.
+// Browser bootstrap: create the canvas, the Tycoon heightmap world, the THREE
+// backend and the engine loop; wire input, a first-person camera, gravity and
+// terraforming. The pure engine and the terrain world stay free of DOM/THREE.
 import { Engine } from '../engine/engine.ts';
 import { InputState } from '../engine/input.ts';
 import { createRenderBackend } from './render-three.ts';
-import { VoxelWorld } from '../game/world-voxel.ts';
+import { TerrainWorld } from '../game/terrain.ts';
 
 const canvas = document.getElementById('view') as HTMLCanvasElement;
 const backend = createRenderBackend();
 backend.mount(canvas);
 backend.resize(window.innerWidth, window.innerHeight);
 
-const world = new VoxelWorld(1234);
+const world = new TerrainWorld(1234);
 await world.load();
-(window as any).__wom = { frames: 0, renderables: 0 };
-(window as any).__wom.world = world;
-(window as any).__wom.pos = () => ({ x: px, y: py, z: pz });
-console.info('wom: loop gestart, renderables =', world.renderables().length);
 
 const input = new InputState({
   forward: ['w', 'ArrowUp'],
   back: ['s', 'ArrowDown'],
   left: ['a', 'ArrowLeft'],
   right: ['d', 'ArrowRight'],
+  jump: [' '],
 });
 
-// first-person camera state (y is up)
-let px = 12, py = 7, pz = 12;
-let yaw = 0, pitch = -0.15;
+// first-person camera state (y is up); start above the middle of the map
+let px = 48, py = 14, pz = 48;
+let yaw = 0, pitch = -0.2;
 const EYE = 1.6;
 let vy = 0;
 let onGround = false;
+
+(window as any).__wom = { frames: 0, renderables: 0 };
+(window as any).__wom.world = world;
+(window as any).__wom.pos = () => ({ x: px, y: py, z: pz });
+console.info('wom: Tycoon-terrein geladen, renderables =', world.renderables().length);
 
 function keyName(e: KeyboardEvent): string {
   return e.key.length === 1 ? e.key.toLowerCase() : e.key;
@@ -47,6 +49,7 @@ document.addEventListener('mousemove', (e) => {
   }
 });
 
+// terraform instead of Minecraft blocks: right raises, left lowers
 canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 canvas.addEventListener('mousedown', (e) => {
   if (document.pointerLockElement !== canvas) return;
@@ -58,12 +61,9 @@ canvas.addEventListener('mousedown', (e) => {
   };
   const hit = world.raycast(eye, dir);
   if (!hit) return;
-  const t = hit.target as { bx: number; by: number; bz: number };
-  if (e.button === 2) {
-    world.placeBlock(t.bx + Math.round(hit.normal.x), t.by + Math.round(hit.normal.y), t.bz + Math.round(hit.normal.z));
-  } else if (e.button === 0) {
-    world.destroyBlock(t.bx, t.by, t.bz);
-  }
+  const t = hit.target as { x: number; z: number };
+  if (e.button === 2) world.raise(t.x, t.z, 2.5, 0.6);
+  else if (e.button === 0) world.lower(t.x, t.z, 2.5, 0.6);
 });
 
 const SPEED = 6;
@@ -75,13 +75,12 @@ const engine = new Engine({ fixedDt: 1 / 30, maxSteps: 5 }, {
     px += (-sin * fwd + cos * strafe) * SPEED * dt;
     pz += (-cos * fwd - sin * strafe) * SPEED * dt;
 
-    // gravity + simple vertical collision (feet = eye - EYE)
+    // gravity + landing on the smooth heightmap
     vy -= 20 * dt;
     py += vy * dt;
-    const bx = Math.floor(px), bz = Math.floor(pz);
-    const belowY = Math.floor(py - EYE - 0.01);
-    if (world.isSolidAt(bx, belowY, bz)) {
-      py = belowY + 1 + EYE;
+    const ground = world.heightAt(px, pz) + EYE;
+    if (py <= ground) {
+      py = ground;
       vy = 0;
       onGround = true;
     } else {

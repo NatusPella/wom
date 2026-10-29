@@ -35,7 +35,11 @@ const SKY_COLOR = 0x9ed8ff;
  * decides what they look like. Unknown keys fall back to a neutral grey so a new
  * world never renders invisible.
  */
-function createMaterial(key: string): THREE.Material {
+function createMaterial(key: string, vertexColors: boolean): THREE.Material {
+  if (vertexColors && key === 'terrain') {
+    // Painted ground: the world ships per-vertex colours, so the base stays white.
+    return new THREE.MeshLambertMaterial({ color: 0xffffff, vertexColors: true });
+  }
   switch (key) {
     case 'terrain':
       return new THREE.MeshLambertMaterial({ color: 0x5c8a3a });
@@ -57,6 +61,7 @@ function buildGeometry(data: GeometryData): THREE.BufferGeometry {
   geometry.setAttribute('position', new THREE.BufferAttribute(data.positions, 3));
   geometry.setAttribute('normal', new THREE.BufferAttribute(data.normals, 3));
   geometry.setAttribute('uv', new THREE.BufferAttribute(data.uvs, 2));
+  if (data.colors) geometry.setAttribute('color', new THREE.BufferAttribute(data.colors, 3));
   geometry.setIndex(new THREE.BufferAttribute(data.indices, 1));
   geometry.computeBoundingSphere();
   return geometry;
@@ -75,11 +80,12 @@ export function createRenderBackend(): RenderBackend {
   let pendingCamera: { pos: V3; yaw: number; pitch: number; fov: number } | null = null;
   let pendingSize: { w: number; h: number } | null = null;
 
-  function materialFor(key: string): THREE.Material {
-    let material = materials.get(key);
+  function materialFor(key: string, vertexColors: boolean): THREE.Material {
+    const cacheKey = vertexColors ? key + ':vc' : key;
+    let material = materials.get(cacheKey);
     if (!material) {
-      material = createMaterial(key);
-      materials.set(key, material);
+      material = createMaterial(key, vertexColors);
+      materials.set(cacheKey, material);
     }
     return material;
   }
@@ -154,18 +160,20 @@ export function createRenderBackend(): RenderBackend {
 
       for (const renderable of renderables) {
         alive.add(renderable.id);
+        const hasColors = !!renderable.geometry.colors;
+        const cacheKey = hasColors ? renderable.materialKey + ':vc' : renderable.materialKey;
         let entry = entries.get(renderable.id);
 
         if (!entry) {
           const geometry = buildGeometry(renderable.geometry);
-          const mesh = new THREE.Mesh(geometry, materialFor(renderable.materialKey));
+          const mesh = new THREE.Mesh(geometry, materialFor(renderable.materialKey, hasColors));
           mesh.name = `renderable:${renderable.id}`;
           scene.add(mesh);
           entry = {
             mesh,
             geometry,
             source: renderable.geometry,
-            materialKey: renderable.materialKey,
+            materialKey: cacheKey,
           };
           entries.set(renderable.id, entry);
         } else if (entry.source !== renderable.geometry) {
@@ -178,9 +186,9 @@ export function createRenderBackend(): RenderBackend {
           entry.source = renderable.geometry;
         }
 
-        if (entry.materialKey !== renderable.materialKey) {
-          entry.mesh.material = materialFor(renderable.materialKey);
-          entry.materialKey = renderable.materialKey;
+        if (entry.materialKey !== cacheKey) {
+          entry.mesh.material = materialFor(renderable.materialKey, hasColors);
+          entry.materialKey = cacheKey;
         }
 
         // A matrix means the world positions the mesh itself; otherwise the mesh

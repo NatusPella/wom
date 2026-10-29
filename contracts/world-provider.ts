@@ -18,6 +18,8 @@ export interface GeometryData {
   normals: Float32Array;
   uvs: Float32Array;
   indices: Uint32Array | Uint16Array;
+  /** Optional per-vertex RGB (0..1) for painted, Tycoon-style ground. */
+  colors?: Float32Array;
 }
 
 export interface Renderable {

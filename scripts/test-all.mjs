@@ -6,7 +6,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
-const dirs = ['net', 'engine'];
+const dirs = ['net', 'engine', 'game'];
 const files = [];
 for (const d of dirs) {
   let entries = [];
