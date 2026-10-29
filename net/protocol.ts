@@ -1,0 +1,138 @@
+// Reliability, ordering and the handshake on top of the unreliable Transport.
+// The Transport may drop, duplicate or reorder bytes; this layer adds sequence
+// numbers, acks and retransmission so that RELIABLE messages arrive exactly
+// once and in order. Pure: no THREE, no DOM, no wall clock (time comes in via
+// tick/now). The message payload is opaque bytes — the sim owns its own codec.
+
+export const PROTO_VERSION = 1;
+
+export const MsgType = {
+  HELLO: 1,
+  WELCOME: 2,
+  RELIABLE: 3,
+  ACK: 4,
+  PING: 5,
+  PONG: 6,
+} as const;
+export type MsgType = (typeof MsgType)[keyof typeof MsgType];
+
+const HEADER_BYTES = 5; // type(1) + seq(2) + ack(2)
+export const SEQ_MASK = 0xffff;
+
+/** a is newer than b, with 16-bit wraparound. */
+export function seqNewer(a: number, b: number): boolean {
+  const d = (a - b) & SEQ_MASK;
+  return d !== 0 && d < 0x8000;
+}
+
+/** signed (a - b) with 16-bit wraparound, in [-32768, 32767]. */
+export function seqDiff(a: number, b: number): number {
+  let d = (a - b) & SEQ_MASK;
+  if (d >= 0x8000) d -= 0x10000;
+  return d;
+}
+
+export interface Frame {
+  type: MsgType;
+  seq: number;
+  ack: number;
+  payload: Uint8Array;
+}
+
+export function encode(
+  type: MsgType,
+  seq: number,
+  ack: number,
+  payload: Uint8Array = new Uint8Array(0),
+): Uint8Array {
+  const b = new Uint8Array(HEADER_BYTES + payload.length);
+  const v = new DataView(b.buffer);
+  v.setUint8(0, type);
+  v.setUint16(1, seq & SEQ_MASK);
+  v.setUint16(3, ack & SEQ_MASK);
+  b.set(payload, HEADER_BYTES);
+  return b;
+}
+
+export function decode(bytes: Uint8Array): Frame | null {
+  if (!(bytes instanceof Uint8Array) || bytes.length < HEADER_BYTES) return null;
+  const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const type = v.getUint8(0);
+  if (type < MsgType.HELLO || type > MsgType.PONG) return null;
+  return { type: type as MsgType, seq: v.getUint16(1), ack: v.getUint16(3), payload: bytes.slice(HEADER_BYTES) };
+}
+
+/** Reliable layer: in-order, exactly-once delivery over an unreliable link. */
+export class Reliable {
+  private sendSeq = 0;
+  private recvSeq = 0;
+  private pending = new Map<number, { body: Uint8Array; lastSent: number }>();
+  private buffer = new Map<number, Uint8Array>();
+
+  /** Queue a reliable body; returns the frame to emit (with piggybacked ack). */
+  queue(body: Uint8Array): Uint8Array {
+    const seq = this.sendSeq;
+    this.sendSeq = (this.sendSeq + 1) & SEQ_MASK;
+    this.pending.set(seq, { body, lastSent: -Infinity });
+    return encode(MsgType.RELIABLE, seq, this.recvSeq, body);
+  }
+
+  /** Retransmit unacked bodies older than rto. Returns frames to emit. */
+  tick(now: number, rto: number): Uint8Array[] {
+    const out: Uint8Array[] = [];
+    for (const [seq, p] of this.pending) {
+      if (now - p.lastSent >= rto) {
+        p.lastSent = now;
+        out.push(encode(MsgType.RELIABLE, seq, this.recvSeq, p.body));
+      }
+    }
+    return out;
+  }
+
+  /** Process a received RELIABLE frame. Calls deliver() for each newly-delivered
+      in-order body. Returns an ACK frame to send back. */
+  receive(seq: number, body: Uint8Array, deliver: (b: Uint8Array) => void): Uint8Array {
+    if (seq === this.recvSeq || seqNewer(seq, this.recvSeq)) {
+      if (!this.buffer.has(seq)) this.buffer.set(seq, body);
+      while (this.buffer.has(this.recvSeq)) {
+        deliver(this.buffer.get(this.recvSeq)!);
+        this.buffer.delete(this.recvSeq);
+        this.recvSeq = (this.recvSeq + 1) & SEQ_MASK;
+      }
+    }
+    return encode(MsgType.ACK, 0, this.recvSeq);
+  }
+
+  /** Process a received ACK: drop pending bodies with seq strictly older than ack. */
+  onAck(ack: number) {
+    for (const seq of [...this.pending.keys()]) {
+      if (seqNewer(ack, seq)) this.pending.delete(seq);
+    }
+  }
+
+  get pendingCount(): number { return this.pending.size; }
+  get nextRecvSeq(): number { return this.recvSeq; }
+}
+
+// ---- handshake (JSON payloads: small, sent once) ----
+
+export interface HelloInfo { version: number; }
+export interface WelcomeInfo { version: number; slot: number; seed: number; }
+
+const encoder = new TextEncoder();
+const decoder = new TextDecoder();
+
+export function makeHello(info: HelloInfo): Uint8Array {
+  return encode(MsgType.HELLO, 0, 0, encoder.encode(JSON.stringify(info)));
+}
+export function readHello(f: Frame): HelloInfo | null {
+  if (f.type !== MsgType.HELLO) return null;
+  try { return JSON.parse(decoder.decode(f.payload)) as HelloInfo; } catch { return null; }
+}
+export function makeWelcome(info: WelcomeInfo): Uint8Array {
+  return encode(MsgType.WELCOME, 0, 0, encoder.encode(JSON.stringify(info)));
+}
+export function readWelcome(f: Frame): WelcomeInfo | null {
+  if (f.type !== MsgType.WELCOME) return null;
+  try { return JSON.parse(decoder.decode(f.payload)) as WelcomeInfo; } catch { return null; }
+}
