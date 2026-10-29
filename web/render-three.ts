@@ -53,6 +53,7 @@ function createMaterial(key: string, vertexColors: boolean): THREE.Material {
         transparent: true,
         opacity: 0.65,
         depthWrite: false,
+        side: THREE.DoubleSide,
       });
     default:
       return new THREE.MeshLambertMaterial({ color: 0x9a9a9a });

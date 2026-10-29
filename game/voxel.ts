@@ -150,7 +150,7 @@ export function terrainHeightAt(bx: number, bz: number, seed: number): number {
   const broad = valueNoise(bx / 14, bz / 14, seed);
   const detail = valueNoise(bx / 5, bz / 5, seed + 101);
   const wave = Math.sin((bx + bz) * 0.18 + (seed % 360) * (Math.PI / 180)) * 0.4;
-  const height = 1.4 + broad * 2.0 + detail * 0.7 + wave;
+  const height = 0.9 + broad * 2.2 + detail * 0.8 + wave;
   return Math.max(1, Math.floor(height));
 }
 
@@ -259,4 +259,17 @@ export function buildGeometry(grid: VoxelGrid): GeometryData {
   }
 
   return { positions, normals, uvs, indices, colors };
+}
+
+/** Water sits just above the lowest terrain level so low columns become lakes. */
+export const WATER_LEVEL = 1.05;
+
+/** A flat quad at `level` covering the whole grid, used as the water surface. */
+export function buildWaterGeometry(sx: number, sz: number, level: number): GeometryData {
+  return {
+    positions: new Float32Array([0, level, 0, sx, level, 0, sx, level, sz, 0, level, sz]),
+    normals: new Float32Array([0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0]),
+    uvs: new Float32Array([0, 0, 1, 0, 1, 1, 0, 1]),
+    indices: new Uint32Array([0, 1, 2, 0, 2, 3]),
+  };
 }

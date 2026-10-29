@@ -83,7 +83,8 @@ function check(cond: boolean, msg: string) {
 {
   const world = new VoxelWorld(1337);
   const items = world.renderables();
-  check(items.length === 1, 'één renderable');
+  check(items.length === 2, 'twee renderables (terrein + water)');
+  check(items[1].materialKey === 'water', 'tweede renderable is water');
   check(items[0].id === 0 && items[0].lod === 0, 'renderable id 0, lod 0');
   check(items[0].materialKey === 'terrain', 'materialKey is terrain');
   const indices = items[0].geometry.indices;

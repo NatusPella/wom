@@ -15,7 +15,9 @@ import {
   WORLD_SX,
   WORLD_SY,
   WORLD_SZ,
+  WATER_LEVEL,
   buildGeometry,
+  buildWaterGeometry,
   generateTerrain,
   inBounds,
   isSolid,
@@ -55,6 +57,7 @@ export class VoxelWorld implements WorldProvider {
 
   private grid: VoxelGrid;
   private geometry: GeometryData;
+  private water: GeometryData;
   private items: Renderable[];
   private disposed: boolean;
 
@@ -70,7 +73,11 @@ export class VoxelWorld implements WorldProvider {
     this.sz = sz;
     this.grid = generateTerrain(seed, sx, sy, sz);
     this.geometry = buildGeometry(this.grid);
-    this.items = [{ id: 0, lod: 0, geometry: this.geometry, materialKey: 'terrain' }];
+    this.water = buildWaterGeometry(sx, sz, WATER_LEVEL);
+    this.items = [
+      { id: 0, lod: 0, geometry: this.geometry, materialKey: 'terrain' },
+      { id: 1, lod: 0, geometry: this.water, materialKey: 'water' },
+    ];
     this.disposed = false;
   }
 
@@ -210,6 +217,9 @@ export class VoxelWorld implements WorldProvider {
   private rebuild(): void {
     if (this.disposed) return;
     this.geometry = buildGeometry(this.grid);
-    this.items = [{ id: 0, lod: 0, geometry: this.geometry, materialKey: 'terrain' }];
+    this.items = [
+      { id: 0, lod: 0, geometry: this.geometry, materialKey: 'terrain' },
+      { id: 1, lod: 0, geometry: this.water, materialKey: 'water' },
+    ];
   }
 }
