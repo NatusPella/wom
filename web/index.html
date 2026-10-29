@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="nl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>World of Macedonia (reborn) — voxel loop</title>
+  <style>
+    html, body { margin: 0; height: 100%; overflow: hidden; background: #87b6d9; }
+    #view { display: block; width: 100vw; height: 100vh; }
+    #hint { position: fixed; left: 12px; bottom: 12px; font: 14px system-ui, sans-serif;
+            color: #123; background: rgba(255,255,255,.75); padding: 6px 10px; border-radius: 6px; }
+  </style>
+  <!-- Three.js komt lokaal uit dist/three.module.js (gekopieerd bij de build), niet van een CDN. -->
+  <script type="importmap">
+    { "imports": { "three": "./three.module.js" } }
+  </script>
+</head>
+<body>
+  <canvas id="view"></canvas>
+  <div id="hint">Klik om te kijken · WASD om te lopen · Esc om vrij te laten</div>
+  <script type="module" src="./web/main.js"></script>
+</body>
+</html>
