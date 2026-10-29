@@ -18,6 +18,9 @@ export const MsgType = {
   ACK: 4,
   PING: 5,
   PONG: 6,
+  INPUT: 7,
+  SNAP: 8,
+  BYE: 9,
 } as const;
 export type MsgType = (typeof MsgType)[keyof typeof MsgType];
 
@@ -68,7 +71,7 @@ export function decode(bytes: Uint8Array): Frame | null {
   const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   if (v.getUint8(0) !== MAGIC) return null;
   const type = v.getUint8(1);
-  if (type < MsgType.HELLO || type > MsgType.PONG) return null;
+  if (type < MsgType.HELLO || type > MsgType.BYE) return null;
   return { type: type as MsgType, seq: v.getUint16(2), ack: v.getUint16(4), payload: bytes.slice(HEADER_BYTES) };
 }
 
@@ -129,7 +132,7 @@ export class Reliable {
 
 // ---- handshake (JSON payloads: small, sent once; retry = session's job) ----
 
-export interface HelloInfo { version: number; }
+export interface HelloInfo { version: number; token?: string; }
 export interface WelcomeInfo { version: number; slot: number; seed: number; }
 
 const encoder = new TextEncoder();
@@ -143,7 +146,7 @@ export function readHello(f: Frame): HelloInfo | null {
   try {
     const o = JSON.parse(decoder.decode(f.payload)) as Partial<HelloInfo>;
     if (typeof o.version !== 'number') return null;
-    return { version: o.version };
+    return { version: o.version, token: typeof o.token === 'string' ? o.token : undefined };
   } catch { return null; }
 }
 export function makeWelcome(info: WelcomeInfo): Uint8Array {

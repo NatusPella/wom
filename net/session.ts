@@ -1,0 +1,209 @@
+// Host-authoritative "Samen spelen" session. The host runs the Sim; guests
+// send input and receive snapshots. Pure logic: time advances via tick(dt),
+// the transport is any Transport/TransportListener. No THREE/DOM/clock.
+//
+// Scope note: this is the core handshake/slot/input/snapshot/rebind flow.
+// Snapshot interpolation (wi-interp) and clock sync (wi-klok) come later.
+
+import type { Transport } from '../contracts/transport.ts';
+import type { Sim } from '../contracts/sim.ts';
+import {
+  encode, decode, makeHello, readHello, makeWelcome, readWelcome,
+  PROTO_VERSION, MsgType, type Frame,
+} from './protocol.ts';
+
+export const SNAP_HZ = 20;
+export const INPUT_HZ = 30;
+export const MAX_PLAYERS = 16;    // host + slots 1..15
+export const HELLO_RETRY = 0.5;   // s between HELLO retries
+export const LOST_AFTER = 5;      // s without a message -> guest lost
+export const RESUME_WINDOW = 120; // s a slot stays reserved for a lost guest
+
+export function makeToken(rand: () => number = Math.random): string {
+  let s = '';
+  for (let i = 0; i < 12; i++) s += Math.floor(rand() * 36).toString(36);
+  return s;
+}
+
+interface GuestState {
+  slot: number;
+  token: string;
+  transport: Transport;
+  lastRecv: number;
+  lost: boolean;
+  lostAt: number;
+}
+
+// ---------------------------------------------------------------------------
+// Host
+
+export class HostSession {
+  readonly sim: Sim;
+  private now = 0;
+  private nextSlot = 1;
+  private snapSeq = 0;
+  private snapAccum = 0;
+  private guests = new Map<number, GuestState>(); // slot -> state
+
+  constructor(sim: Sim) {
+    this.sim = sim;
+  }
+
+  get guestCount(): number { return this.guests.size; }
+
+  /** Wire a freshly-connected guest transport to the host. */
+  accept(transport: Transport): void {
+    transport.onmessage = (bytes) => {
+      const f = decode(bytes);
+      if (f) this.onFrame(transport, f);
+    };
+    transport.onstate = (s) => {
+      if (s === 'closed') this.markLost(transport);
+    };
+  }
+
+  tick(dt: number): void {
+    this.now += dt;
+    this.sim.step(dt);
+
+    this.snapAccum += dt;
+    if (this.snapAccum >= 1 / SNAP_HZ) {
+      this.snapAccum = 0;
+      const snap = this.sim.snapshot();
+      const seq = this.snapSeq++;
+      for (const g of this.guests.values()) {
+        g.transport.send(encode(MsgType.SNAP, seq, 0, snap));
+      }
+    }
+
+    // prune lost guests whose resume window has expired
+    for (const [slot, g] of this.guests) {
+      if (g.lost && this.now - g.lostAt > RESUME_WINDOW) this.guests.delete(slot);
+    }
+  }
+
+  private onFrame(transport: Transport, f: Frame): void {
+    switch (f.type) {
+      case MsgType.HELLO: this.onHello(transport, f); break;
+      case MsgType.INPUT: this.onInput(transport, f); break;
+      case MsgType.BYE: this.onBye(transport); break;
+      default: break;
+    }
+  }
+
+  private onHello(transport: Transport, f: Frame): void {
+    const hi = readHello(f);
+    if (!hi || hi.version !== PROTO_VERSION || !hi.token) return;
+    const existing = this.guestByToken(hi.token);
+    if (existing) {
+      existing.transport = transport;
+      existing.lost = false;
+      existing.lostAt = 0;
+      existing.lastRecv = this.now;
+      transport.send(makeWelcome({ version: PROTO_VERSION, slot: existing.slot, seed: this.sim.seed }));
+      return;
+    }
+    if (this.guests.size >= MAX_PLAYERS - 1) { transport.close(); return; }
+    const slot = this.nextSlot++;
+    const g: GuestState = { slot, token: hi.token, transport, lastRecv: this.now, lost: false, lostAt: 0 };
+    this.guests.set(slot, g);
+    transport.send(makeWelcome({ version: PROTO_VERSION, slot, seed: this.sim.seed }));
+  }
+
+  private onInput(transport: Transport, f: Frame): void {
+    const g = this.guestByTransport(transport);
+    if (!g || g.lost) return;
+    g.lastRecv = this.now;
+    this.sim.applyInput(g.slot, f.payload);
+  }
+
+  private onBye(transport: Transport): void {
+    const g = this.guestByTransport(transport);
+    if (g) this.guests.delete(g.slot);
+  }
+
+  private markLost(transport: Transport): void {
+    const g = this.guestByTransport(transport);
+    if (g && !g.lost) { g.lost = true; g.lostAt = this.now; }
+  }
+
+  private guestByTransport(transport: Transport): GuestState | undefined {
+    for (const g of this.guests.values()) if (g.transport === transport) return g;
+    return undefined;
+  }
+
+  private guestByToken(token: string): GuestState | undefined {
+    for (const g of this.guests.values()) if (g.token === token) return g;
+    return undefined;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Guest
+
+export class GuestSession {
+  private transport: Transport;
+  private now = 0;
+  private inputSeq = 0;
+  private inputAccum = 0;
+  private helloAccum = 0;
+  private slot = -1;
+  private lastRecv = 0;
+  private token: string;
+  private input: Uint8Array = new Uint8Array(0);
+  private lastSnap: Uint8Array | null = null;
+
+  constructor(transport: Transport, rand: () => number = Math.random, token?: string) {
+    this.transport = transport;
+    this.token = token ?? makeToken(rand);
+    transport.onmessage = (bytes) => {
+      const f = decode(bytes);
+      if (f) this.onFrame(f);
+    };
+  }
+
+  get status(): 'connecting' | 'active' | 'lost' {
+    if (this.slot < 0) return 'connecting';
+    if (this.now - this.lastRecv > LOST_AFTER) return 'lost';
+    return 'active';
+  }
+  get assignedSlot(): number { return this.slot; }
+  get sessionToken(): string { return this.token; }
+  get snapshot(): Uint8Array | null { return this.lastSnap; }
+
+  setInput(input: Uint8Array): void { this.input = input; }
+
+  tick(dt: number): void {
+    this.now += dt;
+    if (this.slot < 0) {
+      this.helloAccum += dt;
+      if (this.helloAccum >= HELLO_RETRY) {
+        this.helloAccum = 0;
+        this.transport.send(makeHello({ version: PROTO_VERSION, token: this.token }));
+      }
+      return;
+    }
+    this.inputAccum += dt;
+    if (this.inputAccum >= 1 / INPUT_HZ) {
+      this.inputAccum = 0;
+      const seq = this.inputSeq++;
+      this.transport.send(encode(MsgType.INPUT, seq, 0, this.input));
+    }
+  }
+
+  private onFrame(f: Frame): void {
+    this.lastRecv = this.now;
+    switch (f.type) {
+      case MsgType.WELCOME: {
+        const w = readWelcome(f);
+        if (w && w.version === PROTO_VERSION) { this.slot = w.slot; }
+        break;
+      }
+      case MsgType.SNAP: {
+        this.lastSnap = f.payload;
+        break;
+      }
+      default: break;
+    }
+  }
+}
