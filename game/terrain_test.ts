@@ -172,7 +172,7 @@ function check(cond: boolean, msg: string) {
   const beforeHeights = before.positions.slice();
   const beforeHeight = world.heightAt(cx, cz);
 
-  world.raise(cx, cz, 6, 2.5);
+  world.raise(cx, cz, 6, 2);
   const raised = world.renderables()[0].geometry;
   check(raised !== before, 'raise geeft een nieuw GeometryData-object');
   check(raised.positions.length === before.positions.length, 'raise houdt het aantal vertices gelijk');
@@ -184,7 +184,7 @@ function check(cond: boolean, msg: string) {
   );
 
   const afterHeight = world.heightAt(cx, cz);
-  check(Math.abs(afterHeight - beforeHeight - 2.5) < 1e-3, 'raise verhoogt het middelpunt met amount');
+  check(Math.abs(afterHeight - beforeHeight - 2) < 1e-3, 'raise verhoogt het middelpunt met amount');
 
   // Only inside the circle changed: the corner of the world is untouched.
   let changedOutside = false;
@@ -197,7 +197,7 @@ function check(cond: boolean, msg: string) {
   }
   check(!changedOutside, 'buiten de straal verandert er niets');
 
-  world.lower(cx, cz, 6, 2.5);
+  world.lower(cx, cz, 6, 2);
   const lowered = world.renderables()[0].geometry;
   check(lowered !== raised, 'lower geeft weer een nieuw GeometryData-object');
   check(lowered.positions.length === before.positions.length, 'lower houdt het aantal vertices gelijk');

@@ -41,12 +41,13 @@ const SKY_COLOR = 0x9ed8ff;
  */
 function createMaterial(key: string, vertexColors: boolean): THREE.Material {
   if (vertexColors && key === 'terrain') {
-    // Painted ground: the world ships per-vertex colours, so the base stays white.
-    return new THREE.MeshLambertMaterial({ color: 0xffffff, vertexColors: true });
+    // Painted ground: the world ships per-vertex colours, so the base stays
+    // white. flatShading makes every heightmap cell read as a flat plane (RCT).
+    return new THREE.MeshLambertMaterial({ color: 0xffffff, vertexColors: true, flatShading: true });
   }
   switch (key) {
     case 'terrain':
-      return new THREE.MeshLambertMaterial({ color: 0x5c8a3a });
+      return new THREE.MeshLambertMaterial({ color: 0x5c8a3a, flatShading: true });
     case 'water':
       return new THREE.MeshLambertMaterial({
         color: 0x2f6f9f,

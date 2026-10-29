@@ -199,11 +199,11 @@ export class TerrainWorld implements WorldProvider {
     this.heights = new Float32Array(TERRAIN_SAMPLES * TERRAIN_SAMPLES);
     for (let iz = 0; iz < TERRAIN_SAMPLES; iz++) {
       for (let ix = 0; ix < TERRAIN_SAMPLES; ix++) {
-        this.heights[iz * TERRAIN_SAMPLES + ix] = generateHeight(
+        this.heights[iz * TERRAIN_SAMPLES + ix] = Math.round(generateHeight(
           ix * CELL_SIZE,
           iz * CELL_SIZE,
           seed,
-        );
+        ));
       }
     }
     this.terrainGeometry = this.buildTerrainGeometry();
@@ -363,7 +363,7 @@ export class TerrainWorld implements WorldProvider {
         const falloff = 0.5 * (1 + Math.cos((Math.PI * d) / radius));
         const index = iz * TERRAIN_SAMPLES + ix;
         this.heights[index] = clamp(
-          this.heights[index] + delta * falloff,
+          Math.round(this.heights[index] + delta * falloff),
           0,
           MAX_HEIGHT,
         );
