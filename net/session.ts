@@ -4,12 +4,14 @@
 //
 // Scope note: this is the core handshake/slot/input/snapshot/rebind flow.
 // Snapshot interpolation (wi-interp) and clock sync (wi-klok) come later.
+// Rebind is driven from outside: a dropped guest reconnects with a NEW
+// transport + GuestSession carrying the same token.
 
 import type { Transport } from '../contracts/transport.ts';
 import type { Sim } from '../contracts/sim.ts';
 import {
   encode, decode, makeHello, readHello, makeWelcome, readWelcome,
-  PROTO_VERSION, MsgType, type Frame,
+  PROTO_VERSION, MsgType, seqNewer, type Frame,
 } from './protocol.ts';
 
 export const SNAP_HZ = 20;
@@ -30,6 +32,8 @@ interface GuestState {
   token: string;
   transport: Transport;
   lastRecv: number;
+  lastInputSeq: number;
+  hasInput: boolean;
   lost: boolean;
   lostAt: number;
 }
@@ -41,6 +45,7 @@ export class HostSession {
   readonly sim: Sim;
   private now = 0;
   private nextSlot = 1;
+  private freeSlots = new Set<number>();
   private snapSeq = 0;
   private snapAccum = 0;
   private guests = new Map<number, GuestState>(); // slot -> state
@@ -58,7 +63,10 @@ export class HostSession {
       if (f) this.onFrame(transport, f);
     };
     transport.onstate = (s) => {
-      if (s === 'closed') this.markLost(transport);
+      if (s === 'closed') {
+        const g = this.guestByTransport(transport);
+        if (g) this.markLost(g);
+      }
     };
   }
 
@@ -76,9 +84,17 @@ export class HostSession {
       }
     }
 
-    // prune lost guests whose resume window has expired
+    // dead-peer detection: a guest that went silent (no 'closed' event, e.g. a
+    // half-open WebRTC connection) is marked lost here, not only via onstate.
+    for (const g of this.guests.values()) {
+      if (!g.lost && this.now - g.lastRecv > LOST_AFTER) this.markLost(g);
+    }
+    // prune lost guests whose resume window has expired, and reuse the slot
     for (const [slot, g] of this.guests) {
-      if (g.lost && this.now - g.lostAt > RESUME_WINDOW) this.guests.delete(slot);
+      if (g.lost && this.now - g.lostAt > RESUME_WINDOW) {
+        this.guests.delete(slot);
+        this.freeSlots.add(slot);
+      }
     }
   }
 
@@ -96,16 +112,24 @@ export class HostSession {
     if (!hi || hi.version !== PROTO_VERSION || !hi.token) return;
     const existing = this.guestByToken(hi.token);
     if (existing) {
-      existing.transport = transport;
-      existing.lost = false;
-      existing.lostAt = 0;
-      existing.lastRecv = this.now;
-      transport.send(makeWelcome({ version: PROTO_VERSION, slot: existing.slot, seed: this.sim.seed }));
+      // Rebind only a lost guest; a still-active token just gets a (idempotent)
+      // WELCOME, so a lost WELCOME is re-answered without hijacking the slot.
+      if (existing.lost) {
+        existing.transport = transport;
+        existing.lost = false;
+        existing.lostAt = 0;
+        existing.lastRecv = this.now;
+        existing.hasInput = false;
+      }
+      existing.transport.send(makeWelcome({ version: PROTO_VERSION, slot: existing.slot, seed: this.sim.seed }));
       return;
     }
-    if (this.guests.size >= MAX_PLAYERS - 1) { transport.close(); return; }
-    const slot = this.nextSlot++;
-    const g: GuestState = { slot, token: hi.token, transport, lastRecv: this.now, lost: false, lostAt: 0 };
+    const slot = this.allocSlot();
+    if (slot === null) { transport.close(); return; }
+    const g: GuestState = {
+      slot, token: hi.token, transport, lastRecv: this.now,
+      lastInputSeq: 0, hasInput: false, lost: false, lostAt: 0,
+    };
     this.guests.set(slot, g);
     transport.send(makeWelcome({ version: PROTO_VERSION, slot, seed: this.sim.seed }));
   }
@@ -114,17 +138,35 @@ export class HostSession {
     const g = this.guestByTransport(transport);
     if (!g || g.lost) return;
     g.lastRecv = this.now;
-    this.sim.applyInput(g.slot, f.payload);
+    // dedup + ordering: apply only newer input (best-effort transport may
+    // reorder or duplicate; gaps are simply "no input" for that tick).
+    if (!g.hasInput || seqNewer(f.seq, g.lastInputSeq)) {
+      g.hasInput = true;
+      g.lastInputSeq = f.seq;
+      this.sim.applyInput(g.slot, f.payload);
+    }
   }
 
   private onBye(transport: Transport): void {
     const g = this.guestByTransport(transport);
-    if (g) this.guests.delete(g.slot);
+    if (g) {
+      this.guests.delete(g.slot);
+      this.freeSlots.add(g.slot);
+    }
   }
 
-  private markLost(transport: Transport): void {
-    const g = this.guestByTransport(transport);
-    if (g && !g.lost) { g.lost = true; g.lostAt = this.now; }
+  private markLost(g: GuestState): void {
+    if (!g.lost) { g.lost = true; g.lostAt = this.now; }
+  }
+
+  private allocSlot(): number | null {
+    if (this.freeSlots.size) {
+      const slot = Math.min(...this.freeSlots);
+      this.freeSlots.delete(slot);
+      return slot;
+    }
+    if (this.nextSlot > MAX_PLAYERS - 1) return null;
+    return this.nextSlot++;
   }
 
   private guestByTransport(transport: Transport): GuestState | undefined {
