@@ -24,7 +24,10 @@ geen massale hernoeming.
 ## Vormgeving
 
 - **Formatter/linter**: geen. `tsc --noEmit` (types + syntax) is de minimale
-  poort; `node --check` geldt voor de `.mjs`-testscripts.
+  poort. Tests zijn `.ts`-scripts die `node` draait via type-stripping (Node
+  24); daarom: geen `enum`, geen parameter properties (`constructor(private
+  x)`), geen `namespace`. Gebruik een `const`-object voor enums en expliciete
+  veld-toewijzing in constructors.
 - **Stijl**: 2 spaties, enkele quotes, puntkomma's, `const`/`let` (geen `var`),
   `interface`/`type` waar het contract dat vraagt.
 - **Commentaar** alleen waar het iets uitlegt wat de code zelf niet zegt;
