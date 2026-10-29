@@ -14,6 +14,7 @@ backend.resize(window.innerWidth, window.innerHeight);
 const world = new VoxelWorld(1234);
 await world.load();
 (window as any).__wom = { frames: 0, renderables: 0 };
+(window as any).__wom.world = world;
 console.info('wom: loop gestart, renderables =', world.renderables().length);
 
 const input = new InputState({
@@ -39,6 +40,25 @@ document.addEventListener('mousemove', (e) => {
     yaw -= e.movementX * 0.002;
     pitch -= e.movementY * 0.002;
     pitch = Math.max(-1.4, Math.min(1.4, pitch));
+  }
+});
+
+canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+canvas.addEventListener('mousedown', (e) => {
+  if (document.pointerLockElement !== canvas) return;
+  const eye = { x: px, y: py, z: pz };
+  const dir = {
+    x: -Math.sin(yaw) * Math.cos(pitch),
+    y: Math.sin(pitch),
+    z: -Math.cos(yaw) * Math.cos(pitch),
+  };
+  const hit = world.raycast(eye, dir);
+  if (!hit) return;
+  const t = hit.target as { bx: number; by: number; bz: number };
+  if (e.button === 2) {
+    world.placeBlock(t.bx + Math.round(hit.normal.x), t.by + Math.round(hit.normal.y), t.bz + Math.round(hit.normal.z));
+  } else if (e.button === 0) {
+    world.destroyBlock(t.bx, t.by, t.bz);
   }
 });
 
