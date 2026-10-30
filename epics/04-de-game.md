@@ -69,7 +69,11 @@ volledige staat. Zonder die volgorde mist een late joiner terrein-edits.
 
 ## Acceptatie
 
-- `npm run check` en `npm run test` groen (19 testbestanden).
+- `npm run check` en `npm run test` groen (27 testbestanden).
+- In de browser nagespeeld met `scripts/browser-check.mjs`: solo (lopen,
+  springen, terraformen, HUD, behoeftes die leeglopen) en Samen spelen met
+  host + gast in twee tabs, inclusief het bewijs dat de invoer van de gast het
+  lichaam in de sim van de host verplaatst.
 - Deterministisch: dezelfde seed en invoer geven dezelfde snapshot en
   `serialize()`-bytes, ook na een rondje `deserialize`.
 - Een gast ziet na join exact dezelfde hoogtes, dieren en struiken als de host,
@@ -88,3 +92,25 @@ volledige staat. Zonder die volgorde mist een late joiner terrein-edits.
 7. `GameWorld` als `WorldProvider`.
 8. Browser: HUD, menu, `BroadcastChannel`-transport.
 9. Opruimen van de oude voxel/iso-delen.
+
+Alle negen zijn klaar. Wat het naspelen in een browser daarna nog aan het licht
+bracht, staat hieronder; dat zijn de dingen die tests niet zagen.
+
+### Nagespeeld, en wat dat kostte
+
+- **Springen was een lancering.** `vy` stond in cm/s maar werd zonder `dt` bij de
+  positie opgeteld, en de zwaartekracht had het verkeerde teken: een sprong ging
+  84 m de lucht in en duurde twee seconden. `game/physics_test.ts` legt de
+  getallen nu vast (4,6 m/s lopen, 0,64 m hoog, 0,53 s in de lucht).
+- **Het menu was onbereikbaar.** De pagina startte solo en verborg het menu, dus
+  "Samen spelen" was alleen via de URL te gebruiken. Het menu is nu het
+  startpunt; `Escape` gaat terug.
+- **Een gast had geen lichaam.** Dat ontstond pas bij zijn eerste invoer. De host
+  maakt de speler nu aan bij join via `Sim.ensurePlayer` (optioneel in de naad).
+- **Een host in een andere tab bevroor de kamer.** De sim draaide in
+  `requestAnimationFrame`, dat browsers in een achtergrondtab stilzetten. Een
+  watchdog houdt de sim stappende zolang rAF stil ligt.
+
+`scripts/browser-check.mjs` is het gereedschap dat deze vier vond: het bestuurt
+Chromium via het DevTools-protocol, zonder puppeteer of `npm install`. Het staat
+bewust buiten `npm run test`, want die suite mag nooit een browser nodig hebben.
