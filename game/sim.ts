@@ -70,6 +70,14 @@ export const Input = {
 } as const;
 
 /** One decoded input frame: the buttons plus the view direction. */
+/** A nearby resource, as the HUD needs it: how far and in which direction. */
+export interface Supply {
+  /** Distance in metres. */
+  distance: number;
+  /** Direction in radians, world space (atan2(dz, dx)); 0 = +x. */
+  bearing: number;
+}
+
 export interface InputFrame {
   buttons: number;
   yaw: number;
@@ -267,6 +275,30 @@ export class TerrainSim implements Sim {
 
   deathsOf(slot: number): number {
     return this.deaths.get(slot) ?? 0;
+  }
+
+  /**
+   * What the HUD needs to point the player at something useful: the nearest
+   * drinkable water and the nearest bush that still has berries, both as a
+   * world-space direction and a distance in metres. Without this a player who is
+   * getting thirsty has no way to know which way to walk — the world looks the
+   * same in every direction.
+   */
+  nearestSupplies(slot: number): { water: Supply | null; food: Supply | null } {
+    const player = this.players.get(slot);
+    if (!player) return { water: null, food: null };
+    const x = player.x / 100;
+    const z = player.z / 100;
+
+    const water = this.nearestWater(x, z);
+    const bush = this.nearestBush(x, z);
+
+    return {
+      water: water ? { distance: Math.hypot(water.x - x, water.z - z), bearing: Math.atan2(water.z - z, water.x - x) } : null,
+      food: bush
+        ? { distance: Math.hypot(bush.x / 100 - x, bush.z / 100 - z), bearing: Math.atan2(bush.z / 100 - z, bush.x / 100 - x) }
+        : null,
+    };
   }
 
   heightAt(x: number, z: number): number {
@@ -560,6 +592,21 @@ export class TerrainSim implements Sim {
     };
   }
 
+  /** The closest bush that still carries berries, or null when all are bare. */
+  private nearestBush(x: number, z: number): BushState | null {
+    let best: BushState | null = null;
+    let bestDistance = Infinity;
+    for (const bush of this.bushes) {
+      if (bush.berries <= 0) continue;
+      const d = Math.hypot(bush.x / 100 - x, bush.z / 100 - z);
+      if (d < bestDistance) {
+        bestDistance = d;
+        best = bush;
+      }
+    }
+    return best;
+  }
+
   /** The closest flooded node; water is static, so the list is cached. */
   private nearestWater(x: number, z: number): { x: number; z: number } | null {
     if (!this.waterNodes) {
@@ -583,19 +630,6 @@ export class TerrainSim implements Sim {
     return best;
   }
 
-  private nearestBush(x: number, z: number): BushState | null {
-    let best: BushState | null = null;
-    let bestDistance = Infinity;
-    for (const bush of this.bushes) {
-      if (bush.berries <= 0) continue;
-      const d = Math.hypot(bush.x / 100 - x, bush.z / 100 - z);
-      if (d < bestDistance) {
-        bestDistance = d;
-        best = bush;
-      }
-    }
-    return best;
-  }
 
   private nearestPlayer(x: number, z: number): { x: number; z: number } | null {
     let best: { x: number; z: number } | null = null;

@@ -14,6 +14,7 @@ import { InputState } from '../engine/input.ts';
 import { createRenderBackend } from './render-three.ts';
 import { GameWorld } from '../game/world-game.ts';
 import { Season, WeatherKind, describeWeather } from '../game/weather.ts';
+import { describeSupply } from './nav.ts';
 import { FIXED_DT, Input, TerrainSim, encodeInput } from '../game/sim.ts';
 import { HostSession, GuestSession } from '../net/session.ts';
 import { hostRoom, joinRoom } from './transport-channel.ts';
@@ -31,6 +32,7 @@ const hudThirst = document.getElementById('thirst') as HTMLElement;
 const hudStatus = document.getElementById('status') as HTMLElement;
 const hudWeather = document.getElementById('weather') as HTMLElement;
 const hudDeaths = document.getElementById('deaths') as HTMLElement;
+const hudNav = document.getElementById('nav') as HTMLElement;
 const menu = document.getElementById('menu') as HTMLElement;
 const roomInput = document.getElementById('room') as HTMLInputElement;
 const errorBox = document.getElementById('error') as HTMLElement;
@@ -155,6 +157,7 @@ async function start(): Promise<void> {
       updateSky();
       backend.render(world.renderables());
       updateHud(player);
+      updateNav(player);
       (window as any).__wom.frames++;
       (window as any).__wom.renderables = world.renderables().length;
       (window as any).__wom.joined = guestSession ? guestSession.joined : true;
@@ -203,6 +206,25 @@ async function start(): Promise<void> {
     // Winter nights are the dangerous combination: cold and dark at once.
     const seasonNight = weather.season === Season.WINTER && weather.light < 0.45;
     hudWeather.classList.toggle('koud', seasonNight);
+  }
+
+  let lastNav = '';
+  /**
+   * Point the player at water and food. Only show a line when the need is worth
+   * acting on: a permanent "Water 34 m links" would be clutter, and clutter is
+   * how a HUD stops being read at all.
+   */
+  function updateNav(player: { thirst: number; hunger: number } | undefined): void {
+    if (!player) return;
+    const supplies = sim.nearestSupplies(localSlot);
+    const parts: string[] = [];
+    if (player.thirst > 250) parts.push(describeSupply('Water', yaw, supplies.water));
+    if (player.hunger > 250) parts.push(describeSupply('Bessen', yaw, supplies.food));
+    const line = parts.filter(Boolean).join('   ');
+    if (line !== lastNav) {
+      lastNav = line;
+      hudNav.textContent = line;
+    }
   }
 
   let lastDeaths = 0;
