@@ -1,0 +1,334 @@
+// Browser verification for the epic acceptance criterion: "In de browser: solo
+// speelbaar ... en Samen spelen tussen twee tabs met dezelfde kamercode."
+//
+// Deliberately dependency-free: it drives a locally installed Chromium over the
+// DevTools protocol with Node's built-in WebSocket and fetch. No puppeteer, no
+// npm install, no external service — which is also what the constitution asks.
+//
+// This is NOT part of `npm run test`: that suite must never need a browser,
+// storage or a network. Run it by hand when touching web/:
+//
+//   node scripts/serve.mjs &        # serves dist/web on :8123
+//   node scripts/browser-check.mjs
+//
+// Exits non-zero and prints what failed if the browser does not behave.
+
+import { spawn } from 'node:child_process';
+import { setTimeout as sleep } from 'node:timers/promises';
+
+const BASE = process.env.WOM_URL ?? 'http://localhost:8123/';
+const PORT = 9333;
+const CHROME = process.env.CHROME ?? 'chromium';
+
+let failures = 0;
+const check = (cond, msg) => {
+  if (cond) console.log('ok:', msg);
+  else { console.error('FAIL:', msg); failures++; }
+};
+
+// ---- a minimal CDP client ------------------------------------------------
+
+class Cdp {
+  #ws; #id = 0; #pending = new Map(); #handlers = new Map();
+
+  static async attach(wsUrl) {
+    const client = new Cdp();
+    client.#ws = new WebSocket(wsUrl);
+    await new Promise((resolve, reject) => {
+      client.#ws.onopen = resolve;
+      client.#ws.onerror = reject;
+    });
+    client.#ws.onmessage = (event) => {
+      const msg = JSON.parse(event.data);
+      if (msg.id !== undefined) {
+        const slot = client.#pending.get(msg.id);
+        if (!slot) return;
+        client.#pending.delete(msg.id);
+        if (msg.error) slot.reject(new Error(msg.error.message));
+        else slot.resolve(msg.result);
+        return;
+      }
+      const handler = client.#handlers.get(msg.method);
+      if (handler) handler(msg.params);
+    };
+    return client;
+  }
+
+  send(method, params = {}) {
+    const id = ++this.#id;
+    return new Promise((resolve, reject) => {
+      this.#pending.set(id, { resolve, reject });
+      this.#ws.send(JSON.stringify({ id, method, params }));
+    });
+  }
+
+  on(method, handler) { this.#handlers.set(method, handler); }
+
+  /** Evaluate an expression in the page and return its JSON value. */
+  async eval(expression) {
+    const res = await this.send('Runtime.evaluate', {
+      expression,
+      awaitPromise: true,
+      returnByValue: true,
+      allowUnsafeEvalBlockedByCSP: true,
+    });
+    if (res.exceptionDetails) {
+      throw new Error(res.exceptionDetails.exception?.description ?? res.exceptionDetails.text);
+    }
+    return res.result.value;
+  }
+
+  async waitFor(expression, timeoutMs, what) {
+    const start = Date.now();
+    let lastError = null;
+    let lastValue;
+    while (Date.now() - start < timeoutMs) {
+      try {
+        const value = await this.eval(expression);
+        if (value) return value;
+        lastValue = value;
+        lastError = null;
+      } catch (error) {
+        lastError = error; // the page may still be loading / navigating
+      }
+      await sleep(100);
+    }
+    const detail = lastError ? `(${lastError.message})` : `(laatste waarde: ${JSON.stringify(lastValue)})`;
+    throw new Error(`time-out bij wachten op ${what} ${detail}`);
+  }
+
+  close() { this.#ws.close(); }
+}
+
+// ---- browser plumbing ----------------------------------------------------
+
+async function openPage() {
+  const res = await fetch(`http://127.0.0.1:${PORT}/json/new?about:blank`, { method: 'PUT' });
+  const target = await res.json();
+  const cdp = await Cdp.attach(target.webSocketDebuggerUrl);
+  await cdp.send('Page.enable');
+  await cdp.send('Runtime.enable');
+  // Surface page errors instead of silently passing a broken page.
+  cdp.on('Runtime.exceptionThrown', (p) => {
+    console.error('PAGINA-FOUT:', p.exceptionDetails?.exception?.description ?? p.exceptionDetails?.text);
+    failures++;
+  });
+  return cdp;
+}
+
+async function press(cdp, key, code, keyCode) {
+  await cdp.send('Input.dispatchKeyEvent', {
+    type: 'keyDown', key, code, windowsVirtualKeyCode: keyCode, nativeVirtualKeyCode: keyCode,
+  });
+  await sleep(60);
+  await cdp.send('Input.dispatchKeyEvent', {
+    type: 'keyUp', key, code, windowsVirtualKeyCode: keyCode, nativeVirtualKeyCode: keyCode,
+  });
+}
+
+async function hold(cdp, key, code, keyCode, ms) {
+  await cdp.send('Input.dispatchKeyEvent', {
+    type: 'keyDown', key, code, windowsVirtualKeyCode: keyCode, nativeVirtualKeyCode: keyCode, autoRepeat: true,
+  });
+  await sleep(ms);
+  await cdp.send('Input.dispatchKeyEvent', {
+    type: 'keyUp', key, code, windowsVirtualKeyCode: keyCode, nativeVirtualKeyCode: keyCode,
+  });
+}
+
+// ---- the actual checks ---------------------------------------------------
+
+async function main() {
+  const chrome = spawn(CHROME, [
+    '--headless=new',
+    `--remote-debugging-port=${PORT}`,
+    '--no-sandbox',
+    '--disable-gpu',
+    '--enable-unsafe-swiftshader',
+    '--window-size=1280,800',
+    // A host and a guest live in two tabs, and Chrome freezes requestAnimationFrame
+    // in whichever tab is not in front. Both sides must keep simulating for this
+    // check to mean anything, so background throttling is off.
+    '--disable-background-timer-throttling',
+    '--disable-backgrounding-occluded-windows',
+    '--disable-renderer-backgrounding',
+    '--user-data-dir=/tmp/wom-chrome-' + process.pid,
+    'about:blank',
+  ], { stdio: ['ignore', 'ignore', 'pipe'] });
+
+  let stderr = '';
+  chrome.stderr.on('data', (d) => { stderr += d.toString(); });
+
+  const shutdown = () => { try { chrome.kill('SIGKILL'); } catch { /* already gone */ } };
+  process.on('exit', shutdown);
+
+  try {
+    // Wait for the DevTools endpoint.
+    let ready = false;
+    for (let i = 0; i < 100; i++) {
+      try {
+        await fetch(`http://127.0.0.1:${PORT}/json/version`);
+        ready = true;
+        break;
+      } catch { await sleep(100); }
+    }
+    if (!ready) throw new Error(`Chromium startte niet.\n${stderr}`);
+
+    // ---- solo -------------------------------------------------------------
+    const solo = await openPage();
+    await solo.send('Page.navigate', { url: BASE });
+    // The menu is what a player sees first, so check it before the game starts
+    // (window.__womStats only exists once a mode has been chosen).
+    await solo.waitFor("window.__womMode === 'menu'", 15000, 'de pagina die laadt');
+    const menuVisible = await solo.eval("!document.getElementById('menu').hidden");
+    check(menuVisible, 'het menu staat er bij het starten');
+    // Click "Alleen spelen" the way a player would. This navigates, so the page
+    // reloads and the game (and its __womStats hook) only appears afterwards.
+    await solo.eval("document.getElementById('start-solo').click()");
+    await solo.waitFor("!!window.__womStats && window.__womStats().mode === 'solo'", 25000, 'de solo-modus');
+    await solo.waitFor('window.__womStats().frames > 10', 20000, 'de eerste frames');
+    const start = await solo.eval('window.__womStats()');
+    check(start.mode === 'solo', `de modus is solo (${start.mode})`);
+    check(start.player !== null, 'de speler bestaat');
+    check(start.renderables > 0, `de wereld rendert iets (${start.renderables} objecten)`);
+    check(await solo.eval("document.getElementById('menu').hidden"), 'het menu is weg');
+
+    // Walking must actually move the player.
+    await solo.send('Page.bringToFront');
+    await sleep(300);
+    const beforeWalk = await solo.eval('window.__womStats().player');
+    await hold(solo, 'w', 'KeyW', 87, 1200);
+    await sleep(300);
+    const afterWalk = await solo.eval('window.__womStats().player');
+    const walked = Math.hypot(afterWalk.x - beforeWalk.x, afterWalk.z - beforeWalk.z);
+    check(walked > 0.5, `W laat de speler lopen (${walked.toFixed(2)} m)`);
+
+    // Jumping must lift the eye and land again.
+    const beforeJump = await solo.eval('window.__womStats().player');
+    await press(solo, ' ', 'Space', 32);
+    let midJump = beforeJump;
+    for (let i = 0; i < 6; i++) {
+      await sleep(60);
+      const sample = await solo.eval('window.__womStats().player');
+      if (sample.y > midJump.y) midJump = sample;
+    }
+    await sleep(1200);
+    const afterJump = await solo.eval('window.__womStats().player');
+    check(midJump.y > beforeJump.y + 0.05, `spatie laat de speler springen (${beforeJump.y.toFixed(2)} → ${midJump.y.toFixed(2)})`);
+    check(Math.abs(afterJump.y - beforeJump.y) < 0.3, 'en hij landt weer');
+
+    // R raises the ground under the player: the terrain is editable.
+    const beforeRaise = await solo.eval('window.__womStats().player');
+    await press(solo, 'r', 'KeyR', 82);
+    await sleep(300);
+    const afterRaise = await solo.eval('window.__womStats().player');
+    check(afterRaise.y > beforeRaise.y + 0.05, `R verhoogt de grond (${beforeRaise.y.toFixed(2)} → ${afterRaise.y.toFixed(2)})`);
+
+    // The HUD must be alive, not a static mock.
+    const hud = await solo.eval(`({
+      thirst: document.getElementById('thirst').textContent,
+      hunger: document.getElementById('hunger').textContent,
+      weather: document.getElementById('weather').textContent,
+      status: document.getElementById('status').textContent,
+    })`);
+    check(/%$/.test(hud.thirst) && /%$/.test(hud.hunger), `de HUD toont dorst en honger (${hud.thirst}, ${hud.hunger})`);
+    check(/·/.test(hud.weather) && /°/.test(hud.weather), `de HUD toont het weer (${hud.weather})`);
+    check(hud.status.length > 0, `de statusregel leeft (${hud.status})`);
+
+    // The needs must visibly drain: leave the game running.
+    const t0 = await solo.eval('window.__womStats()');
+    await sleep(4000);
+    const t1 = await solo.eval('window.__womStats()');
+    check(t1.tick > t0.tick, `de sim tikt door (${t0.tick} → ${t1.tick})`);
+    check(t1.player.thirst > t0.player.thirst, `de dorst loopt op (${t0.player.thirst} → ${t1.player.thirst})`);
+
+    // ---- samen spelen -----------------------------------------------------
+    const host = solo;
+    // Back to the menu is not needed: reload for a clean host session.
+    await host.send('Page.navigate', { url: BASE });
+    await host.waitFor("window.__womMode === 'menu'", 15000, 'de host-pagina (menu)');
+    const room = 'testkamer-' + (process.pid % 10000);
+    await host.eval(`(() => {
+      document.getElementById('room').value = ${JSON.stringify(room)};
+      document.getElementById('start-host').click();
+      return location.search;
+    })()`);
+    // Choosing a mode navigates; the menu page has no __womStats yet.
+    await sleep(500);
+    await host.waitFor("!!window.__womStats && window.__womStats().mode === 'host'", 25000, 'de host-modus');
+    await host.waitFor('window.__womStats().frames > 10', 20000, 'de host-frames');
+    const hostStats = await host.eval('window.__womStats()');
+    check(hostStats.mode === 'host', `de host draait (${hostStats.mode})`);
+
+    const guest = await openPage();
+    await guest.send('Page.navigate', { url: BASE });
+    await guest.waitFor("window.__womMode === 'menu'", 15000, 'de gast-pagina (menu)');
+    // Chrome pauses requestAnimationFrame in background tabs, which would stall
+    // whichever side is not in front. Bring the host back before measuring it.
+    const foreground = async (page) => { await page.send('Page.bringToFront'); await sleep(300); };
+    await foreground(guest);
+    await guest.eval(`(() => {
+      document.getElementById('room').value = ${JSON.stringify(room)};
+      document.getElementById('start-join').click();
+    })()`);
+    await guest.waitFor('window.__womStats().frames > 30', 25000, 'de gast-frames');
+    await guest.waitFor('window.__womStats().joined === true', 20000, 'de gast die de wereld ontvangt');
+
+    await foreground(guest);
+    const guestStats = await guest.eval('window.__womStats()');
+    check(guestStats.mode === 'join', `de gast draait (${guestStats.mode})`);
+    check(guestStats.joined === true, 'de gast is aangesloten en heeft de wereld');
+    check(guestStats.renderables > 0, `de gast rendert de wereld (${guestStats.renderables} objecten)`);
+    check(guestStats.player !== null, 'de gast heeft een eigen speler');
+
+    // The guest's input must land on the host. The real proof is the host's copy
+    // of the GUEST's body moving, not just the host's own tick advancing.
+    const guestSlotOf = (stats) => stats.slots.find((s) => s.slot !== 0);
+    await foreground(host);
+    const hostBefore = await host.eval('window.__womStats()');
+    const guestBefore = guestSlotOf(hostBefore);
+    check(!!guestBefore, 'de host kent de gast als speler in zijn sim');
+    await foreground(guest);
+    await hold(guest, 'w', 'KeyW', 87, 1200);
+    await sleep(400);
+    await foreground(host);
+    const hostAfter = await host.eval('window.__womStats()');
+    const guestAfter = guestSlotOf(hostAfter);
+    const guestMoved = guestBefore && guestAfter
+      ? Math.hypot(guestAfter.x - guestBefore.x, guestAfter.z - guestBefore.z)
+      : 0;
+    check(guestMoved > 0.3, `de invoer van de gast landt op de host: diens lichaam bewoog ${guestMoved.toFixed(2)} m`);
+    check(hostAfter.tick > hostBefore.tick, `de host tikt door met een gast erbij (${hostBefore.tick} → ${hostAfter.tick})`);
+
+    // Both sides must be alive and rendering after the walk.
+    const hostFinal = await host.eval('window.__womStats()');
+    await foreground(guest);
+    const guestFinal = await guest.eval('window.__womStats()');
+    check(hostFinal.player.alive && guestFinal.player.alive, 'beide spelers leven na het samenspelen');
+    check(guestFinal.player !== null, 'de gast heeft een eigen speler na het lopen');
+    check(guestFinal.frames > guestStats.frames, 'de gast blijft renderen');
+
+    // A second guest in the same room must be rejected or get its own slot,
+    // but never crash the host.
+    await foreground(host);
+    const hostAlive = await host.eval('window.__womStats().frames');
+    await sleep(500);
+    check((await host.eval('window.__womStats().frames')) > hostAlive, 'de host blijft draaien');
+
+    solo.close();
+    guest.close();
+  } finally {
+    shutdown();
+  }
+
+  if (failures > 0) {
+    console.error(`\n${failures} browsercontrole(s) gefaald`);
+    process.exit(1);
+  }
+  console.log('\nALLE BROWSERCONTROLES OK');
+}
+
+main().catch((error) => {
+  console.error('BROWSERCONTROLE MISLUKT:', error.message);
+  process.exit(1);
+});

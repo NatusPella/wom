@@ -157,6 +157,10 @@ export class HostSession {
       reliable: new Reliable(),
     };
     this.guests.set(slot, g);
+    // Spawn the guest's body before the state goes out: otherwise the guest has
+    // no player to look from until it sends its first input, and the host has to
+    // guess when that is.
+    this.sim.ensurePlayer?.(slot);
     transport.send(makeWelcome({ version: PROTO_VERSION, slot, seed: this.sim.seed }));
     this.sendState(g);
   }

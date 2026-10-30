@@ -20,7 +20,13 @@ import { HostSession, GuestSession } from '../net/session.ts';
 import { hostRoom, joinRoom } from './transport-channel.ts';
 import { WORLD_SIZE } from '../game/terrain-data.ts';
 
-type Mode = 'solo' | 'host' | 'join';
+/**
+ * `menu` is the real entry point: nothing is simulated until the player picks
+ * something. Starting solo on page load hid the menu instantly, which made
+ * "Samen spelen" unreachable by clicking — the only way in was hand-editing the
+ * URL, which no player will ever do.
+ */
+type Mode = 'menu' | 'solo' | 'host' | 'join';
 
 const canvas = document.getElementById('view') as HTMLCanvasElement;
 const hudHealthFill = document.getElementById('health-fill') as HTMLElement;
@@ -47,11 +53,20 @@ function readParams(): { mode: Mode; room: string } {
   const room = params.get('room') ?? '';
   if (mode === 'host') return { mode: 'host', room: room || 'demo' };
   if (mode === 'join') return { mode: 'join', room };
-  return { mode: 'solo', room };
+  if (mode === 'solo') return { mode: 'solo', room };
+  return { mode: 'menu', room };
 }
 
 async function start(): Promise<void> {
   const config = readParams();
+  // Set before anything else so the current mode is always observable, also
+  // while the page is still loading (used by scripts/browser-check.mjs).
+  (window as any).__womMode = config.mode;
+  if (config.mode === 'menu') {
+    menu.hidden = false;
+    hudStatus.textContent = 'Kies een modus.';
+    return;
+  }
   if (config.mode === 'join' && !config.room) {
     menu.hidden = false;
     hudStatus.textContent = 'Vul een kamercode in om mee te doen.';
@@ -90,6 +105,9 @@ async function start(): Promise<void> {
   } else if (config.mode === 'join') {
     const link = joinRoom(config.room, SLOT_GUEST);
     guestSession = new GuestSession(link.transport, () => 0.5, `guest-${Date.now() % 1e6}`, sim);
+    // The host decides which slot a guest gets; SLOT_GUEST is only the slot we
+    // ask for. Following the assignment keeps the camera on the right body when
+    // a room has more than one guest.
     localSlot = SLOT_GUEST;
     hudStatus.textContent = `Samen spelen — gast in kamer ${config.room}`;
     (window as any).__womClose = () => link.dispose();
@@ -97,6 +115,7 @@ async function start(): Promise<void> {
     hudStatus.textContent = 'Solo';
   }
   menu.hidden = true;
+  wireEscape();
 
   const world = new GameWorld(sim, { localSlot, interpolate: guestSession !== null });
   if (guestSession) guestSession.onSnapshot = (bytes) => world.feedSnapshot(bytes);
@@ -129,6 +148,9 @@ async function start(): Promise<void> {
       renderables: (window as any).__wom.renderables,
       tick: sim.tick,
       joined: guestSession ? guestSession.joined : true,
+      slots: sim.playerList().map((p) => ({
+        slot: p.slot, x: p.x / 100, z: p.z / 100, health: p.health, alive: p.alive,
+      })),
       player: player
         ? { x: player.x / 100, y: player.y / 100, z: player.z / 100, health: player.health, hunger: player.hunger, thirst: player.thirst, alive: player.alive }
         : null,
@@ -158,6 +180,11 @@ async function start(): Promise<void> {
       backend.render(world.renderables());
       updateHud(player);
       updateNav(player);
+      // Follow the host's slot assignment once it arrives.
+      if (guestSession && guestSession.assignedSlot >= 0 && guestSession.assignedSlot !== localSlot) {
+        localSlot = guestSession.assignedSlot;
+        world.setLocalSlot(localSlot);
+      }
       (window as any).__wom.frames++;
       (window as any).__wom.renderables = world.renderables().length;
       (window as any).__wom.joined = guestSession ? guestSession.joined : true;
@@ -264,14 +291,36 @@ async function start(): Promise<void> {
 
   (window as any).__womTick = (dt: number) => engine.frame(dt);
 
+  // The loop is rAF-driven, which browsers freeze in a background tab. For a
+  // host that is fatal: the sim and the snapshot stream are what everybody else
+  // waits for, so switching away froze the whole room. A watchdog keeps the sim
+  // stepping while hidden, and gets out of the way as soon as rAF is alive again.
+  const WATCHDOG_MS = 100;
+  const RAF_ALIVE_MS = 250;
+  // A hidden tab gets one watchdog tick per WATCHDOG_MS, so a single tick has to
+  // cover up to that much real time. It stays under maxSteps * fixedDt, so the
+  // engine never has to drop the backlog and the sim keeps real-time pace.
+  const HIDDEN_DT_CAP = 0.15;
+
   let last = performance.now();
+  let lastFrameAt = last;
   function frame(now: number): void {
     const dt = Math.min(0.05, (now - last) / 1000);
     last = now;
+    lastFrameAt = now;
     engine.frame(dt);
     requestAnimationFrame(frame);
   }
   requestAnimationFrame(frame);
+
+  setInterval(() => {
+    const now = performance.now();
+    if (now - lastFrameAt < RAF_ALIVE_MS) return;
+    const dt = Math.min(HIDDEN_DT_CAP, (now - last) / 1000);
+    last = now;
+    lastFrameAt = now;
+    engine.frame(dt);
+  }, WATCHDOG_MS);
 }
 
 // Wire the menu: solo, host, or join with a room code.
@@ -292,6 +341,17 @@ async function start(): Promise<void> {
       return;
     }
     location.search = `?mode=join&room=${encodeURIComponent(room)}`;
+  });
+}
+
+/**
+ * The menu is only reachable when it is also the way back: without a way out of
+ * a session, the room code of a host can never be retyped in the same tab.
+ */
+function wireEscape(): void {
+  window.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && document.pointerLockElement !== null) return;
+    if (event.key === 'Escape') location.search = '';
   });
 }
 

@@ -170,6 +170,11 @@ export class GameWorld implements WorldProvider {
 
   // ---- WorldProvider -------------------------------------------------------
 
+  /** The slot this client controls; the camera follows it. */
+  setLocalSlot(slot: number): void {
+    this.localSlot = slot;
+  }
+
   async load(): Promise<void> {
     this.rebuild();
   }

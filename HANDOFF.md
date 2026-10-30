@@ -35,7 +35,17 @@ npm run check      # tsc --noEmit
 npm run test       # alle net/engine/game/web *_test.ts
 npm run build:web  # tsc -> dist/ + kopieert lokale three.module.js
 node scripts/serve.mjs   # -> http://localhost:8123
+node scripts/browser-check.mjs   # speelt het spel echt in Chromium
 ```
+
+`scripts/browser-check.mjs` bestuurt een lokale Chromium via het
+DevTools-protocol: geen puppeteer, geen `npm install`, geen netwerk. Het kiest
+"Alleen spelen", loopt, springt, terraformt, leest de HUD, en start daarna een
+host en een gast in twee tabs met dezelfde kamercode om te bewijzen dat de gast
+de wereld krijgt en zijn invoer op de host landt. Draai het met de hand (het
+hoort bewust **niet** in `npm run test`: die suite mag nooit een browser of een
+scherm nodig hebben). Sinds de laatste ronde doen de menu-knoppen wat ze zeggen:
+de pagina start in het menu en `Escape` brengt je er terug.
 
 ## Stand van het terrein
 
@@ -45,7 +55,8 @@ hellingen). De oude alternatieven (`game/voxel.ts`, `game/world-voxel.ts`,
 
 ## Open
 
-- **Weer en seizoenen**: de behoeftes zijn er klaar voor, het weer niet.
+- **Weer en seizoenen**: gedaan (`game/weather.ts`, puur uit seed + tick).
+- **Zichtbare weer-effecten**: regen/deeltjes en kou zijn nu alleen HUD + tint.
 - **Echte P2P**: de kernel en het protocol zijn klaar; de WebRTC-adapter met
   STUN/signalering (en de toestemmingsmelding) ontbreekt nog.
 - **Terrein-look** verder afstemmen (vlakgrootte, helling, kleuren).
@@ -53,5 +64,4 @@ hellingen). De oude alternatieven (`game/voxel.ts`, `game/world-voxel.ts`,
 
 ## Checks voor je begint
 
-`npm run check` + `npm run test` moeten groen zijn (19 testbestanden). De
-resterende git-state: schoon, `main` == `origin/main`.
+`npm run check` + `npm run test` moeten groen zijn (27 testbestanden).

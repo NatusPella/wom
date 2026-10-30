@@ -24,4 +24,8 @@ export interface Sim {
   serialize(): Uint8Array;
   /** Rebuild the world (and its seed) from bytes produced by serialize(). */
   deserialize(bytes: Uint8Array): void;
+  /** Optional: make sure a player exists for this slot. The net kernel calls it
+      when a participant joins, so a joining client has a body to look from
+      before it has sent any input. A sim without players can omit it. */
+  ensurePlayer?(slot: number): void;
 }
