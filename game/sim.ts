@@ -34,12 +34,15 @@ export { STEP_HZ, FIXED_DT } from './step.ts';
 const SLOT_COUNT = 16;
 /** Eye height above the ground, in cm. */
 const EYE_CM = 170;
-/** Walking speed in cm/s. */
-const WALK_SPEED = 700;
-/** Gravity per step, in cm/s per step (about 20 m/s^2 over one fixed step). */
-const GRAVITY_PER_STEP = -22;
-/** Jump velocity in cm/s. */
-const JUMP_VELOCITY = 620;
+/** Walking speed in cm/s (4.6 m/s: brisk, but not a vehicle). */
+const WALK_SPEED = 460;
+/**
+ * Gravity in cm/s². A little over real gravity, which is what makes a jump feel
+ * snappy instead of floaty.
+ */
+const GRAVITY = 1800;
+/** Jump velocity in cm/s: an apex of v²/(2g) = 0.77 m in about 0.6 s. */
+const JUMP_VELOCITY = 520;
 // Needs rise in whole milli-need ticks: one point every N steps keeps the
 // integers exact (deterministic) without needing a float accumulator.
 // At 30 steps/s: thirst empties in 5.5 min (1000 * 11 / 30 / 60), hunger in
@@ -322,6 +325,15 @@ export class TerrainSim implements Sim {
 
   // ---- players -------------------------------------------------------------
 
+  /**
+   * Create a player for `slot` if there is none. The host calls this when a
+   * guest joins, so the guest's body exists from the first snapshot instead of
+   * only appearing once the guest happens to send input.
+   */
+  ensurePlayer(slot: number): void {
+    if (!this.players.has(slot)) this.spawnPlayer(slot);
+  }
+
   private spawnPlayer(slot: number): void {
     const spot = this.findLand(0.15 + slot * 0.05);
     this.players.set(slot, {
@@ -356,10 +368,12 @@ export class TerrainSim implements Sim {
       player.z = clampCm(player.z + (-cos * forward - sin * strafe) * perStep, WORLD_SIZE);
     }
 
-    // Gravity + landing on the terrain surface (positions are in cm).
+    // Gravity + landing on the terrain surface (positions are in cm, vy in
+    // cm/s). vy is a velocity, so it has to be scaled by the fixed step before
+    // it is added to a position; adding it raw made a jump 80 m high.
     const ground = (this.map.heightAt(player.x / 100, player.z / 100) + EYE_CM / 100) * 100;
-    player.vy += GRAVITY_PER_STEP;
-    player.y += Math.round(player.vy);
+    if (!player.onGround) player.vy -= Math.round(GRAVITY * FIXED_DT);
+    player.y += Math.round(player.vy * FIXED_DT);
     if (player.y <= ground) {
       player.y = Math.round(ground);
       player.vy = 0;
@@ -367,7 +381,10 @@ export class TerrainSim implements Sim {
     } else {
       player.onGround = false;
     }
-    if (player.onGround && (frame.buttons & Input.JUMP) !== 0) player.vy = JUMP_VELOCITY;
+    if (player.onGround && (frame.buttons & Input.JUMP) !== 0) {
+      player.vy = JUMP_VELOCITY;
+      player.onGround = false;
+    }
 
     const px = player.x / 100;
     const pz = player.z / 100;
