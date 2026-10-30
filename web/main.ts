@@ -12,6 +12,7 @@
 import { Engine } from '../engine/engine.ts';
 import { InputState } from '../engine/input.ts';
 import { SaveStore } from '../engine/save.ts';
+import { a11yFromPreferences, applyA11y, devReadout, wantsDevOverlay } from './devtools.ts';
 import { SAVE_MIGRATIONS, SAVE_VERSION, browserStorage, bytesToBase64, loadInto } from './save-game.ts';
 import { createRenderBackend } from './render-three.ts';
 import { GameWorld } from '../game/world-game.ts';
@@ -40,10 +41,19 @@ const hudThirst = document.getElementById('thirst') as HTMLElement;
 const hudStatus = document.getElementById('status') as HTMLElement;
 const hudWeather = document.getElementById('weather') as HTMLElement;
 const hudDeaths = document.getElementById('deaths') as HTMLElement;
+const meterHealth = document.getElementById('health-meter') as HTMLElement;
+const meterHunger = document.getElementById('hunger-meter') as HTMLElement;
+const meterThirst = document.getElementById('thirst-meter') as HTMLElement;
 const hudNav = document.getElementById('nav') as HTMLElement;
 const menu = document.getElementById('menu') as HTMLElement;
 const roomInput = document.getElementById('room') as HTMLInputElement;
 const errorBox = document.getElementById('error') as HTMLElement;
+
+// Accessibility first: a player who asked their system for less motion should
+// not see a single eased frame before the setting kicks in.
+const reducedMotionQuery = window.matchMedia?.('(prefers-reduced-motion: reduce)');
+const a11y = a11yFromPreferences(reducedMotionQuery?.matches === true);
+applyA11y(document.documentElement, a11y);
 
 const SLOT_LOCAL = 0;
 const SLOT_GUEST = 1;
@@ -170,6 +180,18 @@ async function start(): Promise<void> {
     };
   };
 
+  const readout = devReadout(location.search);
+  let devEl: HTMLElement | null = null;
+  if (readout && wantsDevOverlay(location.search)) {
+    devEl = document.createElement('div');
+    devEl.id = 'wom-dev';
+    // Decorative for a screen reader: it changes 60 times a second.
+    devEl.setAttribute('aria-hidden', 'true');
+    document.body.appendChild(devEl);
+  }
+  let devText = '';
+  let lastFrameStart = performance.now();
+
   const engine = new Engine({ fixedDt: FIXED_DT, maxSteps: 5 }, {
     step() {
       if (guestSession) {
@@ -201,6 +223,23 @@ async function start(): Promise<void> {
       (window as any).__wom.frames++;
       (window as any).__wom.renderables = world.renderables().length;
       (window as any).__wom.joined = guestSession ? guestSession.joined : true;
+      if (readout && devEl) {
+        const now = performance.now();
+        const text = readout.update({
+          frames: (window as any).__wom.frames,
+          tick: sim.tick,
+          renderables: (window as any).__wom.renderables,
+          frameMs: now - lastFrameStart,
+          seed: SEED,
+          slot: localSlot,
+        });
+        lastFrameStart = now;
+        // Every frame writes would thrash the DOM for nothing.
+        if (text !== devText) {
+          devText = text;
+          devEl.textContent = text;
+        }
+      }
       input.endFrame();
     },
   });
@@ -282,6 +321,10 @@ async function start(): Promise<void> {
     hudHealth.textContent = `${player.health}`;
     hudHunger.textContent = `${hungerPct}%`;
     hudThirst.textContent = `${thirstPct}%`;
+    // The bars are visual only; a screen reader reads these values instead.
+    meterHealth.setAttribute('aria-valuenow', String(player.health));
+    meterHunger.setAttribute('aria-valuenow', String(hungerPct));
+    meterThirst.setAttribute('aria-valuenow', String(thirstPct));
     if (!player.alive) hudStatus.textContent = 'Je bent bezweken — druk op spatie om opnieuw te beginnen.';
     const deaths = sim.deathsOf(localSlot);
     if (deaths !== lastDeaths) {

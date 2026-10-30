@@ -25,6 +25,37 @@
     #hunger-fill { background: #b9770e; }
     #thirst-fill { background: #1f6f9c; }
 
+    /* Accessibility: the root element carries these classes (engine/a11y.ts). */
+    html.reduce-motion .fill { transition: none; }
+    html.reduce-motion * { animation-duration: .001ms !important; animation-iteration-count: 1 !important;
+                           transition-duration: .001ms !important; }
+    /* Colour-blind palettes: the health/hunger/thirst bars are the only place
+       where colour alone carries meaning, so each gets a distinguishable hue. */
+    html.cb-deuteranopia #health-fill { background: #0072b2; }
+    html.cb-deuteranopia #hunger-fill { background: #e69f00; }
+    html.cb-deuteranopia #thirst-fill { background: #56b4e9; }
+    html.cb-protanopia #health-fill { background: #004488; }
+    html.cb-protanopia #hunger-fill { background: #ddaa33; }
+    html.cb-protanopia #thirst-fill { background: #88ccee; }
+    html.cb-tritanopia #health-fill { background: #d55e00; }
+    html.cb-tritanopia #hunger-fill { background: #cc79a7; }
+    html.cb-tritanopia #thirst-fill { background: #009e73; }
+    /* Subtitle scale from the a11y config (sub-75 .. sub-200). */
+    html.sub-75 #weather, html.sub-75 #nav, html.sub-75 #deaths { font-size: 10px; }
+    html.sub-125 #weather, html.sub-125 #nav, html.sub-125 #deaths { font-size: 15px; }
+    html.sub-150 #weather, html.sub-150 #nav, html.sub-150 #deaths { font-size: 18px; }
+    html.sub-175 #weather, html.sub-175 #nav, html.sub-175 #deaths { font-size: 21px; }
+    html.sub-200 #weather, html.sub-200 #nav, html.sub-200 #deaths { font-size: 24px; }
+    /* Visible focus target for keyboard players. */
+    button:focus-visible, input:focus-visible { outline: 3px solid #ffd166; outline-offset: 2px; }
+    /* Screen readers get the HUD as text; the bars are decoration. */
+    #hud .bar { forced-color-adjust: none; }
+
+    /* Dev readout (?dev / ?perf). Never shown without the flag. */
+    #wom-dev { position: fixed; left: 12px; bottom: 12px; font: 11px/1.4 ui-monospace, monospace;
+               color: #d9f7ff; background: rgba(0,0,0,.62); padding: 4px 8px; border-radius: 4px;
+               pointer-events: none; z-index: 10; }
+
     #hint { position: fixed; left: 12px; top: 12px; color: #123; background: rgba(255,255,255,.8);
             padding: 6px 10px; border-radius: 6px; max-width: 46ch; }
     #status { position: fixed; right: 12px; top: 12px; color: #123; background: rgba(255,255,255,.8);
@@ -61,12 +92,12 @@
   </div>
   <div id="status">Laden…</div>
 
-  <div id="hud">
-    <div class="bar"><div class="fill" id="health-fill"></div><div class="label"><span>Leven</span><span id="health">100</span></div></div>
-    <div class="bar"><div class="fill" id="hunger-fill"></div><div class="label"><span>Honger</span><span id="hunger">0%</span></div></div>
-    <div class="bar"><div class="fill" id="thirst-fill"></div><div class="label"><span>Dorst</span><span id="thirst">0%</span></div></div>
+  <div id="hud" role="group" aria-label="Toestand van je speler">
+    <div class="bar" role="meter" aria-label="Leven" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100" id="health-meter"><div class="fill" id="health-fill"></div><div class="label" aria-hidden="true"><span>Leven</span><span id="health">100</span></div></div>
+    <div class="bar" role="meter" aria-label="Honger" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="hunger-meter"><div class="fill" id="hunger-fill"></div><div class="label" aria-hidden="true"><span>Honger</span><span id="hunger">0%</span></div></div>
+    <div class="bar" role="meter" aria-label="Dorst" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="thirst-meter"><div class="fill" id="thirst-fill"></div><div class="label" aria-hidden="true"><span>Dorst</span><span id="thirst">0%</span></div></div>
     <div id="weather">lente · helder · 20°</div>
-    <div id="deaths"></div>
+    <div id="deaths" role="status"></div>
     <div id="nav"></div>
   </div>
 

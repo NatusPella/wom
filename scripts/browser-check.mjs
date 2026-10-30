@@ -259,6 +259,21 @@ async function main() {
     const restoredStatus = await solo.eval("document.getElementById('status').textContent");
     check(/hersteld/.test(restoredStatus), `en dat zegt hij ook (${restoredStatus})`);
 
+    // ---- dev-tools en a11y -----------------------------------------------
+    // The panel must be absent for players and present for a developer; the
+    // accessibility classes must reach the root element, not just a test.
+    const noFlag = await solo.eval("!!document.getElementById('wom-dev')");
+    check(noFlag === false, 'zonder ?dev staat er geen debug-paneel in de weg');
+
+    await solo.send('Page.navigate', { url: BASE + '?mode=solo&dev' });
+    await solo.waitFor("!!window.__womStats && window.__womStats().mode === 'solo'", 25000, 'de pagina met ?dev');
+    const devText = await solo.eval("(() => { const el = document.getElementById('wom-dev'); return el ? el.textContent : null; })()");
+    check(!!devText && /tick \d+/.test(devText) && /fps \d+/.test(devText), `?dev toont tick en fps (${devText})`);
+    const motionAttr = await solo.eval("document.documentElement.getAttribute('data-a11y-motion')");
+    check(motionAttr === 'full' || motionAttr === 'reduced', `de a11y-stand staat op het root-element (${motionAttr})`);
+    const thirstAria = await solo.eval("document.getElementById('thirst-meter').getAttribute('aria-valuenow')");
+    check(/^\d+$/.test(String(thirstAria)), `de dorst is voor een schermlezer leesbaar (aria-valuenow=${thirstAria})`);
+
     // ---- samen spelen -----------------------------------------------------
     const host = solo;
     // Back to the menu is not needed: reload for a clean host session.
@@ -288,8 +303,11 @@ async function main() {
       document.getElementById('room').value = ${JSON.stringify(room)};
       document.getElementById('start-join').click();
     })()`);
-    await guest.waitFor('window.__womStats().frames > 30', 25000, 'de gast-frames');
-    await guest.waitFor('window.__womStats().joined === true', 20000, 'de gast die de wereld ontvangt');
+    // The world arriving is what matters, not a frame count: on a small or busy
+    // machine software WebGL runs at a few frames per second and a threshold of
+    // 30 frames says nothing about whether the join worked.
+    await guest.waitFor('window.__womStats().joined === true', 30000, 'de gast die de wereld ontvangt');
+    await guest.waitFor('window.__womStats().frames > 3', 30000, 'de gast die rendert');
 
     await foreground(guest);
     const guestStats = await guest.eval('window.__womStats()');
