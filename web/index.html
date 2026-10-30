@@ -87,6 +87,11 @@
                padding: 18px 20px; box-shadow: 0 12px 40px rgba(0,0,0,.35); }
     #consent::backdrop, #net-consent::backdrop { background: rgba(0,0,0,.55); }
 
+    .people { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+    .people li { display: flex; align-items: center; gap: 10px; }
+    .people .who { flex: 1; }
+    .people .what { color: #456; font-size: 12px; }
+
     #hint { position: fixed; left: 12px; top: 12px; color: #123; background: rgba(255,255,255,.8);
             padding: 6px 10px; border-radius: 6px; max-width: 46ch; }
     #status { position: fixed; right: 12px; top: 12px; color: #123; background: rgba(255,255,255,.8);
@@ -149,6 +154,13 @@
         <button id="start-join">Meedoen</button>
         <div id="error" hidden></div>
       </div>
+      <div class="sep"></div>
+      <details id="people" hidden>
+        <summary>Wie doen er mee</summary>
+        <p id="people-summary" class="hint-small"></p>
+        <ul id="people-list" class="people"></ul>
+        <p id="people-note" class="hint-small" hidden></p>
+      </details>
       <div class="sep"></div>
       <details id="p2p">
         <summary>Over het netwerk spelen (P2P)</summary>

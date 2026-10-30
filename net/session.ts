@@ -59,12 +59,41 @@ export class HostSession {
   private snapSeq = 0;
   private snapAccum = 0;
   private guests = new Map<number, GuestState>(); // slot -> state
+  /** Tokens the host removed on purpose. A kicked guest that reconnects with
+      its old token would otherwise be re-admitted, which turns "kick" into a
+      speed-dial for "reconnect". */
+  private kicked = new Set<string>();
 
   constructor(sim: Sim) {
     this.sim = sim;
   }
 
   get guestCount(): number { return this.guests.size; }
+
+  /** Slots currently occupied by a guest, in order (for the host's UI). */
+  get guestSlots(): number[] { return [...this.guests.keys()].sort((a, b) => a - b); }
+
+  /**
+   * Remove a guest on purpose.
+   *
+   * The guest gets a BYE so it can say "you were removed" instead of retrying the
+   * handshake forever, its token is remembered so a reconnect is refused, and the
+   * slot is freed immediately: the host should not have to wait out the resume
+   * window for a guest it just threw out.
+   */
+  kick(slot: number): boolean {
+    const g = this.guests.get(slot);
+    if (!g) return false;
+    this.kicked.add(g.token);
+    g.transport.send(encode(MsgType.BYE, 0, 0));
+    g.transport.close();
+    this.guests.delete(slot);
+    this.freeSlots.add(slot);
+    // Without this the kicked player's body stays in the world, standing still
+    // and visible to everyone still playing.
+    this.sim.removePlayer?.(slot);
+    return true;
+  }
 
   /** Wire a freshly-connected guest transport to the host. */
   accept(transport: Transport): void {
@@ -130,6 +159,13 @@ export class HostSession {
   private onHello(transport: Transport, f: Frame): void {
     const hi = readHello(f);
     if (!hi || hi.version !== PROTO_VERSION || !hi.token) return;
+    if (this.kicked.has(hi.token)) {
+      // Tell it why, then let go: silently dropping the HELLO leaves the guest
+      // retrying for as long as the tab is open.
+      transport.send(encode(MsgType.BYE, 0, 0));
+      transport.close();
+      return;
+    }
     const existing = this.guestByToken(hi.token);
     if (existing) {
       // Rebind only a lost guest; a still-active token just gets a (idempotent)
@@ -239,6 +275,9 @@ export class GuestSession {
   private sim: Sim | null;
   private reliable = new Reliable();
   private stateLoaded = false;
+  /** Set when the host removed us on purpose. Terminal: unlike 'lost' this does
+      not recover, because retrying would just be refused again. */
+  private wasKicked = false;
 
   constructor(transport: Transport, rand: () => number = Math.random, token?: string, sim?: Sim) {
     this.transport = transport;
@@ -250,7 +289,8 @@ export class GuestSession {
     };
   }
 
-  get status(): 'connecting' | 'active' | 'lost' {
+  get status(): 'connecting' | 'active' | 'lost' | 'kicked' {
+    if (this.wasKicked) return 'kicked';
     if (this.slot < 0) return 'connecting';
     if (this.now - this.lastRecv > LOST_AFTER) return 'lost';
     return 'active';
@@ -259,7 +299,7 @@ export class GuestSession {
   /** True once the full world from the host has been applied to `sim`. */
   get joined(): boolean { return this.stateLoaded; }
   /** True when a slot is assigned and the world is loaded: safe to render. */
-  get ready(): boolean { return this.slot >= 0 && this.stateLoaded; }
+  get ready(): boolean { return !this.wasKicked && this.slot >= 0 && this.stateLoaded; }
   get sessionToken(): string { return this.token; }
   get snapshot(): Uint8Array | null { return this.lastSnap; }
 
@@ -267,6 +307,9 @@ export class GuestSession {
 
   tick(dt: number): void {
     this.now += dt;
+    // A kicked guest sends nothing, including HELLO: the host refuses the token,
+    // so retrying would be noise for both sides.
+    if (this.wasKicked) return;
     if (this.slot < 0) {
       this.helloAccum += dt;
       if (this.helloAccum >= HELLO_RETRY) {
@@ -298,6 +341,13 @@ export class GuestSession {
           this.stateLoaded = true;
         });
         this.transport.send(ack);
+        break;
+      }
+      case MsgType.BYE: {
+        // Only the host sends BYE. It means "you were removed", not "you fell
+        // away": there is a human decision behind it, so stop trying.
+        this.wasKicked = true;
+        this.slot = -1;
         break;
       }
       case MsgType.SNAP: {

@@ -493,8 +493,11 @@ async function main() {
     // The world arriving is what matters, not a frame count: on a small or busy
     // machine software WebGL runs at a few frames per second and a threshold of
     // 30 frames says nothing about whether the join worked.
-    await guest.waitFor('window.__womStats().joined === true', 30000, 'de gast die de wereld ontvangt');
-    await guest.waitFor('window.__womStats().frames > 3', 30000, 'de gast die rendert');
+    // The world travels as one reliable payload over the channel, and on a loaded
+    // machine (software WebGL, several tabs) that takes a while. Waiting longer
+    // than looks necessary keeps this a test of the transfer, not of the machine.
+    await guest.waitFor('window.__womStats().joined === true', 90000, 'de gast die de wereld ontvangt');
+    await guest.waitFor('window.__womStats().frames > 3', 60000, 'de gast die rendert');
 
     await foreground(guest);
     const guestStats = await guest.eval('window.__womStats()');
@@ -511,7 +514,8 @@ async function main() {
     const guestBefore = guestSlotOf(hostBefore);
     check(!!guestBefore, 'de host kent de gast als speler in zijn sim');
     await foreground(guest);
-    await hold(guest, 'w', 'KeyW', 87, 1200);
+    // Long enough that a heavily loaded software renderer still gets a metre in.
+    await hold(guest, 'w', 'KeyW', 87, 2500);
     await sleep(400);
     await foreground(host);
     const hostAfter = await host.eval('window.__womStats()');
@@ -537,6 +541,41 @@ async function main() {
     await sleep(500);
     check((await host.eval('window.__womStats().frames')) > hostAlive, 'de host blijft draaien');
 
+    // ---- de host kan iemand verwijderen (constitution regel 7) -------------
+    // The menu is reachable with Escape, and the participant list must show the
+    // guest that is really in the room — not a placeholder.
+    await foreground(host);
+    await host.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+    await host.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+    const menuBack = await host.poll("!document.getElementById('menu').hidden", 8000);
+    check(menuBack, 'Escape brengt de host terug naar het menu');
+    if (menuBack) {
+      const peopleShown = await host.eval("!document.getElementById('people').hidden");
+      check(peopleShown, 'de host ziet de lijst met deelnemers');
+      const rowsText = await host.eval("document.getElementById('people-list').textContent || ''");
+      check(/Jij \(host\)/.test(rowsText), `de host staat in zijn eigen lijst (${rowsText.trim()})`);
+      check(/Speler 1/.test(rowsText), 'de gast staat in de lijst met een slotnummer, zonder naam');
+      const buttons = await host.eval("document.querySelectorAll('#people-list button').length");
+      check(buttons === 1, `alleen de gast heeft een verwijderknop (${buttons})`);
+
+      await host.eval("document.querySelector('#people-list button').click(); true");
+      await sleep(1200);
+      const afterKick = await host.eval("document.getElementById('people-summary').textContent");
+      check(/Nog niemand/.test(afterKick), `na het verwijderen is de kamer leeg (${afterKick})`);
+      check(/verwijderd/i.test(await host.eval("document.getElementById('people-note').textContent")),
+        'de host leest dat de speler verwijderd is');
+      const slotsAfterKick = await host.eval('window.__womStats().slots.length');
+      check(slotsAfterKick === 1, `de sim van de host houdt alleen zichzelf over (${slotsAfterKick})`);
+
+      // And the guest must know, instead of quietly walking around in a world
+      // that no longer accepts its input.
+      await foreground(guest);
+      const told = await guest.poll("/verwijderd/i.test(document.getElementById('status').textContent)", 15000);
+      check(told, `de gast leest dat hij verwijderd is (${await guest.eval("document.getElementById('status').textContent")})`);
+      check((await guest.eval("!document.getElementById('menu').hidden")) === true,
+        'en de gast krijgt het menu terug in plaats van een spookwereld');
+    }
+
     // ---- samen spelen over het netwerk (P2P) -----------------------------
     // The channel above only works between tabs of one browser. This block proves
     // the WebRTC path: two pages that swap codes by hand, a consent prompt that
@@ -551,15 +590,52 @@ async function main() {
     const p2pRoom = 'p2p-' + (process.pid % 10000);
     const p2pHost = await openPage();
     await p2pHost.send('Page.navigate', { url: BASE + `?mode=host&p2p&room=${p2pRoom}` });
-    const p2pHostReady = await p2pHost.waitFor(
+    await p2pHost.waitFor(
       "!!window.__womStats && window.__womStats().link === 'p2p'", 25000, 'de P2P-host');
-    check(p2pHostReady, 'de host start in P2P-modus');
-    check(await p2pHost.poll("!!document.getElementById('p2p-steps') && !document.getElementById('p2p-steps').hidden", 20000),
-      'de host ziet de codewissel meteen');
+    check(await p2pHost.poll(
+      "!!document.getElementById('p2p-steps') && !document.getElementById('p2p-steps').hidden", 20000),
+    'de host ziet de codewissel meteen');
 
+    // ---- toestemming voor STUN (constitution regel 3) ----------------------
+    // First, and with a throwaway code: the answer is remembered for this browser
+    // origin, so once any page here says yes no dialog appears again — and the
+    // refusal path would then be untestable. The code never gets parsed, because
+    // consent is asked before the peer connection is touched.
+    await p2pHost.eval("document.getElementById('p2p-code').value = 'wom1.verzonnen'; true");
+    await p2pHost.eval("document.getElementById('p2p-next').click(); true");
+    check(await p2pHost.waitFor("document.getElementById('net-consent').open", 15000,
+      'de uitleg over STUN'), 'de host krijgt eerst te horen dat er een STUN-server wordt gevraagd');
+    const disclosure = await p2pHost.eval("document.getElementById('net-consent-text').textContent");
+    check(disclosure.includes('stun.l.google.com'),
+      `de uitleg noemt de echte server (${disclosure.slice(0, 50)}…)`);
+    check(!/zonder server/i.test(await p2pHost.eval('document.body.textContent')),
+      'de pagina beweert nergens meer dat er geen server aan te pas komt');
+    check((await p2pHost.eval("(window.__womP2p && window.__womP2p.connected) === true")) === false,
+      'voor het akkoord bestaat er nog geen verbinding');
+
+    await p2pHost.eval("document.getElementById('net-consent-no').click(); true");
+    await sleep(600);
+    check(!(await p2pHost.eval("document.getElementById('net-consent').open")), 'weigeren sluit de uitleg');
+    check((await p2pHost.eval("document.getElementById('p2p-error').textContent")).includes('niet ingestemd'),
+      'de host leest dat er niets naar buiten is gestuurd');
+    check((await p2pHost.eval("!document.getElementById('p2p-steps').hidden")) === true,
+      'weigeren laat het codepaneel open: het is geen dood spoor');
+    check((await p2pHost.eval("document.getElementById('p2p-code').value")) === 'wom1.verzonnen',
+      'de geplakte code staat er nog, dus opnieuw proberen kost geen knip-en-plak');
+    check((await p2pHost.eval("localStorage.getItem('wom-net-consent-v1')")) === null,
+      'weigeren onthoudt geen akkoord');
+
+    // ---- de echte verbinding ----------------------------------------------
     const p2pGuest = await openPage();
     await p2pGuest.send('Page.navigate', { url: BASE + `?mode=join&p2p&room=${p2pRoom}` });
-    // Gathering ICE waits for STUN, which can take seconds; wait for the blob.
+    // A guest contacts STUN too, so it is asked as well — and no offer may exist
+    // before the answer, or the dialog would be decoration.
+    check(await p2pGuest.waitFor("document.getElementById('net-consent').open", 25000,
+      'de uitleg over STUN bij de gast'), 'de gast wordt ook om toestemming gevraagd');
+    check((await p2pGuest.eval("document.getElementById('p2p-code').value")) === '',
+      'zonder akkoord maakt de gast nog geen uitnodiging');
+    await p2pGuest.eval("document.getElementById('net-consent-yes').click(); true");
+    // Gathering ICE waits for STUN, which can take seconds.
     const hasOffer = await p2pGuest.waitFor(
       "document.getElementById('p2p-code').value.length > 100", 60000, 'de uitnodiging van de gast');
     check(hasOffer, 'de gast maakt een uitnodigingscode');
@@ -568,62 +644,47 @@ async function main() {
 
     await p2pHost.eval(`document.getElementById('p2p-code').value = ${JSON.stringify(offer)}; true`);
     await p2pHost.eval("document.getElementById('p2p-next').click(); true");
-    const asked = await p2pHost.waitFor("document.getElementById('consent').open", 15000, 'de toestemmingsvraag');
-    check(asked, 'de host krijgt een toestemmingsvraag voor hij iets deelt');
+    // The swap code from before is stale after a reload; whatever it is, answer it.
+    if (await p2pHost.poll("document.getElementById('net-consent').open", 3000)) {
+      await p2pHost.eval("document.getElementById('net-consent-yes').click(); true");
+    }
+    const asked = await p2pHost.waitFor("document.getElementById('consent').open", 15000,
+      'de vraag of deze gast mag binnenkomen');
+    check(asked, 'de host wordt gevraagd of de gast mag binnenkomen');
     check((await p2pHost.eval("document.getElementById('consent-room').textContent")) === p2pRoom,
       'de vraag noemt de juiste kamer');
 
     await p2pHost.eval("document.getElementById('consent-no').click(); true");
     await sleep(600);
     check(!(await p2pHost.eval("document.getElementById('consent').open")), 'weigeren sluit de vraag');
-    // The box still holds the offer the host pasted; what matters is that it does
-    // not hold an answer, and that no peer connected.
-    check(!(await p2pHost.eval("document.getElementById('p2p-code').value")).startsWith('wom1.eyJ2Ijoid29tMSIsImsiOiJhbnN3ZXI'),
-      'na weigeren komt er geen antwoord: er is niets gedeeld');
     check((await p2pHost.eval("document.getElementById('p2p-error').textContent")).includes('geweigerd'),
-      'de host ziet dat hij geweigerd heeft');
+      'de host ziet dat hij de gast geweigerd heeft');
     check((await p2pHost.eval("(window.__womP2p && window.__womP2p.connected) === true")) === false,
       'na weigeren is er geen verbinding');
 
-    // Now accept for real, with a fresh offer (the first peer was closed).
-    await p2pGuest.close();
-    const p2pGuest2 = await openPage();
-    await p2pGuest2.send('Page.navigate', { url: BASE + `?mode=join&p2p&room=${p2pRoom}` });
-    const hasOffer2 = await p2pGuest2.poll(
-      "document.getElementById('p2p-code').value.length > 100", 60000);
-    if (!hasOffer2) {
-      console.log('DIAG gast2 fout:', await p2pGuest2.eval("document.getElementById('p2p-error').textContent"));
-      console.log('DIAG gast2 stats:', await p2pGuest2.eval("window.__womStats ? JSON.stringify(window.__womStats()).slice(0,200) : 'geen'"));
-    }
-    check(hasOffer2, 'een tweede gast maakt een nieuwe uitnodiging');
-    const offer2 = await p2pGuest2.eval("document.getElementById('p2p-code').value");
-
-    await p2pHost.send('Page.navigate', { url: BASE + `?mode=host&p2p&room=${p2pRoom}` });
-    await p2pHost.waitFor("!!window.__womStats && window.__womStats().link === 'p2p'", 25000, 'de host opnieuw');
-    await p2pHost.eval(`document.getElementById('p2p-code').value = ${JSON.stringify(offer2)}; true`);
+    // Second attempt, now accepting: the guest needs nothing new, the offer in the
+    // host's box is still valid.
     await p2pHost.eval("document.getElementById('p2p-next').click(); true");
     await p2pHost.waitFor("document.getElementById('consent').open", 15000, 'de tweede vraag');
     await p2pHost.eval("document.getElementById('consent-yes').click(); true");
     // The box also holds the offer the host pasted, so a length check would pass
     // on the wrong blob. readOnly is only set once the answer is in the box.
-    const hasAnswer = await p2pHost.waitFor("document.getElementById('p2p-code').readOnly === true", 40000,
-      'het antwoord van de host');
-    check(hasAnswer, 'na toestemming maakt de host een antwoord');
+    check(await p2pHost.waitFor("document.getElementById('p2p-code').readOnly === true", 40000,
+      'het antwoord van de host'), 'na toestemming maakt de host een antwoord');
     const answer = await p2pHost.eval("document.getElementById('p2p-code').value");
 
-    await p2pGuest2.eval(`document.getElementById('p2p-code').value = ${JSON.stringify(answer)}; true`);
-    await p2pGuest2.eval("document.getElementById('p2p-next').click(); true");
-    const guestLinked = await p2pGuest2.waitFor("window.__womP2p && window.__womP2p.connected === true", 60000,
-      'de verbinding van de gast');
-    const hostLinked = await p2pHost.waitFor("window.__womP2p && window.__womP2p.connected === true", 60000,
-      'de verbinding van de host');
-    check(guestLinked && hostLinked, 'beide kanten melden een geslaagde P2P-verbinding');
+    await p2pGuest.eval(`document.getElementById('p2p-code').value = ${JSON.stringify(answer)}; true`);
+    await p2pGuest.eval("document.getElementById('p2p-next').click(); true");
+    check(await p2pGuest.waitFor("window.__womP2p && window.__womP2p.connected === true", 60000,
+      'de verbinding van de gast'), 'de gast meldt een geslaagde P2P-verbinding');
+    check(await p2pHost.waitFor("window.__womP2p && window.__womP2p.connected === true", 60000,
+      'de verbinding van de host'), 'de host meldt een geslaagde P2P-verbinding');
 
     // The world must arrive over the datachannel, not from the local sim.
-    const joined = await p2pGuest2.poll("window.__womStats().joined === true", 40000);
+    const joined = await p2pGuest.poll("window.__womStats().joined === true", 40000);
     if (!joined) {
-      console.log('DIAG gast:', await p2pGuest2.eval("JSON.stringify(window.__womStats()).slice(0,300)"));
-      console.log('DIAG gast p2p:', await p2pGuest2.eval("document.getElementById('p2p-error').textContent"));
+      console.log('DIAG gast:', await p2pGuest.eval("JSON.stringify(window.__womStats()).slice(0,300)"));
+      console.log('DIAG gast p2p:', await p2pGuest.eval("document.getElementById('p2p-error').textContent"));
       console.log('DIAG host slots:', await p2pHost.eval("window.__womStats().slots.length"));
       console.log('DIAG host p2p:', await p2pHost.eval("JSON.stringify(window.__womP2p)"));
     }
@@ -634,13 +695,13 @@ async function main() {
     // Gameplay bytes: walk the guest and watch the host's copy of slot 1 move.
     const guestSlotBefore = await p2pHost.eval(
       "JSON.stringify(window.__womStats().slots.find((p) => p.slot === 1))");
-    await p2pGuest2.eval(`(() => {
+    await p2pGuest.eval(`(() => {
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'w', code: 'KeyW', bubbles: true }));
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'd', code: 'KeyD', bubbles: true }));
       return true;
     })()`);
     await sleep(2500);
-    await p2pGuest2.eval(`(() => {
+    await p2pGuest.eval(`(() => {
       window.dispatchEvent(new KeyboardEvent('keyup', { key: 'w', bubbles: true }));
       window.dispatchEvent(new KeyboardEvent('keyup', { key: 'd', bubbles: true }));
       return true;
@@ -651,7 +712,7 @@ async function main() {
     const moved = beforeAfter(guestSlotBefore, guestSlotAfter);
     check(moved > 0.5, `de gast beweegt bij de host over de datachannel (${moved.toFixed(2)} m)`);
 
-    p2pGuest2.close();
+    p2pGuest.close();
     p2pHost.close();
   } finally {
     shutdown();

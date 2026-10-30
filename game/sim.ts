@@ -334,6 +334,12 @@ export class TerrainSim implements Sim {
     if (!this.players.has(slot)) this.spawnPlayer(slot);
   }
 
+  /** Drop a body nobody drives any more (a guest the host removed). */
+  removePlayer(slot: number): void {
+    this.players.delete(slot);
+    this.pending.delete(slot);
+  }
+
   private spawnPlayer(slot: number): void {
     const spot = this.findLand(0.15 + slot * 0.05);
     this.players.set(slot, {

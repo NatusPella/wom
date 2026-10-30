@@ -28,4 +28,8 @@ export interface Sim {
       when a participant joins, so a joining client has a body to look from
       before it has sent any input. A sim without players can omit it. */
   ensurePlayer?(slot: number): void;
+  /** Optional: drop a player's body. The net kernel calls it when the host
+      removes someone: a body nobody drives would keep standing in the world and
+      keep showing up for the other guests. A sim without players can omit it. */
+  removePlayer?(slot: number): void;
 }

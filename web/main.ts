@@ -18,7 +18,7 @@ import { ChannelTransport, HANDSHAKE_TIMEOUT_MS, MIN_ROOM_LENGTH, hostFromOffer,
 import type { RtcPeer } from '../net/webrtc.ts';
 import type { Transport } from '../contracts/transport.ts';
 import { createRtcPeer, describeRtcError, webrtcSupported } from './webrtc-rtc.ts';
-import { grantNetConsent, hasNetConsent, netDisclosureText } from './net-consent.ts';
+import { grantNetConsent, hasNetConsent, netDisclosureText, NET_CONSENT_KEY } from './net-consent.ts';
 import { workerMesher, type TerrainMesher } from '../game/terrain-mesh.ts';
 import {
   TOUCH_BUTTONS, applyStick, loadBindings, pollGamepad, rebindKey, releaseTouch, saveBindings,
@@ -38,6 +38,7 @@ import { FIXED_DT, Input, TerrainSim, encodeInput } from '../game/sim.ts';
 import type { PlayerState } from '../game/state.ts';
 import { HostSession, GuestSession } from '../net/session.ts';
 import { hostRoom, joinRoom } from './transport-channel.ts';
+import { kickedNotice, kickNotice, participantRows, participantsSummary } from './participants.ts';
 import { WORLD_SIZE } from '../game/terrain-data.ts';
 
 /**
@@ -136,6 +137,8 @@ async function start(): Promise<void> {
   let yaw = 0;
   let pitch = -0.1;
   let guestSession: GuestSession | null = null;
+  /** Set once the removal notice has been shown, so it is not re-shown per frame. */
+  let kickedTold = false;
   let hostSession: HostSession | null = null;
   let localSlot = SLOT_LOCAL;
   // How the two sides reach each other. Same-browser play uses the channel; two
@@ -187,6 +190,15 @@ async function start(): Promise<void> {
   if (!guestSession) {
     const restored = loadInto(sim, saves);
     if (restored) hudStatus.textContent = `${hudStatus.textContent} — wereld hersteld`;
+  }
+
+  paintParticipants(hostSession, config.room ?? '');
+  // A guest joining or leaving only shows up in the count, so repaint on a low
+  // frequency instead of hooking every kernel event: one second is faster than a
+  // human notices and far cheaper than a per-frame DOM write.
+  if (hostSession) {
+    const session = hostSession;
+    setInterval(() => paintParticipants(session, config.room ?? ''), 1000);
   }
 
   const mesher = terrainMesher();
@@ -338,6 +350,14 @@ async function start(): Promise<void> {
         hostSession?.tick(FIXED_DT);
       }
       guestSession?.tick(FIXED_DT);
+      if (guestSession && guestSession.status === 'kicked' && !kickedTold) {
+        kickedTold = true;
+        hudStatus.textContent = kickedNotice();
+        menu.hidden = false;
+        // The world is the host's; continuing to walk in a copy of it after being
+        // removed would look like the removal did not work.
+        document.exitPointerLock?.();
+      }
     },
     camera: eyeNow,
     present(renderables, _alpha) {
@@ -352,6 +372,7 @@ async function start(): Promise<void> {
       (window as any).__wom.frames++;
       (window as any).__wom.renderables = world.renderables().length;
       (window as any).__wom.joined = guestSession ? guestSession.joined : true;
+      (window as any).__wom.netConsent = hasNetConsent(browserStorage());
       if (readout && devEl) {
         const now = performance.now();
         const text = readout.update({
@@ -656,7 +677,10 @@ function wireP2pHost(session: HostSession, room: string): () => void {
   let peer: RtcPeer | null = null;
   let closed = false;
 
-  (async () => {
+  // The whole flow is one loop, not one pass: refusing the STUN question must
+  // leave the player at the paste box with the answer still in hand, not at a
+  // dead panel with no button that does anything.
+  const run = async (): Promise<void> => {
     const panel = p2pPanel();
     if (!panel || !webrtcSupported()) {
       showP2pError('deze browser kan geen directe verbinding opzetten');
@@ -667,46 +691,56 @@ function wireP2pHost(session: HostSession, room: string): () => void {
       'Plak hier de uitnodigingscode van je medespeler. Daarna krijg je een antwoord dat je terugstuurt.';
     panel.copy.hidden = true;
 
-    const offer = await waitForNextClick(panel);
-    if (closed || !offer) return;
-
-    if (!(await askNetConsent(room))) {
-      showP2pError('je hebt niet ingestemd met het opzoeken van je adres; er is niets naar buiten gestuurd. Speel lokaal met twee tabbladen, of probeer het opnieuw.');
-      panel.steps.hidden = true;
-      return;
-    }
-    if (closed) return;
-
-    try {
-      peer = createRtcPeer(false);
-      const link = await hostFromOffer(peer, offer, (askedRoom) => {
-        // A blob carries its own room code; connecting two different rooms is
-        // almost always a paste error, so ask and show it.
-        return askConsent(askedRoom);
-      }, SLOT_GUEST);
-      if (!link) {
-        showP2pError('je hebt het verzoek geweigerd; er is niets gedeeld.');
-        peer.close();
-        return;
+    // One loop over both questions. Every "no" — to STUN, or to the guest — is an
+    // answer, not the end of the panel: the player stays at the paste box with the
+    // code still in it, so trying again costs one click instead of a reload.
+    for (;;) {
+      const offer = await waitForNextClick(panel);
+      if (closed || !offer) return;
+      if (!(await askNetConsent(room))) {
+        showP2pError('je hebt niet ingestemd met het opzoeken van je adres; er is niets naar buiten gestuurd. De code hierboven is nog geldig: klik op Verder om het opnieuw te proberen, of speel lokaal met twee tabbladen.');
+        if (closed) return;
+        continue;
       }
-      panel.instruction.textContent =
-        `Antwoord voor kamer "${link.room}". Stuur dit terug naar je medespeler; daarna ben je verbonden.`;
-      panel.code.value = link.answer;
-      panel.code.readOnly = true;
-      panel.copy.hidden = false;
-      panel.next.disabled = true;
+      if (closed) return;
 
-      const transport = await withTimeout(link.connected, HANDSHAKE_TIMEOUT_MS);
-      session.accept(transport);
-      hudStatus.textContent = `Samen spelen — gast verbonden via P2P in kamer ${link.room}`;
-      panel.steps.hidden = true;
-      (window as any).__womP2p = { role: 'host', connected: true };
-    } catch (error) {
-      showP2pError(describeRtcError(error));
-      (window as any).__womP2p = { role: 'host', connected: false };
-      peer?.close();
+      try {
+        peer = createRtcPeer(false);
+        const link = await hostFromOffer(peer, offer, (askedRoom) => {
+          // A blob carries its own room code; connecting two different rooms is
+          // almost always a paste error, so ask and show it.
+          return askConsent(askedRoom);
+        }, SLOT_GUEST);
+        if (!link) {
+          showP2pError('je hebt het verzoek geweigerd; er is niets gedeeld. De code hierboven is nog geldig: klik op Verder om het opnieuw te proberen.');
+          peer.close();
+          peer = null;
+          if (closed) return;
+          continue;
+        }
+          panel.instruction.textContent =
+          `Antwoord voor kamer "${link.room}". Stuur dit terug naar je medespeler; daarna ben je verbonden.`;
+        panel.code.value = link.answer;
+        panel.code.readOnly = true;
+        panel.copy.hidden = false;
+        panel.next.disabled = true;
+
+        const transport = await withTimeout(link.connected, HANDSHAKE_TIMEOUT_MS);
+        session.accept(transport);
+        hudStatus.textContent = `Samen spelen — gast verbonden via P2P in kamer ${link.room}`;
+        panel.steps.hidden = true;
+        (window as any).__womP2p = { role: 'host', connected: true };
+      } catch (error) {
+        showP2pError(describeRtcError(error));
+        (window as any).__womP2p = { role: 'host', connected: false };
+        peer?.close();
+        peer = null;
+        if (closed) return;
+      }
     }
-  })();
+  };
+
+  void run();
 
   return () => {
     closed = true;
@@ -727,17 +761,20 @@ function wireP2pGuest(
   let peer: RtcPeer | null = null;
   let closed = false;
 
-  (async () => {
+  const run = async (): Promise<void> => {
     const panel = p2pPanel();
     if (!panel || !webrtcSupported()) {
       showP2pError('deze browser kan geen directe verbinding opzetten');
       return;
     }
     panel.steps.hidden = false;
-    if (!(await askNetConsent(room))) {
-      showP2pError('je hebt niet ingestemd met het opzoeken van je adres; er is niets naar buiten gestuurd. Speel lokaal met twee tabbladen, of probeer het opnieuw.');
-      panel.steps.hidden = true;
-      return;
+    // Refusing is an answer, not a dead end: stay on the panel so the player can
+    // change their mind without reloading the page.
+    while (!(await askNetConsent(room))) {
+      showP2pError('je hebt niet ingestemd met het opzoeken van je adres; er is niets naar buiten gestuurd. Klik op Verder om het alsnog toe te staan, of speel lokaal met twee tabbladen.');
+      panel.instruction.textContent = 'Klaar om te verbinden?';
+      await waitForNextClick(panel);
+      if (closed) return;
     }
     if (closed) return;
     try {
@@ -762,7 +799,9 @@ function wireP2pGuest(
       (window as any).__womP2p = { role: 'gast', connected: false };
       peer?.close();
     }
-  })();
+  };
+
+  void run();
 
   return () => {
     closed = true;
@@ -1105,10 +1144,84 @@ function wireAudio(mixer: AudioMixer, sink: AudioSink, storage: Storage): void {
   sink.setVolume(mixer.config.volume);
 }
 
+/**
+ * The host's participant list: who is here, and a button to remove a guest.
+ *
+ * Written as one painter over the kernel's current state instead of patching the
+ * DOM per event, so the list cannot drift from the session (that drift is how a
+ * "removed" player stays visible forever).
+ *
+ * The panel only exists for a host: a guest neither sees the list nor can remove
+ * anyone, which is the whole point of the host being the host.
+ */
+interface PeoplePanel {
+  details: HTMLElement;
+  summary: HTMLElement;
+  list: HTMLElement;
+  note: HTMLElement;
+}
+
+function peoplePanel(): PeoplePanel | null {
+  const details = document.getElementById('people');
+  const summary = document.getElementById('people-summary');
+  const list = document.getElementById('people-list');
+  const note = document.getElementById('people-note');
+  if (!details || !summary || !list || !note) return null;
+  return { details, summary, list, note };
+}
+
+function paintParticipants(session: HostSession | null, room: string): void {
+  const panel = peoplePanel();
+  if (!panel) return;
+  panel.details.hidden = session === null;
+  if (!session) return;
+  const slots = session.guestSlots;
+  panel.summary.textContent = participantsSummary(slots.length);
+  panel.list.replaceChildren();
+  for (const row of participantRows(slots, room)) {
+    const li = document.createElement('li');
+    const who = document.createElement('span');
+    who.className = 'who';
+    who.textContent = row.label;
+    const what = document.createElement('span');
+    what.className = 'what';
+    what.textContent = row.state;
+    li.append(who, what);
+    if (row.removable) {
+      const remove = document.createElement('button');
+      remove.textContent = 'Verwijderen';
+      remove.setAttribute('aria-label', `${row.label} verwijderen uit de kamer`);
+      remove.addEventListener('click', () => {
+        if (!session.kick(row.slot)) return;
+        // The host pressed this seconds ago; a confirm dialog for an action that
+        // is already reversible by re-inviting would only slow the right decision.
+        panel.note.textContent = kickNotice(row.slot);
+        panel.note.hidden = false;
+        paintParticipants(session, room);
+      });
+      li.append(remove);
+    }
+    panel.list.append(li);
+  }
+}
+
+/**
+ * Escape does two different things, and confusing them loses the session.
+ *
+ * While the pointer is locked, Escape releases the mouse (the browser does that
+ * itself; we must not also navigate). While the menu is closed, Escape opens it —
+ * that is where the participants list and the host's remove button live, so
+ * "reload the page" would mean losing the room exactly when the host needs it.
+ * From the menu, Escape leaves the session.
+ */
 function wireEscape(): void {
   window.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape' && document.pointerLockElement !== null) return;
-    if (event.key === 'Escape') location.search = '';
+    if (event.key !== 'Escape') return;
+    if (document.pointerLockElement !== null) return;
+    const open = !document.getElementById('menu')?.hidden;
+    if (open) { location.search = ''; return; }
+    menu.hidden = false;
+    (window as any).__womMenu = 'open';
   });
 }
 

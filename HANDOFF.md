@@ -45,6 +45,20 @@
   dezelfde kernel: `BroadcastChannel` tussen tabs, en **WebRTC** over het netwerk
   (`net/webrtc.ts`: versiecode met SDP erin, geen signaleringsserver; de spelers
   dragen de codes zelf over).
+- **Deelnemers en verwijderen** (`net/session.ts` + `web/participants.ts`): de
+  host ziet in het menu wie er meedoet ("Speler 3", nooit een naam) en kan een
+  gast verwijderen. Dat is geen UI-detail maar een constitutie-eis (regel 7):
+  `HostSession.kick(slot)` stuurt een `BYE`, onthoudt het token zodat dezelfde
+  gast niet terugkomt, geeft het slot meteen vrij en haalt het lichaam uit de
+  sim. De gast krijgt status `kicked` — een eindtoestand, geen `lost` — en leest
+  in het menu dat hij verwijderd is in plaats van te wachten op een herverbinding
+  die de host toch weigert.
+- **Toestemming voor STUN** (`web/net-consent.ts`): het enige verkeer dat de
+  machine verlaat is de STUN-lookup, dus de speler leest eerst welke twee servers
+  het zijn, wat ze leren en wat niet — en pas daarna bestaat er een
+  `RTCPeerConnection`. Weigeren is geen dood spoor: het codepaneel blijft open met
+  de geplakte code er nog in. Het akkoord wordt per browser onthouden
+  (`wom-net-consent-v1`), een weigering niet.
 - **Browser** (`web/`): HUD (leven/honger/dorst), startmenu (alleen / host /
   meedoen met kamercode), `BroadcastChannel`-transport voor twee tabs én een
   WebRTC-pad (`?p2p`) met code-uitwisseling en toestemmingsvraag — geen externe
@@ -124,6 +138,16 @@ Wat overblijft is inhoud, geen fundament:
   de check terwijl het samenspelen prima werkt. Wacht op de toestand die je
   bedoelt (`joined`), niet op een snelheid.
 
+- **`send()` en dan `close()` is geen aflevering.** De memtransport had één
+  gedeelde `open`-vlag: `close()` zette die uit en de wachtrij werd bij het
+  afspelen overgeslagen, dus de `BYE` van een kick kwam nooit aan en de gast
+  bleef als 'lost' wachten. Een echt kanaal sluit per richting: wat al op de
+  lijn staat komt aan, en de ontvanger die dicht is gooit weg. Zo doet
+  `net/memtransport.ts` het nu.
+- **Een geweigerd dialoogvenster mag het paneel niet slopen.** De eerste versie
+  van de toestemmingsvraag deed `return` na "nee": de knop Verder deed daarna
+  niets meer en de geplakte code was weg. Elke "nee" is een antwoord, dus de
+  flow is een lus en de speler staat met één klik weer waar hij was.
 - **Twee keer dezelfde afspraak is één afspraak te veel.** De engine was
   wereld-agnostisch *gemaakt* maar de framevolgorde bleef in `web/main.ts` staan.
   Een grens die je niet in een test vastlegt, schuift terug zodra iemand haast
@@ -142,9 +166,9 @@ Wat overblijft is inhoud, geen fundament:
 
 ## Checks voor je begint
 
-`npm run check` + `npm run test` moeten groen zijn (37 testbestanden), en
+`npm run check` + `npm run test` moeten groen zijn (39 testbestanden), en
 `node scripts/browser-check.mjs` hoort te eindigen met "ALLE BROWSERCONTROLES OK"
-(68 controles). Draai die controle met een schone `/tmp` en zonder andere
+(87 controles). Draai die controle met een schone `/tmp` en zonder andere
 Chromium: achtergebleven `/tmp/wom-chrome-*`-profielen en een bezette
 poort 9333 laten de controle "Chromium startte niet" melden, wat op een codefout
 lijkt maar het niet is. Hetzelfde geldt voor een machine die krap bij geheugen
