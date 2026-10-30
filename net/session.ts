@@ -229,6 +229,9 @@ export class GuestSession {
       send one even before a key is pressed. */
   private input: Uint8Array = NEUTRAL_INPUT;
   private lastSnap: Uint8Array | null = null;
+  /** Optional sink for raw snapshot payloads, so a rendering guest can blend
+      them instead of jumping to each newest one. */
+  onSnapshot: ((bytes: Uint8Array) => void) | null = null;
   private sim: Sim | null;
   private reliable = new Reliable();
   private stateLoaded = false;
@@ -296,6 +299,7 @@ export class GuestSession {
       case MsgType.SNAP: {
         this.lastSnap = f.payload;
         this.sim?.applySnapshot?.(f.payload);
+        this.onSnapshot?.(f.payload);
         break;
       }
       default: break;

@@ -26,10 +26,10 @@ import {
   type WorldState,
 } from './state.ts';
 import { Reader, Writer } from './codec.ts';
+import { FIXED_DT, STEP_HZ } from './step.ts';
+import { needRates, regrowMultiplier, weatherAt, type WeatherState } from './weather.ts';
 
-/** Steps per second; the fixed dt is 1/STEP_HZ. */
-export const STEP_HZ = 30;
-export const FIXED_DT = 1 / STEP_HZ;
+export { STEP_HZ, FIXED_DT } from './step.ts';
 
 const SLOT_COUNT = 16;
 /** Eye height above the ground, in cm. */
@@ -42,15 +42,16 @@ const GRAVITY_PER_STEP = -22;
 const JUMP_VELOCITY = 620;
 // Needs rise in whole milli-need ticks: one point every N steps keeps the
 // integers exact (deterministic) without needing a float accumulator.
-// Thirst empties in ~5.5 min, hunger in ~8 min at 60 steps/s: enough to explore.
-const THIRST_EVERY_STEPS = 20;
-const HUNGER_EVERY_STEPS = 28;
+// At 30 steps/s: thirst empties in 5.5 min (1000 * 11 / 30 / 60), hunger in
+// 7.8 min. Long enough to explore, short enough that water is a real concern.
+const THIRST_EVERY_STEPS = 11;
+const HUNGER_EVERY_STEPS = 14;
 /** Thirst/hunger restored per step while drinking / eating, in milli-need. */
 const DRINK_STEP = 20;
 const EAT_STEP = 17;
-// Starving costs one health point every N steps (~2/s): a few tens of seconds
-// to react, not an instant death.
-const STARVE_EVERY_STEPS = 15;
+// Starving costs one health point every N steps (~1.2/s): about a minute and a
+// half to react once a need bottoms out, not an instant death.
+const STARVE_EVERY_STEPS = 25;
 /** Reach (cm) within which a bush can be eaten from. */
 const REACH = 220;
 /** Berries per bush and their regrow interval in ms. */
@@ -125,6 +126,8 @@ export class TerrainSim implements Sim {
   private pending = new Map<number, InputFrame>();
   /** Cached flooded nodes; the terrain is static unless terraformed. */
   private waterNodes: { x: number; z: number }[] | null = null;
+  /** Weather is derived from (seed, tick); cached once per tick for the step. */
+  private weatherCache: { tick: number; state: WeatherState } | null = null;
 
   constructor(config: SimConfig) {
     this.seed = config.seed >>> 0;
@@ -159,10 +162,15 @@ export class TerrainSim implements Sim {
         this.spawnPlayer(slot);
       }
     }
+    // A player that sent no input still starves and recovers. A player that DID
+    // send input was already stepped above: running survival twice in one tick
+    // would double every need rate for whoever is actually playing.
+    const stepped = new Set(this.pending.keys());
     this.pending.clear();
-
-    // A player that sent no input still starves and recovers.
-    for (const player of this.players.values()) this.stepSurvival(player, null);
+    for (const player of this.players.values()) {
+      if (stepped.has(player.slot)) continue;
+      this.stepSurvival(player, null);
+    }
 
     this.stepAnimals();
     this.stepBushes();
@@ -208,6 +216,7 @@ export class TerrainSim implements Sim {
     this.animals = state.animals.map(restoreAnimal);
     this.bushes = state.bushes;
     this.pending.clear();
+    this.weatherCache = null;
     // A joining guest already has the full state, so only real edits travel as
     // deltas from here on.
     this.tracker = new TerrainTracker();
@@ -218,6 +227,7 @@ export class TerrainSim implements Sim {
     const snap = decodeSnapshot(bytes);
     if (!snap) return;
     this.tickCount = snap.tick;
+    this.weatherCache = null;
     this.players = new Map(snap.players.map((p) => [p.slot, p]));
     this.animals = snap.animals.map(restoreAnimal);
     this.bushes = snap.bushes;
@@ -330,10 +340,14 @@ export class TerrainSim implements Sim {
   private stepSurvival(player: PlayerState, frame: InputFrame | null): void {
     if (!player.alive) return;
 
-    if (this.tickCount % THIRST_EVERY_STEPS === 0) {
+    // Weather scales the *interval*, not the amount: one whole milli-need per
+    // period keeps the stored state an exact integer, so a deserialized world
+    // continues identically without carrying fractional state around.
+    const rates = needRates(this.weather);
+    if (this.tickCount % scaledEvery(THIRST_EVERY_STEPS, rates.thirst) === 0) {
       player.thirst = Math.min(NEED_MAX, player.thirst + 1);
     }
-    if (this.tickCount % HUNGER_EVERY_STEPS === 0) {
+    if (this.tickCount % scaledEvery(HUNGER_EVERY_STEPS, rates.hunger) === 0) {
       player.hunger = Math.min(NEED_MAX, player.hunger + 1);
     }
 
@@ -355,6 +369,14 @@ export class TerrainSim implements Sim {
     } else if (player.thirst < NEED_MAX / 2 && player.hunger < NEED_MAX / 2) {
       if (this.tickCount % STEP_HZ === 0) player.health = Math.min(HEALTH_MAX, player.health + 1);
     }
+  }
+
+  /** The weather right now; recomputed at most once per tick. */
+  get weather(): WeatherState {
+    if (this.weatherCache && this.weatherCache.tick === this.tickCount) return this.weatherCache.state;
+    const state = weatherAt(this.seed, this.tickCount);
+    this.weatherCache = { tick: this.tickCount, state };
+    return state;
   }
 
   private eatNearby(player: PlayerState, x: number, z: number): void {
@@ -487,8 +509,9 @@ export class TerrainSim implements Sim {
       }
 
       // Needs always drift up, even while the animal is busy acting on them.
-      animal.thirst = Math.min(NEED_MAX, animal.thirst + species.thirstRate * NEED_MAX);
-      animal.hunger = Math.min(NEED_MAX, animal.hunger + species.hungerRate * NEED_MAX);
+      const rates = needRates(this.weather);
+      animal.thirst = Math.min(NEED_MAX, animal.thirst + species.thirstRate * NEED_MAX * rates.thirst);
+      animal.hunger = Math.min(NEED_MAX, animal.hunger + species.hungerRate * NEED_MAX * rates.hunger);
     }
   }
 
@@ -554,12 +577,16 @@ export class TerrainSim implements Sim {
   }
 
   private stepBushes(): void {
+    // Wet weather and spring speed growth up; winter nearly stops it. The
+    // counter stays an integer by adding a rounded step instead of a float.
+    const speed = regrowMultiplier(this.weather);
+    const stepMs = Math.max(1, Math.round((1000 / STEP_HZ) * speed));
     for (const bush of this.bushes) {
       if (bush.berries >= BUSH_CAPACITY) {
         bush.regrowMs = 0;
         continue;
       }
-      bush.regrowMs += Math.round(1000 / STEP_HZ);
+      bush.regrowMs += stepMs;
       if (bush.regrowMs >= BUSH_REGROW_MS) {
         bush.regrowMs = 0;
         bush.berries += 1;
@@ -631,6 +658,16 @@ export class TerrainSim implements Sim {
       z: clamp(z + Math.sin(angle) * distance, 2, WORLD_SIZE - 2),
     };
   }
+}
+
+/**
+ * A need period stretched by a weather multiplier: rate 2 means twice as often,
+ * rate 0.5 half as often. Clamped to at least one step so the modulo stays
+ * meaningful, and rounded to an integer so the tick arithmetic stays exact.
+ */
+function scaledEvery(baseSteps: number, rate: number): number {
+  if (!Number.isFinite(rate) || rate <= 0) return baseSteps;
+  return Math.max(1, Math.round(baseSteps / rate));
 }
 
 function speciesOf(animal: AnimalState): Species {

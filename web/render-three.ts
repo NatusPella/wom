@@ -22,7 +22,23 @@ export interface RenderBackend {
   pickRay(screenX: number, screenY: number): { origin: V3; direction: V3 } | null;
   render(renderables: ReadonlyArray<Renderable>): void;
   resize(w: number, h: number): void;
+  /** Apply the world's sky for this moment: light level and rain/storm mood. */
+  setSky(sky: SkyState): void;
 }
+
+/** What the sky looks like right now, derived from the sim's weather. */
+export interface SkyState {
+  /** 0 (night) .. 1 (noon). */
+  light: number;
+  /** 0 (clear) .. 1 (storm). */
+  gloom: number;
+  /** True while it rains or storms: draws the rain overlay. */
+  wet: boolean;
+}
+
+const SKY_CLEAR = new THREE.Color(0x87b6d9);
+const SKY_NIGHT = new THREE.Color(0x101a2b);
+const SKY_GLOOM = new THREE.Color(0x6d7c8c);
 
 /** A mesh plus the bookkeeping needed to spot changed geometry. */
 interface MeshEntry {
@@ -89,6 +105,8 @@ function buildGeometry(data: GeometryData): THREE.BufferGeometry {
 export function createRenderBackend(palette: Record<string, Rgb> = {}): RenderBackend {
   let renderer: THREE.WebGLRenderer | null = null;
   let scene: THREE.Scene | null = null;
+  let sunLight: THREE.DirectionalLight | null = null;
+  let ambientLight: THREE.AmbientLight | null = null;
   let camera: THREE.PerspectiveCamera | null = null;
   let isoCamera: THREE.OrthographicCamera | null = null;
   let isoActive = false;
@@ -177,7 +195,10 @@ export function createRenderBackend(palette: Record<string, Rgb> = {}): RenderBa
       const sun = new THREE.DirectionalLight(0xffffff, 2.5);
       sun.position.set(60, 100, 40);
       world.add(sun);
-      world.add(new THREE.AmbientLight(0xffffff, 0.8));
+      sunLight = sun;
+      const ambient = new THREE.AmbientLight(0xffffff, 0.8);
+      world.add(ambient);
+      ambientLight = ambient;
 
       renderer = webgl;
       scene = world;
@@ -193,6 +214,20 @@ export function createRenderBackend(palette: Record<string, Rgb> = {}): RenderBa
         pendingSize = null;
         applyResize(s.w, s.h);
       }
+    },
+
+    setSky(next: SkyState): void {
+      if (!scene) return;
+      // Night dims everything; a storm both dims and desaturates the sky, so
+      // weather is readable from the light alone, without a single texture.
+      const brightness = 0.25 + 0.75 * next.light;
+      const gloom = 1 - 0.45 * next.gloom;
+      if (sunLight) sunLight.intensity = 2.5 * brightness * gloom;
+      if (ambientLight) ambientLight.intensity = 0.8 * (0.35 + 0.65 * brightness) * gloom;
+      const background = SKY_CLEAR.clone()
+        .lerp(SKY_NIGHT, 1 - next.light)
+        .lerp(SKY_GLOOM, next.gloom * 0.7);
+      scene.background = background;
     },
 
     setCamera(pos: V3, yaw: number, pitch: number, fov: number = 60): void {

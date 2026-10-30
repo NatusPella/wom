@@ -125,8 +125,8 @@ function drive(sim: TerrainSim, steps: number): void {
   // Faster bookkeeping than a real session: raise thirst to the brim and step.
   sim.playerAt(3)!.thirst = 998;
   let died = false;
-  // Starving costs a health point every 15 steps, so 100 health needs ~50 s.
-  for (let i = 0; i < STEP_HZ * 60; i++) {
+  // Starving costs a health point every 25 steps, so 100 health needs ~83 s.
+  for (let i = 0; i < STEP_HZ * 120; i++) {
     sim.applyInput(3, encodeInput({ buttons: 0, yaw: 0, pitch: 0 }));
     sim.step(FIXED_DT);
     if (sim.playerAt(3)!.alive === false) { died = true; break; }
@@ -140,21 +140,49 @@ function drive(sim: TerrainSim, steps: number): void {
   check(sim.playerAt(3)!.x === deadX, 'een dode speler beweegt niet meer');
 }
 
-// Pacing: a fresh player survives a minute of walking without dying, and the
-// needs visibly move. Survival is a game, not a stopwatch.
+// Pacing: a fresh player survives minutes of walking without dying, and the
+// needs move visibly. Survival is a game, not a stopwatch.
 {
   const sim = new TerrainSim({ seed: 71, animals: 0, bushes: 0 });
   sim.applyInput(1, encodeInput({ buttons: Input.FORWARD, yaw: 0, pitch: 0 }));
   sim.step(FIXED_DT);
+  const player = sim.playerAt(1)!;
   for (let i = 0; i < STEP_HZ * 60; i++) {
     sim.applyInput(1, encodeInput({ buttons: Input.FORWARD, yaw: 300, pitch: 0 }));
     sim.step(FIXED_DT);
   }
-  const player = sim.playerAt(1)!;
   check(player.alive, 'een speler overleeft een minuut wandelen');
   check(player.health === 100, `de speler houdt zijn leven (${player.health})`);
-  check(player.thirst > 100 && player.thirst < 400, `dorst loopt zichtbaar maar rustig op (${player.thirst})`);
-  check(player.hunger > 50 && player.hunger < 400, `honger loopt zichtbaar maar rustig op (${player.hunger})`);
+  check(player.thirst > 30 && player.thirst < 400, `dorst loopt zichtbaar maar rustig op (${player.thirst})`);
+  check(player.hunger > 20 && player.hunger < 400, `honger loopt zichtbaar maar rustig op (${player.hunger})`);
+
+  // Three minutes in, still no death and still meaningful headroom.
+  for (let i = 0; i < STEP_HZ * 120; i++) {
+    sim.applyInput(1, encodeInput({ buttons: Input.FORWARD, yaw: 300, pitch: 0 }));
+    sim.step(FIXED_DT);
+  }
+  check(player.alive && player.health > 60, `na drie minuten leeft de speler nog (${player.health})`);
+}
+
+// Exactly one survival step per tick: a player who sends input must not age
+// twice as fast as one who stands still. This was a real bug.
+{
+  const walking = new TerrainSim({ seed: 71, animals: 0, bushes: 0 });
+  const idle = new TerrainSim({ seed: 71, animals: 0, bushes: 0 });
+  walking.applyInput(1, encodeInput({ buttons: Input.FORWARD, yaw: 0, pitch: 0 }));
+  idle.applyInput(1, encodeInput({ buttons: 0, yaw: 0, pitch: 0 }));
+  walking.step(FIXED_DT);
+  idle.step(FIXED_DT);
+  const a = walking.playerAt(1)!;
+  const b = idle.playerAt(1)!;
+  for (let i = 0; i < STEP_HZ * 60; i++) {
+    walking.applyInput(1, encodeInput({ buttons: Input.FORWARD, yaw: 300, pitch: 0 }));
+    idle.applyInput(1, encodeInput({ buttons: 0, yaw: 300, pitch: 0 }));
+    walking.step(FIXED_DT);
+    idle.step(FIXED_DT);
+  }
+  check(Math.abs(a.thirst - b.thirst) <= 2, `wandelen en stilstaan verouderen even snel (${a.thirst} vs ${b.thirst})`);
+  check(Math.abs(a.hunger - b.hunger) <= 2, `ook de honger loopt gelijk op (${a.hunger} vs ${b.hunger})`);
 }
 
 // Terraforming shows up in the snapshot as a delta, and only once.

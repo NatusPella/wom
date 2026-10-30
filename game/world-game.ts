@@ -18,6 +18,7 @@ import type {
 } from '../contracts/world-provider.ts';
 import type { AnimalState, BushState, PlayerState } from './state.ts';
 import type { TerrainSim } from './sim.ts';
+import { InterpolatedView, type ViewAnimal, type ViewBush, type ViewPlayer } from './interp-view.ts';
 import {
   TERRAIN_SAMPLES,
   WORLD_SIZE,
@@ -128,6 +129,9 @@ const PLAYER_COLOR: [number, number, number] = [0.24, 0.36, 0.58];
 export interface GameWorldOptions {
   /** Player slot the local camera controls; that body is hidden. */
   localSlot?: number;
+  /** Guest mode: render a blended, slightly old frame from the host's
+      snapshots instead of the newest one, so 20 Hz does not look like 20 fps. */
+  interpolate?: boolean;
 }
 
 export class GameWorld implements WorldProvider {
@@ -140,6 +144,9 @@ export class GameWorld implements WorldProvider {
   private heightsSeen: Uint8Array;
   private disposed = false;
 
+  private view: InterpolatedView | null = null;
+  private clock = 0;
+
   private animalGeometry: GeometryData;
   private bushGeometry: GeometryData;
   private bushBareGeometry: GeometryData;
@@ -148,6 +155,7 @@ export class GameWorld implements WorldProvider {
   constructor(sim: TerrainSim, options: GameWorldOptions = {}) {
     this.sim = sim;
     this.localSlot = options.localSlot ?? 0;
+    if (options.interpolate) this.view = new InterpolatedView();
     this.terrain = buildTerrainGeometry(sim.map);
     this.water = buildWaterGeometry();
     this.heightsSeen = this.heightSignature();
@@ -167,13 +175,19 @@ export class GameWorld implements WorldProvider {
   }
 
   /** The sim streams nothing: the whole 96x96 map is resident. */
-  update(_dt: number, _camera: V3): void {
+  update(dt: number, _camera: V3): void {
     if (this.disposed) return;
+    this.clock += dt;
     if (this.terrainChanged()) {
       this.terrain = buildTerrainGeometry(this.sim.map);
       this.heightsSeen = this.heightSignature();
     }
     this.rebuild();
+  }
+
+  /** Guest side: offer a received snapshot payload for the blended view. */
+  feedSnapshot(bytes: Uint8Array): void {
+    this.view?.feed(bytes, this.clock);
   }
 
   renderables(): ReadonlyArray<Renderable> {
@@ -215,20 +229,28 @@ export class GameWorld implements WorldProvider {
       { id: WATER_ID, lod: 0, geometry: this.water, materialKey: 'water' },
     ];
 
-    for (const bush of this.sim.bushStates) {
-      items.push(this.bushRenderable(bush));
-    }
-    for (const animal of this.sim.animalStates) {
-      items.push(this.animalRenderable(animal));
-    }
-    for (const player of this.sim.playerList()) {
-      if (player.slot === this.localSlot) continue;
-      items.push(this.playerRenderable(player));
+    // A guest draws the blended frame; a host (or solo player) draws the sim's
+    // own state, which is already exact.
+    const blended = this.view?.sample(this.clock);
+    if (blended) {
+      for (const bush of blended.bushes) items.push(this.bushRenderable(bush));
+      for (const animal of blended.animals) items.push(this.animalRenderable(animal));
+      for (const player of blended.players) {
+        if (player.slot === this.localSlot) continue;
+        items.push(this.playerRenderable(player));
+      }
+    } else {
+      for (const bush of this.sim.bushStates) items.push(this.bushRenderable(bush));
+      for (const animal of this.sim.animalStates) items.push(this.animalRenderable(animal));
+      for (const player of this.sim.playerList()) {
+        if (player.slot === this.localSlot) continue;
+        items.push(this.playerRenderable(player));
+      }
     }
     this.items = items;
   }
 
-  private bushRenderable(bush: BushState): Renderable {
+  private bushRenderable(bush: BushState | ViewBush): Renderable {
     const x = bush.x / 100;
     const z = bush.z / 100;
     const y = this.sim.heightAt(x, z);
@@ -242,7 +264,7 @@ export class GameWorld implements WorldProvider {
     };
   }
 
-  private animalRenderable(animal: AnimalState): Renderable {
+  private animalRenderable(animal: AnimalState | ViewAnimal): Renderable {
     const x = animal.x / 100;
     const z = animal.z / 100;
     const y = this.sim.heightAt(x, z);
@@ -255,7 +277,7 @@ export class GameWorld implements WorldProvider {
     };
   }
 
-  private playerRenderable(player: PlayerState): Renderable {
+  private playerRenderable(player: PlayerState | ViewPlayer): Renderable {
     const x = player.x / 100;
     const z = player.z / 100;
     // The sim stores the eye position; the body stands on the ground.

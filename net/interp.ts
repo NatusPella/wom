@@ -44,6 +44,12 @@ export class SnapshotBuffer<T> {
   }
 
   get size(): number { return this.entries.length; }
+
+  /** The most recent snapshot, or null before the first one arrived. */
+  get newest(): T | null {
+    const last = this.entries[this.entries.length - 1];
+    return last ? last.data : null;
+  }
 }
 
 export function lerp(a: number, b: number, t: number): number {

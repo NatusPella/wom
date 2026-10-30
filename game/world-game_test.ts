@@ -80,6 +80,37 @@ function check(cond: boolean, msg: string) {
   check(after.matrix?.[12] !== beforeX, 'de transform van het dier is bijgewerkt');
 }
 
+// Guest mode: the world draws the blended snapshot stream, so a 20 Hz feed
+// still yields motion between snapshots. Without it, the world would only
+// change on the host's snapshot ticks.
+{
+  const sim = new TerrainSim({ seed: 606, animals: 2, bushes: 0 });
+  const world = new GameWorld(sim, { localSlot: 0, interpolate: true });
+  await world.load();
+  check(world.renderables().length >= 2, 'de geïnterpoleerde wereld bouwt op');
+
+  // Feed two snapshots with a gap, then render between them.
+  sim.applyInput(1, encodeInput({ buttons: Input.FORWARD, yaw: 900, pitch: 0 }));
+  for (let i = 0; i < 3; i++) {
+    sim.applyInput(1, encodeInput({ buttons: Input.FORWARD, yaw: 900, pitch: 0 }));
+    sim.step(FIXED_DT);
+  }
+  world.update(FIXED_DT, { x: 0, y: 0, z: 0 });
+  world.feedSnapshot(sim.snapshot());
+  world.update(FIXED_DT, { x: 0, y: 0, z: 0 });
+  const firstAnimal = world.renderables().find((i) => i.materialKey.startsWith('animal-'));
+  check(firstAnimal !== undefined, 'de gast ziet de dieren uit de snapshot');
+
+  for (let i = 0; i < 3; i++) {
+    sim.applyInput(1, encodeInput({ buttons: Input.FORWARD, yaw: 900, pitch: 0 }));
+    sim.step(FIXED_DT);
+  }
+  world.feedSnapshot(sim.snapshot());
+  world.update(FIXED_DT, { x: 0, y: 0, z: 0 });
+  const stillThere = world.renderables().find((i) => i.materialKey.startsWith('animal-'));
+  check(stillThere !== undefined, 'na een tweede snapshot staat de wereld er nog');
+}
+
 // The raycast is the terrain's: aimed down at the ground it hits, aimed up it
 // misses, and after dispose the provider is inert.
 {

@@ -13,6 +13,7 @@ import { Engine } from '../engine/engine.ts';
 import { InputState } from '../engine/input.ts';
 import { createRenderBackend } from './render-three.ts';
 import { GameWorld } from '../game/world-game.ts';
+import { Season, WeatherKind, describeWeather } from '../game/weather.ts';
 import { FIXED_DT, Input, TerrainSim, encodeInput } from '../game/sim.ts';
 import { HostSession, GuestSession } from '../net/session.ts';
 import { hostRoom, joinRoom } from './transport-channel.ts';
@@ -28,6 +29,7 @@ const hudHealth = document.getElementById('health') as HTMLElement;
 const hudHunger = document.getElementById('hunger') as HTMLElement;
 const hudThirst = document.getElementById('thirst') as HTMLElement;
 const hudStatus = document.getElementById('status') as HTMLElement;
+const hudWeather = document.getElementById('weather') as HTMLElement;
 const menu = document.getElementById('menu') as HTMLElement;
 const roomInput = document.getElementById('room') as HTMLInputElement;
 const errorBox = document.getElementById('error') as HTMLElement;
@@ -93,7 +95,8 @@ async function start(): Promise<void> {
   }
   menu.hidden = true;
 
-  const world = new GameWorld(sim, { localSlot });
+  const world = new GameWorld(sim, { localSlot, interpolate: guestSession !== null });
+  if (guestSession) guestSession.onSnapshot = (bytes) => world.feedSnapshot(bytes);
   await world.load();
 
   // ---- input plumbing ------------------------------------------------------
@@ -148,6 +151,7 @@ async function start(): Promise<void> {
         : { x: WORLD_SIZE / 2, y: 14, z: WORLD_SIZE / 2 };
       world.update(FIXED_DT, eye);
       backend.setCamera(eye, yaw, pitch);
+      updateSky();
       backend.render(world.renderables());
       updateHud(player);
       (window as any).__wom.frames++;
@@ -175,6 +179,29 @@ async function start(): Promise<void> {
   }
   function pitchToCm(): number {
     return Math.round(pitch * 100);
+  }
+
+  let lastSky = '';
+  /** The sky follows the sim's weather: light level plus a wet/gloomy tint. */
+  function updateSky(): void {
+    const weather = sim.weather;
+    const gloom = weather.kind === WeatherKind.STORM
+      ? 1
+      : weather.kind === WeatherKind.RAIN
+        ? 0.75
+        : weather.kind === WeatherKind.CLOUDY
+          ? 0.4 * weather.intensity
+          : 0;
+    const key = `${weather.light.toFixed(2)}|${gloom.toFixed(2)}`;
+    if (key !== lastSky) {
+      lastSky = key;
+      backend.setSky({ light: weather.light, gloom, wet: weather.kind === WeatherKind.RAIN || weather.kind === WeatherKind.STORM });
+    }
+    const line = describeWeather(weather);
+    if (hudWeather.textContent !== line) hudWeather.textContent = line;
+    // Winter nights are the dangerous combination: cold and dark at once.
+    const seasonNight = weather.season === Season.WINTER && weather.light < 0.45;
+    hudWeather.classList.toggle('koud', seasonNight);
   }
 
   let lastHud = '';
