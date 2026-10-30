@@ -62,6 +62,11 @@ node scripts/serve.mjs   # -> http://localhost:8123
 node scripts/browser-check.mjs   # speelt het spel echt in Chromium
 ```
 
+CI (`.github/workflows/checks.yml`) draait bij elke push naar `main` en bij elke
+pull request `npm ci`, `npm run check`, `npm run test` en `npm run build:web`.
+De browsercontrole zit er bewust **niet** in: die eist een browser en een scherm,
+en deze suite moet dat nooit nodig hebben.
+
 `scripts/browser-check.mjs` bestuurt een lokale Chromium via het
 DevTools-protocol: geen puppeteer, geen `npm install`, geen netwerk. Het kiest
 "Alleen spelen", loopt, springt, terraformt, leest de HUD, en start daarna een
@@ -79,9 +84,10 @@ hellingen). De oude alternatieven (`game/voxel.ts`, `game/world-voxel.ts`,
 
 ## Open
 
-Epics #1 (naad), #2 (net-kernel) en #4 (de game) zijn klaar en hun
-acceptatiecriteria zijn gehaald. **Epic #3 (engine-runtime) is dat niet**: vier
-beloftes zijn nog niet ingelost. Die staan als losse issues op het board:
+Alle vier de epics (#1 naad, #2 net-kernel, #3 engine-runtime, #4 de game) zijn
+klaar en hun acceptatiecriteria zijn gehaald. De vier deelissues van #3 staan
+hieronder; ze zijn dicht omdat het werk in de code zit en in de browser bewezen
+is, niet omdat ze vergeten zijn.
 
 | issue | wat er mist |
 |---|---|
@@ -91,7 +97,18 @@ beloftes zijn nog niet ingelost. Die staan als losse issues op het board:
 | ~~#9~~ | **Klaar.** Audio: `engine/audio.ts` (pure mixer, geluid als data, afstand + stereo) met `web/audio-web.ts` als enige WebAudio-plek. Cues komen uit `game/cues.ts`, dat twee sim-toestanden vergelijkt — de sim stuurt nog steeds geen events. Volume en dempen staan in het menu, `M` dempt, en beide overleven een herlaad. |
 | ~~#8~~ | **Klaar.** Echt P2P: `net/webrtc.ts` (handshake zonder server, één plakbare code per kant) + `web/webrtc-rtc.ts` (echte `RTCPeerConnection`). De host geeft pas antwoord na toestemming in een `dialog`. In de browser bewezen met twee losse pagina's. |
 
-Daarna is het inhoud, geen fundament:
+De laatste twee gaten van epic #3 zaten niet in die vier issues maar in het
+fundament zelf, en zijn pas bij het nalezen van de acceptatiecriteria gevonden:
+
+- De engine importeerde `game/terrain-data.ts`, dus de runtime kon niet zonder
+  deze ene game gebouwd worden. Gesplitst in `engine/worker/mesh-offload.ts`
+  (framing) en `game/terrain-mesh.ts` (het meshen), en nu afgedwongen door
+  `engine/agnostic_test.ts`.
+- De runtime *stuurde de frame niet*: `web/main.ts` besliste zelf over de
+  volgorde. `engine/host.ts` (`WorldHost`) doet dat nu, met `engine/host_test.ts`
+  dat de volgorde zelf test.
+
+Wat overblijft is inhoud, geen fundament:
 
 - **Zichtbare weer-effecten**: regen/deeltjes en kou zijn nu alleen HUD + tint.
 - **Terrein-look** verder afstemmen (vlakgrootte, helling, kleuren).
@@ -102,11 +119,15 @@ Daarna is het inhoud, geen fundament:
 - **Een test die nooit draait is geen test.** `scripts/test-all.mjs` liep alleen
   de bovenste laag van elke map langs, dus een test in een submap werd
   stil overgeslagen. Nu recursief.
-- **Een wachttijd op framenummers is geenhaal.** De gast-check wachtte op 30
+- **Een wachttijd op framenummers is geen haal.** De gast-check wachtte op 30
   frames; op een drukke machine met software-WebGL haalt de gast er 19 en faalt
   de check terwijl het samenspelen prima werkt. Wacht op de toestand die je
   bedoelt (`joined`), niet op een snelheid.
 
+- **Twee keer dezelfde afspraak is één afspraak te veel.** De engine was
+  wereld-agnostisch *gemaakt* maar de framevolgorde bleef in `web/main.ts` staan.
+  Een grens die je niet in een test vastlegt, schuift terug zodra iemand haast
+  heeft; `engine/agnostic_test.ts` en `engine/host_test.ts` zijn die grens.
 - **Een groene suite bewijst geen speelbaar spel.** Alle 25 tests waren groen
   terwijl een sprong 84 m hoog was, het menu onbereikbaar was en een gast geen
   lichaam had. Speel het na in een browser voor je een epic afvinkt.
