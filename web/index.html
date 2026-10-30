@@ -3,21 +3,86 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>World of Macedonia (reborn) — voxel loop</title>
+  <title>World of Macedonia (reborn)</title>
   <style>
-    html, body { margin: 0; height: 100%; overflow: hidden; background: #87b6d9; }
+    :root { color-scheme: light; }
+    html, body { margin: 0; height: 100%; overflow: hidden; background: #87b6d9; font: 14px system-ui, sans-serif; }
     #view { display: block; width: 100vw; height: 100vh; }
-    #hint { position: fixed; left: 12px; bottom: 12px; font: 14px system-ui, sans-serif;
-            color: #123; background: rgba(255,255,255,.75); padding: 6px 10px; border-radius: 6px; }
+
+    /* HUD: health, hunger, thirst. Player-facing text is Dutch. */
+    #hud { position: fixed; left: 12px; bottom: 12px; display: grid; gap: 4px; width: 208px; }
+    .bar { position: relative; height: 18px; border-radius: 4px; background: rgba(0,0,0,.35);
+           box-shadow: inset 0 0 0 1px rgba(255,255,255,.25); overflow: hidden; }
+    .fill { position: absolute; inset: 0 auto 0 0; width: 100%; transition: width .2s linear; }
+    .label { position: absolute; inset: 0; display: flex; align-items: center; justify-content: space-between;
+             padding: 0 6px; color: #fff; font-size: 11px; letter-spacing: .02em;
+             text-shadow: 0 1px 2px rgba(0,0,0,.8); }
+    #health-fill { background: #c0392b; }
+    #hunger-fill { background: #b9770e; }
+    #thirst-fill { background: #1f6f9c; }
+
+    #hint { position: fixed; left: 12px; top: 12px; color: #123; background: rgba(255,255,255,.8);
+            padding: 6px 10px; border-radius: 6px; max-width: 46ch; }
+    #status { position: fixed; right: 12px; top: 12px; color: #123; background: rgba(255,255,255,.8);
+              padding: 6px 10px; border-radius: 6px; }
+
+    /* Start menu: solo, host or join a room. */
+    #menu { position: fixed; inset: 0; display: grid; place-items: center; background: rgba(12,28,44,.62); }
+    #menu[hidden] { display: none; }
+    .panel { background: #f7fbfd; color: #123; border-radius: 10px; padding: 22px 24px; width: min(420px, 88vw);
+             box-shadow: 0 12px 40px rgba(0,0,0,.35); display: grid; gap: 12px; }
+    .panel h1 { margin: 0; font-size: 20px; }
+    .panel p { margin: 0; color: #456; font-size: 13px; }
+    .row { display: grid; gap: 8px; }
+    .row.inline { grid-template-columns: 1fr auto; }
+    button { font: inherit; padding: 8px 12px; border-radius: 7px; border: 1px solid #9db6c6;
+             background: #eaf3f8; color: #123; cursor: pointer; }
+    button:hover { background: #ddeef7; }
+    button.primary { background: #1f6f9c; border-color: #17557a; color: #fff; }
+    button.primary:hover { background: #2380b5; }
+    input { font: inherit; padding: 8px 10px; border-radius: 7px; border: 1px solid #9db6c6; background: #fff; color: #123; }
+    #error { color: #a1281c; font-size: 12px; }
+    .sep { border-top: 1px solid #dbe6ee; }
   </style>
-  <!-- Three.js komt lokaal uit dist/three.module.js (gekopieerd bij de build), niet van een CDN. -->
+  <!-- Three.js comes from dist/three.module.js (copied by the build), not a CDN. -->
   <script type="importmap">
     { "imports": { "three": "./three.module.js" } }
   </script>
 </head>
 <body>
   <canvas id="view"></canvas>
-  <div id="hint">WASD pannen · muiswiel zoomen · linkermuis verlagen · rechtermuis verhogen</div>
+
+  <div id="hint">
+    WASD lopen · muis kijken · spatie springen · E drinken of bessen eten · R grond omhoog · F grond omlaag
+  </div>
+  <div id="status">Laden…</div>
+
+  <div id="hud">
+    <div class="bar"><div class="fill" id="health-fill"></div><div class="label"><span>Leven</span><span id="health">100</span></div></div>
+    <div class="bar"><div class="fill" id="hunger-fill"></div><div class="label"><span>Honger</span><span id="hunger">0%</span></div></div>
+    <div class="bar"><div class="fill" id="thirst-fill"></div><div class="label"><span>Dorst</span><span id="thirst">0%</span></div></div>
+  </div>
+
+  <div id="menu">
+    <div class="panel">
+      <h1>World of Macedonia</h1>
+      <p>Een survival-sandbox op een geterravormd eiland. Houd dorst en honger in de gaten en kijk uit voor de dieren.</p>
+      <div class="row">
+        <button class="primary" id="start-solo">Alleen spelen</button>
+      </div>
+      <div class="sep"></div>
+      <div class="row">
+        <p>Samen spelen gaat via een kamercode: de host opent de kamer, de gast vult dezelfde code in.</p>
+        <div class="row inline">
+          <input id="room" placeholder="kamercode" autocomplete="off">
+          <button id="start-host">Host</button>
+        </div>
+        <button id="start-join">Meedoen</button>
+        <div id="error" hidden></div>
+      </div>
+    </div>
+  </div>
+
   <script type="module" src="./web/main.js"></script>
 </body>
 </html>

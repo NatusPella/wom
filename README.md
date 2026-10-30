@@ -48,11 +48,26 @@ We werken met **specsmd en de FIRE-methode: bord eerst**. Elk werk hoort bij een
 GitHub-issue; één work item = één run = één branch/worktree. De spec-bestanden
 zijn het *hoe*, de GitHub-issues het *wat*.
 
+## Spelen
+
+```bash
+npm install
+npm run build:web
+node scripts/serve.mjs   # http://localhost:8123
+```
+
+Het startmenu biedt **Alleen spelen**, **Host** en **Meedoen**. Samen spelen
+werkt lokaal tussen twee tabs met dezelfde kamercode (BroadcastChannel); er gaat
+niets naar buiten. Toetsen: WASD lopen, muis kijken, spatie springen, E drinken
+of bessen eten, R/F grond omhoog/omlaag.
+
 ## Waar het staat
 
 - **Constitution / werkwijze**: `AGENTS.md` (wint bij twijfel boven alle specs).
 - **Naad-spec**: `.specs-fire/standards/system-architecture.md`.
 - **Besluit over de grens runtime vs wereld**:
   `.specs-fire/standards/adr/0001-de-naad-runtime-vs-wereld.md`.
+- **Besluit over delta-snapshots**: `.specs-fire/standards/adr/0002-snapshots-als-delta.md`.
+- **De game**: `epics/04-de-game.md` (survival + utility-AI-natuur).
 - **Uitvoerbare contracten**: `contracts/` (TypeScript; `npm run check` = `tsc --noEmit`).
 - **Epics**: `epics/` — één GitHub-issue-body per epic.

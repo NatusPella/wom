@@ -1,0 +1,260 @@
+// Tests for sim.ts (TerrainSim). Run: node game/sim_test.ts
+//
+// The sim is the heart of "one sim, three modes": if it is not deterministic and
+// its bytes do not round-trip, Samen spelen silently desyncs. These tests pin
+// exactly that, plus the survival and snapshot behaviour a player feels.
+import {
+  FIXED_DT,
+  Input,
+  STEP_HZ,
+  TerrainSim,
+  decodeInput,
+  encodeInput,
+} from './sim.ts';
+import { decodeSnapshot, decodeState } from './state.ts';
+import { decodeState as decodeStateAgain } from './state.ts';
+
+let failures = 0;
+function check(cond: boolean, msg: string) {
+  if (!cond) { console.error('FAIL:', msg); failures++; }
+  else { console.log('ok:', msg); }
+}
+
+function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
+
+/** Run a world where slot 1 walks forward; the canonical test input. */
+function drive(sim: TerrainSim, steps: number): void {
+  for (let i = 0; i < steps; i++) {
+    sim.applyInput(1, encodeInput({ buttons: Input.FORWARD, yaw: 0, pitch: 0 }));
+    sim.step(FIXED_DT);
+  }
+}
+
+// Input frames round-trip through bytes.
+{
+  const bytes = encodeInput({ buttons: Input.FORWARD | Input.USE, yaw: 1234, pitch: -321 });
+  const back = decodeInput(bytes);
+  check(back !== null, 'input decodeert');
+  check(back?.buttons === (Input.FORWARD | Input.USE), 'knoppen komen terug');
+  check(back?.yaw === 1234 && back?.pitch === -321, 'kijkrichting komt terug (centiradialen)');
+  check(decodeInput(new Uint8Array([1, 2])) === null, 'een te kort inputframe geeft null');
+}
+
+// Same seed + same input = the same world, step by step and in its bytes.
+{
+  const a = new TerrainSim({ seed: 99 });
+  const b = new TerrainSim({ seed: 99 });
+  drive(a, 120);
+  drive(b, 120);
+  check(sameBytes(a.serialize(), b.serialize()), 'zelfde seed en invoer geven identieke serialize-bytes');
+  check(a.tick === b.tick, 'beide werelden staan op dezelfde tick');
+  const pa = a.playerAt(1);
+  const pb = b.playerAt(1);
+  check(pa !== undefined && pb !== undefined && pa.x === pb.x && pa.z === pb.z && pa.thirst === pb.thirst,
+    'spelertoestand is identiek in beide werelden');
+}
+
+// A different seed must actually produce a different world.
+{
+  const a = new TerrainSim({ seed: 100 });
+  const b = new TerrainSim({ seed: 101 });
+  check(!sameBytes(a.serialize(), b.serialize()), 'een andere seed geeft een andere wereld');
+}
+
+// serialize -> deserialize is a bit-identical world, and it keeps running
+// identically afterwards (this is what a joining guest relies on).
+{
+  const original = new TerrainSim({ seed: 7 });
+  drive(original, 90);
+  const bytes = original.serialize();
+
+  const restored = new TerrainSim({ seed: 999 });
+  restored.deserialize(bytes);
+  check(sameBytes(restored.serialize(), bytes), 'deserialize(save) serialiseert terug naar dezelfde bytes');
+
+  drive(original, 60);
+  drive(restored, 60);
+  check(sameBytes(original.serialize(), restored.serialize()),
+    'na deserialize lopen beide werelden identiek verder');
+}
+
+// A corrupt save must not throw and must leave the world usable.
+{
+  const sim = new TerrainSim({ seed: 3 });
+  const before = sim.serialize();
+  sim.deserialize(new Uint8Array([1, 2, 3]));
+  check(sameBytes(sim.serialize(), before), 'een kapotte save laat de wereld ongemoeid');
+  check(decodeState(new Uint8Array(0)) === null, 'een lege save decodeert naar null');
+}
+
+// Thirst climbs while the player does nothing, and drinking at the waterline
+// brings it back down.
+{
+  const sim = new TerrainSim({ seed: 11, animals: 0, bushes: 0 });
+  sim.applyInput(2, encodeInput({ buttons: Input.FORWARD, yaw: 0, pitch: 0 }));
+  sim.step(FIXED_DT);
+  const start = sim.playerAt(2);
+  check(start !== undefined, 'een speler ontstaat bij de eerste invoer');
+
+  for (let i = 0; i < STEP_HZ * 5; i++) sim.step(FIXED_DT);
+  const thirsty = sim.playerAt(2)!;
+  check(thirsty.thirst > 0, `dorst loopt op zonder drinken (${thirsty.thirst})`);
+
+  // Put the player in the shallows and hold USE: thirst drops again.
+  const thirstyBefore = thirsty.thirst;
+  const shallows = findShallow(sim);
+  thirsty.x = Math.round(shallows.x * 100);
+  thirsty.z = Math.round(shallows.z * 100);
+  thirsty.y = Math.round(sim.heightAt(shallows.x, shallows.z) * 100 + 170);
+  for (let i = 0; i < 60; i++) {
+    sim.applyInput(2, encodeInput({ buttons: Input.USE, yaw: 0, pitch: 0 }));
+    sim.step(FIXED_DT);
+  }
+  check(sim.playerAt(2)!.thirst < thirstyBefore, 'drinken aan de waterkant verlaagt de dorst');
+}
+
+// A player who never drinks dies of thirst, and a dead player stops moving.
+{
+  const sim = new TerrainSim({ seed: 12, animals: 0, bushes: 0 });
+  sim.applyInput(3, encodeInput({ buttons: Input.FORWARD, yaw: 0, pitch: 0 }));
+  sim.step(FIXED_DT);
+  // Faster bookkeeping than a real session: raise thirst to the brim and step.
+  sim.playerAt(3)!.thirst = 998;
+  let died = false;
+  // Starving costs a health point every 15 steps, so 100 health needs ~50 s.
+  for (let i = 0; i < STEP_HZ * 60; i++) {
+    sim.applyInput(3, encodeInput({ buttons: 0, yaw: 0, pitch: 0 }));
+    sim.step(FIXED_DT);
+    if (sim.playerAt(3)!.alive === false) { died = true; break; }
+  }
+  check(died, 'een speler zonder drinken overlijdt aan dorst');
+  const deadX = sim.playerAt(3)!.x;
+  for (let i = 0; i < 10; i++) {
+    sim.applyInput(3, encodeInput({ buttons: Input.FORWARD, yaw: 0, pitch: 0 }));
+    sim.step(FIXED_DT);
+  }
+  check(sim.playerAt(3)!.x === deadX, 'een dode speler beweegt niet meer');
+}
+
+// Pacing: a fresh player survives a minute of walking without dying, and the
+// needs visibly move. Survival is a game, not a stopwatch.
+{
+  const sim = new TerrainSim({ seed: 71, animals: 0, bushes: 0 });
+  sim.applyInput(1, encodeInput({ buttons: Input.FORWARD, yaw: 0, pitch: 0 }));
+  sim.step(FIXED_DT);
+  for (let i = 0; i < STEP_HZ * 60; i++) {
+    sim.applyInput(1, encodeInput({ buttons: Input.FORWARD, yaw: 300, pitch: 0 }));
+    sim.step(FIXED_DT);
+  }
+  const player = sim.playerAt(1)!;
+  check(player.alive, 'een speler overleeft een minuut wandelen');
+  check(player.health === 100, `de speler houdt zijn leven (${player.health})`);
+  check(player.thirst > 100 && player.thirst < 400, `dorst loopt zichtbaar maar rustig op (${player.thirst})`);
+  check(player.hunger > 50 && player.hunger < 400, `honger loopt zichtbaar maar rustig op (${player.hunger})`);
+}
+
+// Terraforming shows up in the snapshot as a delta, and only once.
+{
+  const sim = new TerrainSim({ seed: 21, animals: 0, bushes: 0 });
+  sim.applyInput(1, encodeInput({ buttons: 0, yaw: 0, pitch: 0 }));
+  sim.step(FIXED_DT);
+  sim.snapshot(); // drain the initial delta
+
+  const changed = sim.terraform(40, 40, 3, 1);
+  check(changed, 'terraform wijzigt het terrein');
+  const snap = decodeSnapshot(sim.snapshot());
+  check(snap !== null, 'snapshot decodeert na terraform');
+  check((snap?.terrain.nodes.length ?? 0) > 0, `de snapshot bevat gewijzigde terreinpunten (${snap?.terrain.nodes.length})`);
+  const again = decodeSnapshot(sim.snapshot());
+  check((again?.terrain.nodes.length ?? -1) === 0, 'een tweede snapshot bevat geen terreinpunten meer');
+}
+
+// A guest applies a snapshot and ends up with the host's entities and terrain.
+{
+  const host = new TerrainSim({ seed: 31 });
+  host.applyInput(1, encodeInput({ buttons: Input.FORWARD, yaw: 500, pitch: 0 }));
+  for (let i = 0; i < 30; i++) host.step(FIXED_DT);
+
+  const guest = new TerrainSim({ seed: 31 });
+  guest.applySnapshot(host.snapshot());
+
+  const hp = host.playerAt(1);
+  const gp = guest.playerAt(1);
+  check(hp !== undefined && gp !== undefined, 'de gast kent de hostspeler na een snapshot');
+  check(hp!.x === gp!.x && hp!.z === gp!.z, 'de gast ziet dezelfde spelerspositie');
+  check(host.tick === guest.tick, 'de gast staat op dezelfde tick');
+  check(host.animalStates.length === guest.animalStates.length, 'de gast ziet evenveel dieren');
+  check(host.bushStates.length === guest.bushStates.length, 'de gast ziet evenveel struiken');
+
+  host.terraform(50, 50, 4, 1);
+  guest.applySnapshot(host.snapshot());
+  check(guest.heightAt(50, 50) === host.heightAt(50, 50), 'terrein-delta komt aan bij de gast');
+}
+
+// The animals live: after a while at least one animal has moved.
+{
+  const sim = new TerrainSim({ seed: 41, animals: 8, bushes: 6 });
+  const start = sim.animalStates.map((a) => `${a.x},${a.z}`);
+  for (let i = 0; i < STEP_HZ * 6; i++) sim.step(FIXED_DT);
+  let moved = 0;
+  sim.animalStates.forEach((a, i) => {
+    if (`${a.x},${a.z}` !== start[i]) moved++;
+  });
+  check(moved > 0, `dieren bewegen zich (${moved} van ${start.length})`);
+  const inWorld = sim.animalStates.every((a) => a.x >= 0 && a.x <= 9600 && a.z >= 0 && a.z <= 9600);
+  check(inWorld, 'dieren blijven binnen de wereld');
+}
+
+// Snapshots stay small: the static terrain is not resent every tick.
+{
+  const sim = new TerrainSim({ seed: 51, animals: 12, bushes: 14 });
+  sim.applyInput(1, encodeInput({ buttons: 0, yaw: 0, pitch: 0 }));
+  sim.step(FIXED_DT);
+  sim.snapshot();
+  for (let i = 0; i < 30; i++) sim.step(FIXED_DT);
+  const size = sim.snapshot().length;
+  check(size < 1200, `een snapshot zonder terreinwijziging blijft klein (${size} bytes)`);
+  const full = sim.serialize().length;
+  check(size < full / 4, `de snapshot is veel kleiner dan de volledige staat (${size} vs ${full})`);
+}
+
+// decodeState is idempotent on its own output (guard against codec drift).
+{
+  const sim = new TerrainSim({ seed: 61, animals: 2, bushes: 2 });
+  const bytes = sim.serialize();
+  const once = decodeState(bytes);
+  const twice = once ? decodeStateAgain(bytes) : null;
+  check(once !== null && twice !== null, 'serialize decodeert twee keer');
+  check(once!.state.seed === twice!.state.seed && once!.state.rngState === twice!.state.rngState,
+    'de gedecodeerde staat is stabiel');
+}
+
+/** Any point in the shallows: under the waterline nowhere, at most 0.3 above. */
+function findShallow(sim: TerrainSim): { x: number; z: number } {
+  for (let z = 2; z < 94; z += 0.5) {
+    for (let x = 2; x < 94; x += 0.5) {
+      const h = sim.heightAt(x, z);
+      if (h > 1.6 && h <= 1.9) return { x, z };
+    }
+  }
+  // Fall back to the wettest spot we can find, so the test still exercises USE.
+  let best = { x: 48, z: 48 };
+  let bestHeight = Infinity;
+  for (let z = 2; z < 94; z += 1) {
+    for (let x = 2; x < 94; x += 1) {
+      const h = sim.heightAt(x, z);
+      if (h < bestHeight) { bestHeight = h; best = { x, z }; }
+    }
+  }
+  return best;
+}
+
+if (failures > 0) {
+  console.error(`\n${failures} test(s) gefaald`);
+  process.exit(1);
+}
+console.log('\nALLE SIM-TESTS OK');

@@ -6,14 +6,25 @@
 ## Wat er staat (alles op `main`, gepusht)
 
 - **Fundering**: naad-contracten (`contracts/`), specs (`.specs-fire/standards/`),
-  ADR 0001, `AGENTS.md`, `README.md`.
+  ADR 0001 + 0002, `AGENTS.md`, `README.md`.
 - **Net-kernel** (`net/`, epic #2): `memtransport`, `protocol` (Reliable +
   handshake), `session` (host/gast, slots 0..15, rebind), `interp`, `klok`.
   Puur (geen THREE/DOM/klok) en getest.
 - **Engine-runtime** (`engine/`, epic #3): `loop`, `engine`, `spatial`, `input`,
   `save`, `quality`, `devflags`, `a11y`. Puur en getest.
-- **Demo** (`game/` + `web/`): first-person loop over een RCT-achtig
-  vlakken-terrein (Three.js **lokaal**, geen CDN), met terraformen.
+- **De game** (`game/`, epic #4): `TerrainSim implements Sim` — eiland met
+  hoogtekaart, spelers op slots met zwaartekracht, survival (dorst, honger,
+  leven, dood), struiken met bessen, en utility-AI-dieren (grazen, drinken,
+  vluchten, rusten). Delta-snapshots via `applySnapshot` (ADR 0002).
+- **Wereld** (`game/world-game.ts`): `WorldProvider` die terrein, water,
+  struiken, dieren en medespelers levert; her-mesht het terrein alleen als de
+  hoogtekaart wijzigde.
+- **Samen spelen** (`net/session.ts` + `game/multiplayer_test.ts` +
+  `web/multiplayer-channel_test.ts`): host/gast op de echte sim, late join met
+  volledige staat eerst, daarna delta's, rebind na wegval.
+- **Browser** (`web/`): HUD (leven/honger/dorst), startmenu (alleen / host /
+  meedoen met kamercode), `BroadcastChannel`-transport voor twee tabs — geen
+  externe dienst (Three.js **lokaal**, geen CDN).
 
 ## Draaien
 
@@ -21,34 +32,26 @@
 cd wom
 npm install
 npm run check      # tsc --noEmit
-npm run test       # alle net/engine/game *_test.ts
+npm run test       # alle net/engine/game/web *_test.ts
 npm run build:web  # tsc -> dist/ + kopieert lokale three.module.js
 node scripts/serve.mjs   # -> http://localhost:8123
 ```
 
-## Stand van het terrein (werk in uitvoering)
+## Stand van het terrein
 
-De look is nog niet definitief. Huidige versie: first-person, gekwantiseerde
-hoogtes + flat-shading (platte vlakken + hellingen, RCT 1&2-look). Er staan ook
-alternatieven in de repo:
-
-- `game/voxel.ts` + `game/world-voxel.ts` — terraced voxel-wereld (met water).
-- `web/render-three.ts` — heeft ook `setIsoCamera` (orthografische iso-view) en
-  `pickRay`.
-- `game/terrain.ts` — de heightmap-wereld (nu gekwantiseerd voor de RCT-look).
-
-De gebruiker wil "alles een plane met overgangen", first-person. Stem de
-vlakgrootte/helling/kleuren nog af.
+First-person, gekwantiseerde hoogtes + flat-shading (platte vlakken +
+hellingen). De oude alternatieven (`game/voxel.ts`, `game/world-voxel.ts`,
+`game/terrain.ts` en hun tests) zijn verwijderd: één terrein, één sim.
 
 ## Open
 
-- **Terrein-look** afstemmen (vlakgrootte, helling, kleuren).
-- **Epic #3 afronden**: Samen spelen op de (terrein-)sim; ongebruikte
-  voxel/iso-delen opruimen of documenteren.
-- **Daarna de game**: survival (health/honger/dorst) + utility-AI-natuur
-  (dieren met een utility-curve).
+- **Weer en seizoenen**: de behoeftes zijn er klaar voor, het weer niet.
+- **Echte P2P**: de kernel en het protocol zijn klaar; de WebRTC-adapter met
+  STUN/signalering (en de toestemmingsmelding) ontbreekt nog.
+- **Terrein-look** verder afstemmen (vlakgrootte, helling, kleuren).
+- **Inhoud**: meer soorten, gereedschap, bouwen.
 
 ## Checks voor je begint
 
-`npm run check` + `npm run test` moeten groen zijn (14 testbestanden). De
+`npm run check` + `npm run test` moeten groen zijn (19 testbestanden). De
 resterende git-state: schoon, `main` == `origin/main`.

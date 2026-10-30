@@ -2,8 +2,10 @@
 // send input and receive snapshots. Pure logic: time advances via tick(dt),
 // the transport is any Transport/TransportListener. No THREE/DOM/clock.
 //
-// Scope note: this is the core handshake/slot/input/snapshot/rebind flow.
-// Snapshot interpolation (wi-interp) and clock sync (wi-klok) come later.
+// A guest that joins (or reconnects) first receives the full world over the
+// reliable channel — sim.serialize(), retransmitted until acked — and only then
+// lives off the 20 Hz snapshot stream. That is what lets a late joiner see the
+// same terrain and animals as the host instead of a fresh empty world.
 // Rebind is driven from outside: a dropped guest reconnects with a NEW
 // transport + GuestSession carrying the same token.
 
@@ -11,7 +13,7 @@ import type { Transport } from '../contracts/transport.ts';
 import type { Sim } from '../contracts/sim.ts';
 import {
   encode, decode, makeHello, readHello, makeWelcome, readWelcome,
-  PROTO_VERSION, MsgType, seqNewer, type Frame,
+  PROTO_VERSION, MsgType, Reliable, seqNewer, type Frame,
 } from './protocol.ts';
 
 export const SNAP_HZ = 20;
@@ -20,6 +22,12 @@ export const MAX_PLAYERS = 16;    // host + slots 1..15
 export const HELLO_RETRY = 0.5;   // s between HELLO retries
 export const LOST_AFTER = 5;      // s without a message -> guest lost
 export const RESUME_WINDOW = 120; // s a slot stays reserved for a lost guest
+export const STATE_RTO = 0.2;     // s between retransmits of the full world
+
+/** An all-zero input payload (5 bytes: buttons + yaw + pitch): no buttons
+    pressed, looking straight ahead. The game owns the format; the kernel only
+    needs "empty", and the sim's decoder rejects a too-short frame. */
+const NEUTRAL_INPUT = new Uint8Array(5);
 
 export function makeToken(rand: () => number = Math.random): string {
   let s = '';
@@ -36,6 +44,8 @@ interface GuestState {
   hasInput: boolean;
   lost: boolean;
   lostAt: number;
+  /** Per-guest reliable channel: only the full-world resync travels on it. */
+  reliable: Reliable;
 }
 
 // ---------------------------------------------------------------------------
@@ -74,6 +84,11 @@ export class HostSession {
     this.now += dt;
     this.sim.step(dt);
 
+    // Retransmit the full world to guests whose ack has not arrived yet.
+    for (const g of this.guests.values()) {
+      for (const frame of g.reliable.tick(this.now, STATE_RTO)) g.transport.send(frame);
+    }
+
     this.snapAccum += dt;
     if (this.snapAccum >= 1 / SNAP_HZ) {
       this.snapAccum = 0;
@@ -102,6 +117,11 @@ export class HostSession {
     switch (f.type) {
       case MsgType.HELLO: this.onHello(transport, f); break;
       case MsgType.INPUT: this.onInput(transport, f); break;
+      case MsgType.ACK: {
+        const g = this.guestByTransport(transport);
+        if (g) g.reliable.onAck(f.ack);
+        break;
+      }
       case MsgType.BYE: this.onBye(transport); break;
       default: break;
     }
@@ -114,12 +134,17 @@ export class HostSession {
     if (existing) {
       // Rebind only a lost guest; a still-active token just gets a (idempotent)
       // WELCOME, so a lost WELCOME is re-answered without hijacking the slot.
-      if (existing.lost) {
+      const rebinding = existing.transport !== transport;
+      if (existing.lost || rebinding) {
         existing.transport = transport;
         existing.lost = false;
         existing.lostAt = 0;
         existing.lastRecv = this.now;
         existing.hasInput = false;
+        // The guest may have missed everything since it dropped, and a fresh
+        // GuestSession carries an empty world: send the full state again.
+        existing.reliable = new Reliable();
+        this.sendState(existing);
       }
       existing.transport.send(makeWelcome({ version: PROTO_VERSION, slot: existing.slot, seed: this.sim.seed }));
       return;
@@ -129,9 +154,16 @@ export class HostSession {
     const g: GuestState = {
       slot, token: hi.token, transport, lastRecv: this.now,
       lastInputSeq: 0, hasInput: false, lost: false, lostAt: 0,
+      reliable: new Reliable(),
     };
     this.guests.set(slot, g);
     transport.send(makeWelcome({ version: PROTO_VERSION, slot, seed: this.sim.seed }));
+    this.sendState(g);
+  }
+
+  /** Queue the full world on the guest's reliable channel and send it now. */
+  private sendState(g: GuestState): void {
+    g.transport.send(g.reliable.queue(this.sim.serialize(), this.now));
   }
 
   private onInput(transport: Transport, f: Frame): void {
@@ -192,12 +224,19 @@ export class GuestSession {
   private slot = -1;
   private lastRecv = 0;
   private token: string;
-  private input: Uint8Array = new Uint8Array(0);
+  /** Neutral input (buttons 0, yaw 0, pitch 0) until the game sets some: the
+      host learns about the slot from the first input frame, so the guest must
+      send one even before a key is pressed. */
+  private input: Uint8Array = NEUTRAL_INPUT;
   private lastSnap: Uint8Array | null = null;
+  private sim: Sim | null;
+  private reliable = new Reliable();
+  private stateLoaded = false;
 
-  constructor(transport: Transport, rand: () => number = Math.random, token?: string) {
+  constructor(transport: Transport, rand: () => number = Math.random, token?: string, sim?: Sim) {
     this.transport = transport;
     this.token = token ?? makeToken(rand);
+    this.sim = sim ?? null;
     transport.onmessage = (bytes) => {
       const f = decode(bytes);
       if (f) this.onFrame(f);
@@ -210,6 +249,10 @@ export class GuestSession {
     return 'active';
   }
   get assignedSlot(): number { return this.slot; }
+  /** True once the full world from the host has been applied to `sim`. */
+  get joined(): boolean { return this.stateLoaded; }
+  /** True when a slot is assigned and the world is loaded: safe to render. */
+  get ready(): boolean { return this.slot >= 0 && this.stateLoaded; }
   get sessionToken(): string { return this.token; }
   get snapshot(): Uint8Array | null { return this.lastSnap; }
 
@@ -241,8 +284,18 @@ export class GuestSession {
         if (w && w.version === PROTO_VERSION) { this.slot = w.slot; }
         break;
       }
+      case MsgType.RELIABLE: {
+        // The only reliable traffic on this channel is the full world.
+        const ack = this.reliable.receive(f.seq, f.ack, f.payload, (body) => {
+          this.sim?.deserialize(body);
+          this.stateLoaded = true;
+        });
+        this.transport.send(ack);
+        break;
+      }
       case MsgType.SNAP: {
         this.lastSnap = f.payload;
+        this.sim?.applySnapshot?.(f.payload);
         break;
       }
       default: break;

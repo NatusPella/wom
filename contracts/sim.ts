@@ -16,6 +16,10 @@ export interface Sim {
   step(dt: number): void;
   /** Per-snapshot-interval delta, encoded (best-effort, e.g. 20 Hz). */
   snapshot(): Uint8Array;
+  /** Optional (guest side): apply a delta produced by snapshot(). A sim whose
+      deltas are self-contained (full state) can omit it; a game with a static
+      terrain sends deltas and implements this to consume them. See ADR 0002. */
+  applySnapshot?(bytes: Uint8Array): void;
   /** Full world state as bytes: the disk save AND the wire resync / join. */
   serialize(): Uint8Array;
   /** Rebuild the world (and its seed) from bytes produced by serialize(). */

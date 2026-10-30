@@ -10,6 +10,9 @@
 import * as THREE from 'three';
 import type { GeometryData, Renderable, V3 } from '../contracts/world-provider.ts';
 
+/** A plain RGB triple (0..1), as the game palette hands them out. */
+export type Rgb = [number, number, number];
+
 export interface RenderBackend {
   mount(canvas: HTMLCanvasElement): void;
   setCamera(pos: V3, yaw: number, pitch: number, fov?: number): void;
@@ -39,7 +42,7 @@ const SKY_COLOR = 0x9ed8ff;
  * decides what they look like. Unknown keys fall back to a neutral grey so a new
  * world never renders invisible.
  */
-function createMaterial(key: string, vertexColors: boolean): THREE.Material {
+function createMaterial(key: string, vertexColors: boolean, palette: Record<string, Rgb>): THREE.Material {
   if (vertexColors && key === 'terrain') {
     // Painted ground: the world ships per-vertex colours, so the base stays
     // white. flatShading makes every heightmap cell read as a flat plane (RCT).
@@ -56,8 +59,18 @@ function createMaterial(key: string, vertexColors: boolean): THREE.Material {
         depthWrite: false,
         side: THREE.DoubleSide,
       });
-    default:
+    default: {
+      // Everything else is a small body (animal, bush, player): flat and cheap,
+      // coloured by the palette key so a new species needs no engine change.
+      const rgb = palette[key];
+      if (rgb) {
+        return new THREE.MeshLambertMaterial({
+          color: new THREE.Color(rgb[0], rgb[1], rgb[2]),
+          flatShading: true,
+        });
+      }
       return new THREE.MeshLambertMaterial({ color: 0x9a9a9a });
+    }
   }
 }
 
@@ -73,7 +86,7 @@ function buildGeometry(data: GeometryData): THREE.BufferGeometry {
   return geometry;
 }
 
-export function createRenderBackend(): RenderBackend {
+export function createRenderBackend(palette: Record<string, Rgb> = {}): RenderBackend {
   let renderer: THREE.WebGLRenderer | null = null;
   let scene: THREE.Scene | null = null;
   let camera: THREE.PerspectiveCamera | null = null;
@@ -95,7 +108,7 @@ export function createRenderBackend(): RenderBackend {
     const cacheKey = vertexColors ? key + ':vc' : key;
     let material = materials.get(cacheKey);
     if (!material) {
-      material = createMaterial(key, vertexColors);
+      material = createMaterial(key, vertexColors, palette);
       materials.set(cacheKey, material);
     }
     return material;

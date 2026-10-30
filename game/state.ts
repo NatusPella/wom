@@ -1,0 +1,295 @@
+// The sim's state and its two byte formats:
+//
+//  - snapshot: a delta sent to guests at 20 Hz (players, animals, bushes, and
+//    only the terrain nodes that changed since the previous snapshot).
+//  - serialize: the full world (seed, all heights, all entities, the PRNG
+//    cursor) used for the disk save AND for late join / resync.
+//
+// Every stored value is an integer in a fixed unit (centimetres, milli-need,
+// centiradians), which makes serialize -> deserialize bit-identical and keeps
+// the host and its guests in exact agreement. Pure: bytes in, bytes out.
+
+import { Reader, Writer } from './codec.ts';
+import type { TerrainDelta, TerrainNode } from './terrain-delta.ts';
+
+export const STATE_VERSION = 1;
+
+/** Needs run 0 (sated) .. NEED_MAX (desperate). */
+export const NEED_MAX = 1000;
+/** Health runs 0..100. */
+export const HEALTH_MAX = 100;
+
+export interface PlayerState {
+  slot: number;
+  /** Position in centimetres (x, z) and height above the ground in cm (y). */
+  x: number;
+  z: number;
+  y: number;
+  /** Vertical velocity in cm/s. */
+  vy: number;
+  /** Look direction in centiradians. */
+  yaw: number;
+  pitch: number;
+  health: number;
+  hunger: number;
+  thirst: number;
+  alive: boolean;
+  onGround: boolean;
+}
+
+export interface AnimalState {
+  id: number;
+  /** Index into SPECIES order, so the wire stays a byte. */
+  species: number;
+  x: number;
+  z: number;
+  yaw: number;
+  action: number;
+  thirst: number;
+  hunger: number;
+  energy: number;
+  /** Milliseconds until the next decision. */
+  decideMs: number;
+  /** Wander target, in centimetres; reseeded when reached. */
+  targetX: number;
+  targetZ: number;
+  /** Steps at the current action, used to time out a futile action. */
+  actionMs: number;
+}
+
+export interface BushState {
+  id: number;
+  x: number;
+  z: number;
+  berries: number;
+  /** Milliseconds until the next berry regrows. */
+  regrowMs: number;
+}
+
+export interface WorldState {
+  seed: number;
+  tick: number;
+  players: PlayerState[];
+  animals: AnimalState[];
+  bushes: BushState[];
+  /** The PRNG cursor, so a deserialized world continues identically. */
+  rngState: number;
+}
+
+// ---- snapshot (delta) ------------------------------------------------------
+
+/** Terrain nodes that changed since the last snapshot, plus the entity state. */
+export interface Snapshot {
+  tick: number;
+  players: PlayerState[];
+  animals: AnimalState[];
+  bushes: BushState[];
+  terrain: TerrainDelta;
+}
+
+export function encodeSnapshot(snap: Snapshot): Uint8Array {
+  const w = new Writer(256);
+  w.u8(STATE_VERSION);
+  w.u32(snap.tick);
+
+  w.u8(snap.players.length);
+  for (const p of snap.players) writePlayer(w, p);
+
+  w.u8(snap.animals.length);
+  for (const a of snap.animals) writeAnimal(w, a);
+
+  w.u8(snap.bushes.length);
+  for (const b of snap.bushes) writeBush(w, b);
+
+  writeTerrainDelta(w, snap.terrain);
+  return w.finish();
+}
+
+export function decodeSnapshot(bytes: Uint8Array): Snapshot | null {
+  try {
+    const r = new Reader(bytes);
+    if (r.u8() !== STATE_VERSION) return null;
+    const tick = r.u32();
+
+    const players: PlayerState[] = [];
+    const playerCount = r.u8();
+    for (let i = 0; i < playerCount; i++) players.push(readPlayer(r));
+
+    const animals: AnimalState[] = [];
+    const animalCount = r.u8();
+    for (let i = 0; i < animalCount; i++) animals.push(readAnimal(r));
+
+    const bushes: BushState[] = [];
+    const bushCount = r.u8();
+    for (let i = 0; i < bushCount; i++) bushes.push(readBush(r));
+
+    const terrain = readTerrainDelta(r);
+    if (terrain === null) return null;
+    return { tick, players, animals, bushes, terrain };
+  } catch {
+    // A truncated or corrupt snapshot must never break the frame loop: the
+    // guest simply waits for the next one (20 Hz stream, best-effort).
+    return null;
+  }
+}
+
+// ---- serialize (full world) ------------------------------------------------
+
+export function encodeState(state: WorldState, heights: Uint8Array): Uint8Array {
+  const w = new Writer(heights.length + 512);
+  w.u8(STATE_VERSION);
+  w.u32(state.seed);
+  w.u32(state.tick);
+  w.u32(state.rngState);
+
+  w.u16(heights.length);
+  w.bytes(heights);
+
+  w.u8(state.players.length);
+  for (const p of state.players) writePlayer(w, p);
+
+  w.u8(state.animals.length);
+  for (const a of state.animals) writeAnimal(w, a);
+
+  w.u8(state.bushes.length);
+  for (const b of state.bushes) writeBush(w, b);
+
+  return w.finish();
+}
+
+export function decodeState(bytes: Uint8Array): { state: WorldState; heights: Uint8Array } | null {
+  try {
+    const r = new Reader(bytes);
+    if (r.u8() !== STATE_VERSION) return null;
+    const seed = r.u32();
+    const tick = r.u32();
+    const rngState = r.u32();
+
+    const heightCount = r.u16();
+    const heights = r.bytes(heightCount);
+
+    const players: PlayerState[] = [];
+    const playerCount = r.u8();
+    for (let i = 0; i < playerCount; i++) players.push(readPlayer(r));
+
+    const animals: AnimalState[] = [];
+    const animalCount = r.u8();
+    for (let i = 0; i < animalCount; i++) animals.push(readAnimal(r));
+
+    const bushes: BushState[] = [];
+    const bushCount = r.u8();
+    for (let i = 0; i < bushCount; i++) bushes.push(readBush(r));
+
+    return { state: { seed, tick, players, animals, bushes, rngState }, heights };
+  } catch {
+    return null;
+  }
+}
+
+// ---- field codecs ----------------------------------------------------------
+
+function writePlayer(w: Writer, p: PlayerState): void {
+  w.u8(p.slot);
+  w.i16(p.x);
+  w.i16(p.z);
+  w.i16(p.y);
+  w.i16(clampInt(p.vy, -32768, 32767));
+  w.i16(p.yaw);
+  w.i16(p.pitch);
+  w.u8(p.health);
+  w.u16(p.hunger);
+  w.u16(p.thirst);
+  w.u8((p.alive ? 1 : 0) | (p.onGround ? 2 : 0));
+}
+
+function readPlayer(r: Reader): PlayerState {
+  const slot = r.u8();
+  const x = r.i16();
+  const z = r.i16();
+  const y = r.i16();
+  const vy = r.i16();
+  const yaw = r.i16();
+  const pitch = r.i16();
+  const health = r.u8();
+  const hunger = r.u16();
+  const thirst = r.u16();
+  const flags = r.u8();
+  return {
+    slot, x, z, y, vy, yaw, pitch, health, hunger, thirst,
+    alive: (flags & 1) !== 0,
+    onGround: (flags & 2) !== 0,
+  };
+}
+
+function writeAnimal(w: Writer, a: AnimalState): void {
+  w.u8(a.id);
+  w.u8(a.species);
+  w.i16(a.x);
+  w.i16(a.z);
+  w.i16(a.yaw);
+  w.u8(a.action);
+  w.u16(a.thirst);
+  w.u16(a.hunger);
+  w.u16(a.energy);
+  w.u16(clampInt(a.actionMs, 0, 0xffff));
+  w.u16(clampInt(a.decideMs, 0, 0xffff));
+  w.i16(a.targetX);
+  w.i16(a.targetZ);
+}
+
+function readAnimal(r: Reader): AnimalState {
+  return {
+    id: r.u8(),
+    species: r.u8(),
+    x: r.i16(),
+    z: r.i16(),
+    yaw: r.i16(),
+    action: r.u8(),
+    thirst: r.u16(),
+    hunger: r.u16(),
+    energy: r.u16(),
+    actionMs: r.u16(),
+    decideMs: r.u16(),
+    targetX: r.i16(),
+    targetZ: r.i16(),
+  };
+}
+
+function writeBush(w: Writer, b: BushState): void {
+  w.u8(b.id);
+  w.i16(b.x);
+  w.i16(b.z);
+  w.u8(b.berries);
+  w.u16(clampInt(b.regrowMs, 0, 0xffff));
+}
+
+function readBush(r: Reader): BushState {
+  return { id: r.u8(), x: r.i16(), z: r.i16(), berries: r.u8(), regrowMs: r.u16() };
+}
+
+function writeTerrainDelta(w: Writer, delta: TerrainDelta): void {
+  const count = Math.min(delta.nodes.length, 0xffff);
+  w.u16(count);
+  for (let i = 0; i < count; i++) {
+    const node: TerrainNode = delta.nodes[i];
+    w.u8(node.ix);
+    w.u8(node.iz);
+    w.u8(node.height);
+  }
+}
+
+function readTerrainDelta(r: Reader): TerrainDelta | null {
+  const count = r.u16();
+  if (count > r.remaining / 3) return null;
+  const nodes: TerrainNode[] = [];
+  for (let i = 0; i < count; i++) nodes.push({ ix: r.u8(), iz: r.u8(), height: r.u8() });
+  return { nodes };
+}
+
+function clampInt(value: number, min: number, max: number): number {
+  const v = Math.round(value);
+  if (!Number.isFinite(v)) return min;
+  if (v < min) return min;
+  if (v > max) return max;
+  return v;
+}

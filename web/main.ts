@@ -1,112 +1,246 @@
-// Browser bootstrap: first-person walk over a RollerCoaster-Tycoon-style
-// terrain (one continuous surface of flat/sloped planes, no cliffs). WASD to
-// walk, mouse to look, space to jump; left/right click lowers/raises the ground.
+// Browser bootstrap: World of Macedonia as a first-person survival sandbox on
+// the deterministic TerrainSim.
+//
+// Three modes, one sim:
+//  - solo: this tab owns and runs the sim
+//  - host: this tab runs the sim and serves guests (BroadcastChannel, same room code)
+//  - join: the host runs the sim; this tab sends input and renders its snapshots
+//
+// Keys: WASD walk, mouse look, space jump, E use (drink in the shallows / eat a
+// bush), R raise the ground, F lower it. The HUD shows health, hunger, thirst.
+
 import { Engine } from '../engine/engine.ts';
 import { InputState } from '../engine/input.ts';
 import { createRenderBackend } from './render-three.ts';
-import { TerrainWorld } from '../game/terrain.ts';
+import { GameWorld } from '../game/world-game.ts';
+import { FIXED_DT, Input, TerrainSim, encodeInput } from '../game/sim.ts';
+import { HostSession, GuestSession } from '../net/session.ts';
+import { hostRoom, joinRoom } from './transport-channel.ts';
+import { WORLD_SIZE } from '../game/terrain-data.ts';
+
+type Mode = 'solo' | 'host' | 'join';
 
 const canvas = document.getElementById('view') as HTMLCanvasElement;
-const backend = createRenderBackend();
-backend.mount(canvas);
-backend.resize(window.innerWidth, window.innerHeight);
+const hudHealthFill = document.getElementById('health-fill') as HTMLElement;
+const hudHungerFill = document.getElementById('hunger-fill') as HTMLElement;
+const hudThirstFill = document.getElementById('thirst-fill') as HTMLElement;
+const hudHealth = document.getElementById('health') as HTMLElement;
+const hudHunger = document.getElementById('hunger') as HTMLElement;
+const hudThirst = document.getElementById('thirst') as HTMLElement;
+const hudStatus = document.getElementById('status') as HTMLElement;
+const menu = document.getElementById('menu') as HTMLElement;
+const roomInput = document.getElementById('room') as HTMLInputElement;
+const errorBox = document.getElementById('error') as HTMLElement;
 
-const world = new TerrainWorld(1234);
-await world.load();
+const SLOT_LOCAL = 0;
+const SLOT_GUEST = 1;
+const SEED = 1337;
 
-const input = new InputState({
-  forward: ['w', 'ArrowUp'],
-  back: ['s', 'ArrowDown'],
-  left: ['a', 'ArrowLeft'],
-  right: ['d', 'ArrowRight'],
-  jump: [' '],
-});
-
-// first-person camera state (y is up); start high above the middle of the map
-let px = 48, py = 12, pz = 48;
-let yaw = 0, pitch = -0.15;
-const EYE = 1.7;
-let vy = 0;
-let onGround = false;
-
-(window as any).__wom = { frames: 0, renderables: 0 };
-(window as any).__wom.world = world;
-(window as any).__wom.pos = () => ({ x: px, y: py, z: pz });
-console.info('wom: RCT-terrein geladen, renderables =', world.renderables().length);
-
-function keyName(e: KeyboardEvent): string {
-  return e.key.length === 1 ? e.key.toLowerCase() : e.key;
+function readParams(): { mode: Mode; room: string } {
+  const params = new URLSearchParams(location.search);
+  const mode = params.get('mode');
+  const room = params.get('room') ?? '';
+  if (mode === 'host') return { mode: 'host', room: room || 'demo' };
+  if (mode === 'join') return { mode: 'join', room };
+  return { mode: 'solo', room };
 }
-window.addEventListener('keydown', (e) => input.setKey(keyName(e), true));
-window.addEventListener('keyup', (e) => input.setKey(keyName(e), false));
 
-canvas.addEventListener('click', () => canvas.requestPointerLock());
-document.addEventListener('mousemove', (e) => {
-  if (document.pointerLockElement === canvas) {
-    yaw -= e.movementX * 0.002;
-    pitch -= e.movementY * 0.002;
-    pitch = Math.max(-1.4, Math.min(1.4, pitch));
+async function start(): Promise<void> {
+  const config = readParams();
+  if (config.mode === 'join' && !config.room) {
+    menu.hidden = false;
+    hudStatus.textContent = 'Vul een kamercode in om mee te doen.';
+    return;
   }
-});
 
-// terraform the ground: right raises a level, left lowers one
-canvas.addEventListener('contextmenu', (e) => e.preventDefault());
-canvas.addEventListener('mousedown', (e) => {
-  if (document.pointerLockElement !== canvas) return;
-  const eye = { x: px, y: py, z: pz };
-  const dir = {
-    x: -Math.sin(yaw) * Math.cos(pitch),
-    y: Math.sin(pitch),
-    z: -Math.cos(yaw) * Math.cos(pitch),
+  const backend = createRenderBackend(GameWorld.palette());
+  backend.mount(canvas);
+  backend.resize(window.innerWidth, window.innerHeight);
+
+  // Solo and host own the sim; a guest starts from a copy and receives the real
+  // world from the host before it renders anything.
+  const sim = new TerrainSim({ seed: SEED });
+  const input = new InputState({
+    forward: ['w', 'ArrowUp'],
+    back: ['s', 'ArrowDown'],
+    left: ['a', 'ArrowLeft'],
+    right: ['d', 'ArrowRight'],
+    jump: [' '],
+    use: ['e', 'E'],
+    raise: ['r', 'R'],
+    lower: ['f', 'F'],
+  });
+
+  let yaw = 0;
+  let pitch = -0.1;
+  let guestSession: GuestSession | null = null;
+  let hostSession: HostSession | null = null;
+  let localSlot = SLOT_LOCAL;
+
+  if (config.mode === 'host') {
+    hostSession = new HostSession(sim);
+    const listener = hostRoom(config.room, (transport) => hostSession!.accept(transport));
+    hudStatus.textContent = `Samen spelen — host van kamer ${config.room}`;
+    (window as any).__womClose = () => listener.close();
+  } else if (config.mode === 'join') {
+    const link = joinRoom(config.room, SLOT_GUEST);
+    guestSession = new GuestSession(link.transport, () => 0.5, `guest-${Date.now() % 1e6}`, sim);
+    localSlot = SLOT_GUEST;
+    hudStatus.textContent = `Samen spelen — gast in kamer ${config.room}`;
+    (window as any).__womClose = () => link.dispose();
+  } else {
+    hudStatus.textContent = 'Solo';
+  }
+  menu.hidden = true;
+
+  const world = new GameWorld(sim, { localSlot });
+  await world.load();
+
+  // ---- input plumbing ------------------------------------------------------
+  function keyName(event: KeyboardEvent): string {
+    return event.key.length === 1 ? event.key.toLowerCase() : event.key;
+  }
+  window.addEventListener('keydown', (event) => input.setKey(keyName(event), true));
+  window.addEventListener('keyup', (event) => input.setKey(keyName(event), false));
+  canvas.addEventListener('click', () => canvas.requestPointerLock());
+  document.addEventListener('mousemove', (event) => {
+    if (document.pointerLockElement !== canvas) return;
+    yaw -= event.movementX * 0.002;
+    pitch = Math.max(-1.4, Math.min(1.4, pitch - event.movementY * 0.002));
+  });
+  window.addEventListener('resize', () => backend.resize(window.innerWidth, window.innerHeight));
+
+  // ---- the loop ------------------------------------------------------------
+  // The local player is simulated by whoever owns the sim; a guest only sends
+  // input up and reads the state back.
+  const saveKey = 'wom-save-v1';
+  (window as any).__wom = { frames: 0, renderables: 0, mode: config.mode, joined: config.mode !== 'join' };
+  (window as any).__womStats = () => {
+    const player = sim.playerAt(localSlot);
+    return {
+      mode: config.mode,
+      frames: (window as any).__wom.frames,
+      renderables: (window as any).__wom.renderables,
+      tick: sim.tick,
+      joined: guestSession ? guestSession.joined : true,
+      player: player
+        ? { x: player.x / 100, y: player.y / 100, z: player.z / 100, health: player.health, hunger: player.hunger, thirst: player.thirst, alive: player.alive }
+        : null,
+    };
   };
-  const hit = world.raycast(eye, dir);
-  if (!hit) return;
-  const t = hit.target as { x: number; z: number };
-  if (e.button === 2) world.raise(t.x, t.z, 3, 1);
-  else if (e.button === 0) world.lower(t.x, t.z, 3, 1);
-});
 
-const SPEED = 7;
-const engine = new Engine({ fixedDt: 1 / 30, maxSteps: 5 }, {
-  step(dt) {
-    const fwd = (input.isDown('forward') ? 1 : 0) - (input.isDown('back') ? 1 : 0);
-    const strafe = (input.isDown('right') ? 1 : 0) - (input.isDown('left') ? 1 : 0);
-    const sin = Math.sin(yaw), cos = Math.cos(yaw);
-    px += (-sin * fwd + cos * strafe) * SPEED * dt;
-    pz += (-cos * fwd - sin * strafe) * SPEED * dt;
+  const engine = new Engine({ fixedDt: FIXED_DT, maxSteps: 5 }, {
+    step() {
+      if (guestSession) {
+        // Send input; the host's snapshots already updated `sim`.
+        guestSession.setInput(encodeInput({ buttons: buttons(), yaw: yawToCm(), pitch: pitchToCm() }));
+      } else {
+        sim.applyInput(localSlot, encodeInput({ buttons: buttons(), yaw: yawToCm(), pitch: pitchToCm() }));
+        sim.step(FIXED_DT);
+        hostSession?.tick(FIXED_DT);
+      }
+      guestSession?.tick(FIXED_DT);
+    },
+    render() {
+      const player = sim.playerAt(localSlot);
+      const eye = player
+        ? { x: player.x / 100, y: player.y / 100, z: player.z / 100 }
+        : { x: WORLD_SIZE / 2, y: 14, z: WORLD_SIZE / 2 };
+      world.update(FIXED_DT, eye);
+      backend.setCamera(eye, yaw, pitch);
+      backend.render(world.renderables());
+      updateHud(player);
+      (window as any).__wom.frames++;
+      (window as any).__wom.renderables = world.renderables().length;
+      (window as any).__wom.joined = guestSession ? guestSession.joined : true;
+      input.endFrame();
+    },
+  });
 
-    // gravity + landing on the terrain surface
-    vy -= 20 * dt;
-    py += vy * dt;
-    const ground = world.heightAt(px, pz) + EYE;
-    if (py <= ground) {
-      py = ground;
-      vy = 0;
-      onGround = true;
-    } else {
-      onGround = false;
-    }
-    if (onGround && input.isDown('jump')) vy = 8;
+  function buttons(): number {
+    let b = 0;
+    if (input.isDown('forward')) b |= Input.FORWARD;
+    if (input.isDown('back')) b |= Input.BACK;
+    if (input.isDown('left')) b |= Input.LEFT;
+    if (input.isDown('right')) b |= Input.RIGHT;
+    if (input.isDown('jump')) b |= Input.JUMP;
+    if (input.isDown('use')) b |= Input.USE;
+    if (input.isDown('raise')) b |= Input.RAISE;
+    if (input.isDown('lower')) b |= Input.LOWER;
+    return b;
+  }
 
-    world.update(dt, { x: px, y: py, z: pz });
-  },
-  render(_alpha) {
-    backend.setCamera({ x: px, y: py, z: pz }, yaw, pitch);
-    backend.render(world.renderables());
-    (window as any).__wom.renderables = world.renderables().length;
-    (window as any).__wom.frames++;
-    input.endFrame();
-  },
-});
+  function yawToCm(): number {
+    return Math.round(yaw * 100);
+  }
+  function pitchToCm(): number {
+    return Math.round(pitch * 100);
+  }
 
-(window as any).__womTick = (dt: number) => engine.frame(dt);
-window.addEventListener('resize', () => backend.resize(window.innerWidth, window.innerHeight));
+  let lastHud = '';
+  function updateHud(player: { health: number; hunger: number; thirst: number; alive: boolean } | undefined): void {
+    if (!player) return;
+    const thirstPct = Math.round((1 - player.thirst / 1000) * 100);
+    const hungerPct = Math.round((1 - player.hunger / 1000) * 100);
+    const key = `${player.health}|${hungerPct}|${thirstPct}|${player.alive}`;
+    if (key === lastHud) return;
+    lastHud = key;
+    hudHealthFill.style.width = `${player.health}%`;
+    hudHungerFill.style.width = `${hungerPct}%`;
+    hudThirstFill.style.width = `${thirstPct}%`;
+    hudHealth.textContent = `${player.health}`;
+    hudHunger.textContent = `${hungerPct}%`;
+    hudThirst.textContent = `${thirstPct}%`;
+    if (!player.alive) hudStatus.textContent = 'Je bent bezweken. Herlaad de pagina om opnieuw te beginnen.';
+  }
 
-let last = performance.now();
-function frame(now: number) {
-  const dt = Math.min(0.05, (now - last) / 1000);
-  last = now;
-  engine.frame(dt);
+  // Autosave every 10 s (solo/host only: a guest's world belongs to the host).
+  if (!guestSession) {
+    setInterval(() => {
+      try {
+        const encoded = sim.serialize();
+        localStorage.setItem(saveKey, btoa(String.fromCharCode(...encoded)));
+      } catch {
+        // A save that fails (quota, private mode) must never break the loop.
+      }
+    }, 10_000);
+  }
+
+  (window as any).__womTick = (dt: number) => engine.frame(dt);
+
+  let last = performance.now();
+  function frame(now: number): void {
+    const dt = Math.min(0.05, (now - last) / 1000);
+    last = now;
+    engine.frame(dt);
+    requestAnimationFrame(frame);
+  }
   requestAnimationFrame(frame);
 }
-requestAnimationFrame(frame);
+
+// Wire the menu: solo, host, or join with a room code.
+{
+  const solo = document.getElementById('start-solo');
+  const host = document.getElementById('start-host');
+  const join = document.getElementById('start-join');
+  solo?.addEventListener('click', () => { location.search = '?mode=solo'; });
+  host?.addEventListener('click', () => {
+    const room = roomInput.value.trim() || `kamer-${Math.random().toString(36).slice(2, 6)}`;
+    location.search = `?mode=host&room=${encodeURIComponent(room)}`;
+  });
+  join?.addEventListener('click', () => {
+    const room = roomInput.value.trim();
+    if (!room) {
+      errorBox.textContent = 'Vul de kamercode van de host in.';
+      errorBox.hidden = false;
+      return;
+    }
+    location.search = `?mode=join&room=${encodeURIComponent(room)}`;
+  });
+}
+
+start().catch((error: unknown) => {
+  // Never leave the player with a silent black screen.
+  console.error('wom: start mislukt', error);
+  hudStatus.textContent = 'Starten mislukte. Zie de console.';
+});

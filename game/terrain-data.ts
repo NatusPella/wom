@@ -1,18 +1,13 @@
-// TerrainWorld: a smooth, painted heightmap world (Tycoon style: rolling hills
-// with vertex colours, not voxel cubes). It owns one terrain mesh, one flat
-// water plane and the heightmap that both are derived from.
+// The terrain as pure data: a heightmap generated from a seed, the painted mesh
+// built from it, and the raycast/terraform operations on it. This is the single
+// source of truth shared by the sim (which owns the heights) and the renderer
+// (which draws the mesh), so the world the host simulates and the world the
+// player sees can never drift apart.
 //
 // Pure: no THREE, no DOM, no clock, no Math.random. The same seed always yields
-// the same heights, geometry and colours, so the world is identical everywhere
-// and terraforming stays deterministic.
+// the same heights, geometry and colours.
 
-import type {
-  GeometryData,
-  RaycastHit,
-  Renderable,
-  V3,
-  WorldProvider,
-} from '../contracts/world-provider.ts';
+import type { GeometryData, RaycastHit, V3 } from '../contracts/world-provider.ts';
 
 /** World extent along x and z: the terrain spans 0 .. WORLD_SIZE. */
 export const WORLD_SIZE = 96;
@@ -49,30 +44,30 @@ export interface TerrainTarget {
   z: number;
 }
 
-function clamp01(value: number): number {
+export function clamp01(value: number): number {
   if (value < 0) return 0;
   if (value > 1) return 1;
   return value;
 }
 
-function clamp(value: number, min: number, max: number): number {
+export function clamp(value: number, min: number, max: number): number {
   if (value < min) return min;
   if (value > max) return max;
   return value;
 }
 
-function lerp(a: number, b: number, t: number): number {
+export function lerp(a: number, b: number, t: number): number {
   return a + (b - a) * t;
 }
 
 /** Hermite fade, so noise and falloffs have no visible seams. */
-function smoothstep(t: number): number {
+export function smoothstep(t: number): number {
   const x = clamp01(t);
   return x * x * (3 - 2 * x);
 }
 
 /** Deterministic 32-bit hash of two integer coordinates and a seed, in [0, 1). */
-function hash2(x: number, z: number, seed: number): number {
+export function hash2(x: number, z: number, seed: number): number {
   let h = Math.imul(x | 0, 0x27d4eb2d);
   h ^= Math.imul(z | 0, 0x165667b1);
   h ^= Math.imul(seed | 0, 0x9e3779b1);
@@ -102,7 +97,7 @@ function valueNoise(x: number, z: number, seed: number): number {
  * hills, finer octaves add soft undulation and a slow sine avoids a "noisey"
  * look. Never uses Math.random.
  */
-function generateHeight(x: number, z: number, seed: number): number {
+export function generateHeight(x: number, z: number, seed: number): number {
   const broad = valueNoise(x / 26, z / 26, seed);
   const mid = valueNoise(x / 11, z / 11, seed + 101);
   const detail = valueNoise(x / 4.5, z / 4.5, seed + 202);
@@ -119,7 +114,7 @@ function gridIndex(i: number): number {
 }
 
 /** Up-facing normal of the heightmap surface from its gradient. */
-function gradientNormal(
+export function gradientNormal(
   hxMinus: number,
   hxPlus: number,
   hzMinus: number,
@@ -184,15 +179,15 @@ function paintVertex(
   out[offset + 2] = clamp01(b + grain);
 }
 
-export class TerrainWorld implements WorldProvider {
+/**
+ * The heightmap of one world: quantised heights (RCT-style flat planes and
+ * slopes), sampling, terraforming and raycasting. The sim owns the heightmap
+ * and passes it to the renderer, so an edit is simulated and drawn identically.
+ */
+export class Heightmap {
   readonly seed: number;
-
   /** Row-major heightmap samples, index = iz * TERRAIN_SAMPLES + ix. */
-  private heights: Float32Array;
-  private terrainGeometry: GeometryData;
-  private waterGeometry: GeometryData;
-  private items: Renderable[];
-  private disposed: boolean;
+  heights: Float32Array;
 
   constructor(seed: number = 1337) {
     this.seed = seed;
@@ -206,28 +201,6 @@ export class TerrainWorld implements WorldProvider {
         ));
       }
     }
-    this.terrainGeometry = this.buildTerrainGeometry();
-    this.waterGeometry = buildWaterGeometry();
-    this.items = [
-      { id: 0, lod: 0, geometry: this.terrainGeometry, materialKey: 'terrain' },
-      { id: 1, lod: 0, geometry: this.waterGeometry, materialKey: 'water' },
-    ];
-    this.disposed = false;
-  }
-
-  /** Build the world. The constructor already did, so this only re-asserts it. */
-  async load(): Promise<void> {
-    if (this.disposed) return;
-    this.rebuildTerrain();
-  }
-
-  /** No chunk streaming: the whole heightmap is always resident. */
-  update(_dt: number, _camera: V3): void {
-    // Intentionally empty in this single-tile world.
-  }
-
-  renderables(): ReadonlyArray<Renderable> {
-    return this.items;
   }
 
   /** Bilinearly interpolated height, clamped to the world edges. */
@@ -254,6 +227,11 @@ export class TerrainWorld implements WorldProvider {
     return top + (bottom - top) * fz;
   }
 
+  /** Quantised (grid-point) height, used by the sim for deterministic physics. */
+  heightAtNode(ix: number, iz: number): number {
+    return this.heights[gridIndex(iz) * TERRAIN_SAMPLES + gridIndex(ix)];
+  }
+
   /** Up-facing surface normal from the heightmap gradient. */
   normalAt(x: number, z: number, span: number = CELL_SIZE): V3 {
     return gradientNormal(
@@ -265,13 +243,16 @@ export class TerrainWorld implements WorldProvider {
     );
   }
 
+  /** True when the ground at (x, z) is under water. */
+  isUnderWater(x: number, z: number): boolean {
+    return this.heightAt(x, z) < WATER_LEVEL;
+  }
+
   /**
    * March along the ray in RAY_STEP increments until it dips below the surface,
    * then bisect the last interval for a precise hit point.
    */
   raycast(origin: V3, direction: V3, maxDistance: number = MAX_RAY_DISTANCE): RaycastHit | null {
-    if (this.disposed) return null;
-
     const length = Math.hypot(direction.x, direction.y, direction.z);
     if (!Number.isFinite(length) || length === 0) return null;
     const dx = direction.x / length;
@@ -305,32 +286,6 @@ export class TerrainWorld implements WorldProvider {
     return null;
   }
 
-  /** Raise the ground inside a circle; the mesh is rebuilt after the edit. */
-  raise(cx: number, cz: number, radius: number, amount: number): void {
-    this.terraform(cx, cz, radius, amount);
-  }
-
-  /** Lower the ground inside a circle; the mesh is rebuilt after the edit. */
-  lower(cx: number, cz: number, radius: number, amount: number): void {
-    this.terraform(cx, cz, radius, -amount);
-  }
-
-  /** Drop the heightmap and geometry; later edits and raycasts become no-ops. */
-  dispose(): void {
-    if (this.disposed) return;
-    this.disposed = true;
-    this.heights = new Float32Array(0);
-    const empty: GeometryData = {
-      positions: new Float32Array(0),
-      normals: new Float32Array(0),
-      uvs: new Float32Array(0),
-      indices: new Uint32Array(0),
-    };
-    this.terrainGeometry = empty;
-    this.waterGeometry = empty;
-    this.items = [];
-  }
-
   private hitAt(x: number, y: number, z: number): RaycastHit {
     return {
       point: { x, y, z },
@@ -340,20 +295,21 @@ export class TerrainWorld implements WorldProvider {
   }
 
   /**
-   * Smooth circular falloff (cosine), applied to every heightmap sample inside
-   * the radius, then a fresh terrain GeometryData so the backend sees the edit.
+   * Smooth circular falloff (cosine) applied to every heightmap sample inside
+   * the radius. Returns true when any sample actually changed, so the caller
+   * knows whether the mesh and the snapshot need rebuilding.
    */
-  private terraform(cx: number, cz: number, radius: number, delta: number): void {
-    if (this.disposed) return;
-    if (!Number.isFinite(cx) || !Number.isFinite(cz)) return;
-    if (!Number.isFinite(radius) || radius <= 0) return;
-    if (!Number.isFinite(delta) || delta === 0) return;
+  terraform(cx: number, cz: number, radius: number, delta: number): boolean {
+    if (!Number.isFinite(cx) || !Number.isFinite(cz)) return false;
+    if (!Number.isFinite(radius) || radius <= 0) return false;
+    if (!Number.isFinite(delta) || delta === 0) return false;
 
     const minIx = Math.max(0, Math.floor((cx - radius) / CELL_SIZE));
     const maxIx = Math.min(TERRAIN_CELLS, Math.ceil((cx + radius) / CELL_SIZE));
     const minIz = Math.max(0, Math.floor((cz - radius) / CELL_SIZE));
     const maxIz = Math.min(TERRAIN_CELLS, Math.ceil((cz + radius) / CELL_SIZE));
 
+    let changed = false;
     for (let iz = minIz; iz <= maxIz; iz++) {
       for (let ix = minIx; ix <= maxIx; ix++) {
         const x = ix * CELL_SIZE;
@@ -362,96 +318,82 @@ export class TerrainWorld implements WorldProvider {
         if (d > radius) continue;
         const falloff = 0.5 * (1 + Math.cos((Math.PI * d) / radius));
         const index = iz * TERRAIN_SAMPLES + ix;
-        this.heights[index] = clamp(
-          Math.round(this.heights[index] + delta * falloff),
-          0,
-          MAX_HEIGHT,
-        );
+        const before = this.heights[index];
+        const after = clamp(Math.round(before + delta * falloff), 0, MAX_HEIGHT);
+        if (after !== before) {
+          this.heights[index] = after;
+          changed = true;
+        }
       }
     }
-
-    this.rebuildTerrain();
-  }
-
-  /** Raw heightmap sample, clamped at the borders. */
-  private sampleAt(ix: number, iz: number): number {
-    return this.heights[gridIndex(iz) * TERRAIN_SAMPLES + gridIndex(ix)];
-  }
-
-  /** Rebuild the terrain mesh into a fresh GeometryData object. */
-  private rebuildTerrain(): void {
-    if (this.disposed) return;
-    this.terrainGeometry = this.buildTerrainGeometry();
-    this.items = [
-      { id: 0, lod: 0, geometry: this.terrainGeometry, materialKey: 'terrain' },
-      { id: 1, lod: 0, geometry: this.waterGeometry, materialKey: 'water' },
-    ];
-  }
-
-  private buildTerrainGeometry(): GeometryData {
-    const vertexCount = TERRAIN_SAMPLES * TERRAIN_SAMPLES;
-    const positions = new Float32Array(vertexCount * 3);
-    const normals = new Float32Array(vertexCount * 3);
-    const uvs = new Float32Array(vertexCount * 2);
-    const colors = new Float32Array(vertexCount * 3);
-    const indices = new Uint32Array(TERRAIN_CELLS * TERRAIN_CELLS * 6);
-
-    let p = 0;
-    let u = 0;
-    for (let iz = 0; iz < TERRAIN_SAMPLES; iz++) {
-      for (let ix = 0; ix < TERRAIN_SAMPLES; ix++) {
-        const x = ix * CELL_SIZE;
-        const z = iz * CELL_SIZE;
-        const height = this.sampleAt(ix, iz);
-
-        // Smooth normals from the sampled neighbours (one-sided at the border).
-        const normal = gradientNormal(
-          this.sampleAt(ix - 1, iz),
-          this.sampleAt(ix + 1, iz),
-          this.sampleAt(ix, iz - 1),
-          this.sampleAt(ix, iz + 1),
-          CELL_SIZE,
-        );
-
-        positions[p] = x;
-        positions[p + 1] = height;
-        positions[p + 2] = z;
-        normals[p] = normal.x;
-        normals[p + 1] = normal.y;
-        normals[p + 2] = normal.z;
-
-        uvs[u] = ix / TERRAIN_CELLS;
-        uvs[u + 1] = iz / TERRAIN_CELLS;
-        u += 2;
-
-        paintVertex(colors, p, ix, iz, height, normal.y, this.seed);
-        p += 3;
-      }
-    }
-
-    // Two triangles per cell, counter-clockwise seen from above (+Y up).
-    let i = 0;
-    for (let iz = 0; iz < TERRAIN_CELLS; iz++) {
-      for (let ix = 0; ix < TERRAIN_CELLS; ix++) {
-        const a = iz * TERRAIN_SAMPLES + ix;
-        const b = a + 1;
-        const c = a + TERRAIN_SAMPLES;
-        const d = c + 1;
-        indices[i++] = a;
-        indices[i++] = c;
-        indices[i++] = b;
-        indices[i++] = b;
-        indices[i++] = c;
-        indices[i++] = d;
-      }
-    }
-
-    return { positions, normals, uvs, indices, colors };
+    return changed;
   }
 }
 
+/** Build the terrain mesh (painted vertex colours, smooth normals). */
+export function buildTerrainGeometry(map: Heightmap): GeometryData {
+  const vertexCount = TERRAIN_SAMPLES * TERRAIN_SAMPLES;
+  const positions = new Float32Array(vertexCount * 3);
+  const normals = new Float32Array(vertexCount * 3);
+  const uvs = new Float32Array(vertexCount * 2);
+  const colors = new Float32Array(vertexCount * 3);
+  const indices = new Uint32Array(TERRAIN_CELLS * TERRAIN_CELLS * 6);
+
+  let p = 0;
+  let u = 0;
+  for (let iz = 0; iz < TERRAIN_SAMPLES; iz++) {
+    for (let ix = 0; ix < TERRAIN_SAMPLES; ix++) {
+      const x = ix * CELL_SIZE;
+      const z = iz * CELL_SIZE;
+      const height = map.heightAtNode(ix, iz);
+
+      // Smooth normals from the sampled neighbours (one-sided at the border).
+      const normal = gradientNormal(
+        map.heightAtNode(ix - 1, iz),
+        map.heightAtNode(ix + 1, iz),
+        map.heightAtNode(ix, iz - 1),
+        map.heightAtNode(ix, iz + 1),
+        CELL_SIZE,
+      );
+
+      positions[p] = x;
+      positions[p + 1] = height;
+      positions[p + 2] = z;
+      normals[p] = normal.x;
+      normals[p + 1] = normal.y;
+      normals[p + 2] = normal.z;
+
+      uvs[u] = ix / TERRAIN_CELLS;
+      uvs[u + 1] = iz / TERRAIN_CELLS;
+      u += 2;
+
+      paintVertex(colors, p, ix, iz, height, normal.y, map.seed);
+      p += 3;
+    }
+  }
+
+  // Two triangles per cell, counter-clockwise seen from above (+Y up).
+  let i = 0;
+  for (let iz = 0; iz < TERRAIN_CELLS; iz++) {
+    for (let ix = 0; ix < TERRAIN_CELLS; ix++) {
+      const a = iz * TERRAIN_SAMPLES + ix;
+      const b = a + 1;
+      const c = a + TERRAIN_SAMPLES;
+      const d = c + 1;
+      indices[i++] = a;
+      indices[i++] = c;
+      indices[i++] = b;
+      indices[i++] = b;
+      indices[i++] = c;
+      indices[i++] = d;
+    }
+  }
+
+  return { positions, normals, uvs, indices, colors };
+}
+
 /** One flat quad at WATER_LEVEL covering the whole world. */
-function buildWaterGeometry(): GeometryData {
+export function buildWaterGeometry(): GeometryData {
   const s = WORLD_SIZE;
   const positions = new Float32Array([
     0, WATER_LEVEL, 0,
