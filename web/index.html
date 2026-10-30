@@ -119,7 +119,7 @@
   <canvas id="view"></canvas>
 
   <div id="hint">
-    WASD lopen · muis kijken · spatie springen · E drinken of bessen eten · R grond omhoog · F grond omlaag
+    WASD lopen · muis kijken · spatie springen · E drinken of bessen eten · R grond omhoog · F grond omlaag · M geluid
   </div>
   <div id="status">Laden…</div>
 
@@ -169,6 +169,19 @@
           </div>
         </div>
         <div id="p2p-error" class="error" hidden></div>
+      </details>
+      <div class="sep"></div>
+      <details id="audio-settings">
+        <summary>Geluid</summary>
+        <p class="hint-small">Springen, landen, lopen, drinken en eten klinken. Met <strong>M</strong> demp je tijdens het spelen.</p>
+        <div class="row">
+          <label for="volume">Volume</label>
+          <input id="volume" type="range" min="0" max="100" step="5" value="80" aria-describedby="volume-value">
+          <span id="volume-value" class="hint-small">80%</span>
+        </div>
+        <div class="row">
+          <button id="mute-toggle" aria-pressed="false">Geluid uit</button>
+        </div>
       </details>
       <div class="sep"></div>
       <details id="settings">

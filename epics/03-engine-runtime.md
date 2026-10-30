@@ -33,7 +33,8 @@ eerste implementatie van die runtime.
   controller en touch.
 - **save + migratie** — opslaan/laden van de sim (via `serialize`/`deserialize`)
   en migratie tussen versies.
-- **audio** — geluidsvoorziening los van de wereld.
+- **audio** — geluidsvoorziening los van de wereld (`engine/audio.ts`; de wereld
+  meldt wat er gebeurt, de runtime bepaalt hoe het klinkt).
 - **quality/presets** — kwaliteitsniveaus en automatische preset.
 - **spatial grid** — een lichte spatial/collision-primitive die de game kan
   hergebruiken.

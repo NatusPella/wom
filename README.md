@@ -62,7 +62,8 @@ tussen twee tabs van dezelfde browser gaat via dezelfde kamercode
 uitnodigingscode, de host plakt die erin, geeft toestemming en geeft de
 antwoordcode terug. Die codes gaan met de hand (kopiëren/plakken) — er is geen
 signaleringsserver, dus er gaat niets naar buiten. Toetsen: WASD lopen, muis
-kijken, spatie springen, E drinken of bessen eten, R/F grond omhoog/omlaag.
+kijken, spatie springen, E drinken of bessen eten, R/F grond omhoog/omlaag,
+M geluid aan/uit. Volume en dempen staan ook in het menu en worden onthouden.
 
 ## Waar het staat
 

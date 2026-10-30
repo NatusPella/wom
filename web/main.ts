@@ -25,10 +25,16 @@ import {
 } from './input-sources.ts';
 import { SAVE_MIGRATIONS, SAVE_VERSION, browserStorage, bytesToBase64, loadInto } from './save-game.ts';
 import { createRenderBackend } from './render-three.ts';
+import { AudioMixer } from '../engine/audio.ts';
+import { CueWatcher } from '../game/cues.ts';
+import { createAudioSink, type AudioSink } from './audio-web.ts';
+import type { Storage } from '../engine/save.ts';
+import { loadAudio, saveAudio } from './audio-settings.ts';
 import { GameWorld } from '../game/world-game.ts';
 import { Season, WeatherKind, describeWeather } from '../game/weather.ts';
 import { describeSupply } from './nav.ts';
 import { FIXED_DT, Input, TerrainSim, encodeInput } from '../game/sim.ts';
+import type { PlayerState } from '../game/state.ts';
 import { HostSession, GuestSession } from '../net/session.ts';
 import { hostRoom, joinRoom } from './transport-channel.ts';
 import { WORLD_SIZE } from '../game/terrain-data.ts';
@@ -115,6 +121,17 @@ async function start(): Promise<void> {
   // Bindings are per player and persisted, so a rebinding survives a reload.
   const input = new InputState(loadBindings(browserStorage()));
 
+  // Audio: the mixer is pure and the sink is the only browser-aware part. The
+  // mixer starts from the stored settings, so a muted game stays muted.
+  const audioStorage = browserStorage();
+  const mixer = new AudioMixer({ ...loadAudio(audioStorage), maxPerFrame: 6 });
+  const sink = createAudioSink();
+  const cues = new CueWatcher();
+  // One watcher per remote player, keyed by slot: a burst of movements on the
+  // host must not be replayed as a single giant step when a guest looks away.
+  const remoteCues = new Map<number, CueWatcher>();
+  let lastCueAt = 0;
+
   let yaw = 0;
   let pitch = -0.1;
   let guestSession: GuestSession | null = null;
@@ -163,6 +180,7 @@ async function start(): Promise<void> {
   }
   menu.hidden = true;
   wireEscape();
+  wireAudio(mixer, sink, audioStorage);
 
   // Only the owner of the world restores it: a guest's world belongs to the host.
   if (!guestSession) {
@@ -259,6 +277,36 @@ async function start(): Promise<void> {
   let devText = '';
   let lastFrameStart = performance.now();
 
+  /**
+   * Turn what the sim did since the last frame into sound. The sim emits no
+   * events on purpose (its bytes must match on host and guest), so we compare
+   * states: the local player is watched without a position (never attenuated),
+   * and every other player is watched with one (fades and pans with distance).
+   */
+  function pumpAudio(
+    player: PlayerState | undefined,
+    eye: { x: number; y: number; z: number },
+  ): void {
+    lastCueAt += FIXED_DT;
+    if (player) {
+      for (const cue of cues.next(player, null)) mixer.play(cue, eye, yaw, lastCueAt);
+    }
+    for (const other of sim.playerList()) {
+      if (other.slot === localSlot) continue;
+      let watcher = remoteCues.get(other.slot);
+      if (!watcher) { watcher = new CueWatcher(); remoteCues.set(other.slot, watcher); }
+      const at = { x: other.x / 100, y: other.y / 100, z: other.z / 100 };
+      for (const cue of watcher.next(other, at)) mixer.play(cue, eye, yaw, lastCueAt);
+    }
+    sink.play(mixer.drain());
+    (window as any).__womAudio = {
+      played: sink.played,
+      state: sink.state,
+      muted: mixer.config.muted,
+      volume: mixer.config.volume,
+    };
+  }
+
   const engine = new Engine({ fixedDt: FIXED_DT, maxSteps: 5 }, {
     step() {
       pollGamepad(input, firstGamepad());
@@ -281,6 +329,7 @@ async function start(): Promise<void> {
       backend.setCamera(eye, yaw, pitch);
       updateSky();
       backend.render(world.renderables());
+      pumpAudio(player, eye);
       updateHud(player);
       updateNav(player);
       // Follow the host's slot assignment once it arrives.
@@ -922,6 +971,72 @@ function wireRebinding(): void {
  * The menu is only reachable when it is also the way back: without a way out of
  * a session, the room code of a host can never be retyped in the same tab.
  */
+/**
+ * Volume, muting and the `M` shortcut.
+ *
+ * The unlock is tied to the first real gesture in the *session*, not to page
+ * load: Chrome starts an AudioContext suspended, and resuming without a gesture
+ * silently does nothing. Clicking "Alleen spelen" already counts, so in practice
+ * the game is audible from the first step; the listeners stay for the paths that
+ * get here without a click (a stored ?mode= link).
+ */
+function wireAudio(mixer: AudioMixer, sink: AudioSink, storage: Storage): void {
+  const slider = document.getElementById('volume') as HTMLInputElement | null;
+  const value = document.getElementById('volume-value');
+  const toggle = document.getElementById('mute-toggle');
+
+  const paint = () => {
+    const cfg = mixer.config;
+    if (slider) slider.value = String(Math.round(cfg.volume * 100));
+    if (value) value.textContent = `${Math.round(cfg.volume * 100)}%`;
+    if (toggle) {
+      toggle.textContent = cfg.muted ? 'Geluid aan' : 'Geluid uit';
+      toggle.setAttribute('aria-pressed', String(cfg.muted));
+    }
+  };
+
+  const apply = (patch: { volume?: number; muted?: boolean }) => {
+    const cfg = mixer.configure(patch);
+    sink.setVolume(cfg.volume);
+    saveAudio(storage, cfg);
+    paint();
+  };
+
+  if (slider) {
+    slider.addEventListener('input', () => {
+      const v = Number(slider.value) / 100;
+      // Dragging to a volume while muted is a clear "I want to hear it again".
+      apply({ volume: v, muted: v === 0 ? mixer.config.muted : false });
+    });
+  }
+  toggle?.addEventListener('click', () => apply({ muted: !mixer.config.muted }));
+
+  window.addEventListener('keydown', (event) => {
+    if (event.key.toLowerCase() !== 'm' || event.repeat) return;
+    // Not while the player is typing a room code or a P2P code.
+    const target = event.target as HTMLElement | null;
+    if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
+    apply({ muted: !mixer.config.muted });
+  });
+
+  // Starting a session always follows a click, and that click gives the document
+  // "sticky activation", which is enough for resume() even now. Try immediately,
+  // and keep the one-shot listeners for the paths that get here without a click.
+  void sink.unlock();
+  const unlock = () => { void sink.unlock(); };
+  window.addEventListener('pointerdown', unlock, { once: true });
+  window.addEventListener('keydown', unlock, { once: true });
+
+  // A hidden tab stops producing frames, so drop whatever was queued: replaying
+  // that on return would be a burst of sounds from minutes ago.
+  document.addEventListener('visibilitychange', () => { if (document.hidden) mixer.clear(); });
+  window.addEventListener('pagehide', () => sink.close(), { once: true });
+
+  // The stored volume is the one the mixer already holds; push it to the sink.
+  paint();
+  sink.setVolume(mixer.config.volume);
+}
+
 function wireEscape(): void {
   window.addEventListener('keydown', (event) => {
     if (event.key === 'Escape' && document.pointerLockElement !== null) return;

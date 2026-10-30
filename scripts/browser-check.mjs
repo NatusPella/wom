@@ -284,6 +284,55 @@ async function main() {
     check(t1.tick > t0.tick, `de sim tikt door (${t0.tick} → ${t1.tick})`);
     check(t1.player.thirst > t0.player.thirst, `de dorst loopt op (${t0.player.thirst} → ${t1.player.thirst})`);
 
+    // ---- geluid -----------------------------------------------------------
+    // The mixer is pure and unit-tested, but "does the browser actually make a
+    // sound" is a different question: an AudioContext starts suspended, and a
+    // resume without a gesture does nothing. So count real voices here.
+    const audioBefore = await solo.eval('window.__womAudio || null');
+    check(audioBefore !== null, 'de audio-status is bereikbaar');
+    check(audioBefore && audioBefore.state === 'running',
+      `de AudioContext draait (${audioBefore && audioBefore.state})`);
+
+    // Walking and jumping must produce voices, not just frames.
+    await hold(solo, 'w', 'KeyW', 87, 900);
+    await press(solo, ' ', 'Space', 32);
+    await sleep(700);
+    const audioAfter = await solo.eval('window.__womAudio');
+    check(audioAfter.played > audioBefore.played,
+      `lopen en springen geven stemmen (${audioBefore.played} → ${audioAfter.played})`);
+
+    // Muting must really stop playback, not just turn the knob down.
+    await press(solo, 'm', 'KeyM', 77);
+    await sleep(100);
+    const mutedState = await solo.eval('window.__womAudio');
+    check(mutedState.muted === true, 'M dempt het geluid');
+    const playedAtMute = mutedState.played;
+    await hold(solo, 'w', 'KeyW', 87, 900);
+    await press(solo, ' ', 'Space', 32);
+    await sleep(700);
+    const afterMute = await solo.eval('window.__womAudio');
+    check(afterMute.played === playedAtMute,
+      `gedempt speelt niets (${playedAtMute} → ${afterMute.played})`);
+
+    // The menu must show the state and put it back.
+    const mutedUi = await solo.eval(`({
+      pressed: document.getElementById('mute-toggle').getAttribute('aria-pressed'),
+      label: document.getElementById('mute-toggle').textContent,
+    })`);
+    check(mutedUi.pressed === 'true' && /aan/i.test(mutedUi.label),
+      `de knop toont dat het stil is (${mutedUi.label})`);
+    await solo.eval("document.getElementById('mute-toggle').click()");
+    await sleep(120);
+    check((await solo.eval('window.__womAudio')).muted === false, 'de knop zet het geluid weer aan');
+
+    // A reload must remember the volume: it is a player setting, not a default.
+    await solo.eval("document.getElementById('volume').value = '35'");
+    await solo.eval("document.getElementById('volume').dispatchEvent(new Event('input'))");
+    await sleep(120);
+    const volumeAfterDrag = await solo.eval('window.__womAudio');
+    check(Math.abs(volumeAfterDrag.volume - 0.35) < 1e-6,
+      `de schuif zet het volume (${volumeAfterDrag.volume})`);
+
     // ---- overleeft de wereld een herlaad? --------------------------------
     // The autosave runs every 10 s and nothing used to read it back, so every
     // reload quietly started a new world. Compare actual positions across a
@@ -298,6 +347,11 @@ async function main() {
     const reloaded = await solo.eval('window.__womStats()');
     const drift = Math.hypot(reloaded.player.x - savedPos.x, reloaded.player.z - savedPos.z);
     check(drift < 1, `de wereld overleeft een herlaad: de speler staat ${drift.toFixed(2)} m van waar hij was`);
+    // The player set the volume to 35% before the reload; a setting that resets
+    // on every load is not a setting.
+    const reloadedAudio = await solo.eval('window.__womAudio');
+    check(Math.abs(reloadedAudio.volume - 0.35) < 1e-6,
+      `het volume overleeft een herlaad (${reloadedAudio.volume})`);
     const restoredStatus = await solo.eval("document.getElementById('status').textContent");
     check(/hersteld/.test(restoredStatus), `en dat zegt hij ook (${restoredStatus})`);
 

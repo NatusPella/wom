@@ -11,7 +11,12 @@
   handshake), `session` (host/gast, slots 0..15, rebind), `interp`, `klok`.
   Puur (geen THREE/DOM/klok) en getest.
 - **Engine-runtime** (`engine/`, epic #3): `loop`, `engine`, `spatial`, `input`,
-  `save`, `quality`, `devflags`, `a11y`. Puur en getest.
+  `save`, `quality`, `devflags`, `a11y`, `audio`. Puur en getest.
+- **Geluid** (`engine/audio.ts` + `game/cues.ts` + `web/audio-web.ts`): de mixer
+  is puur (geluid als data, stemmenbudget, afstandsdemping en stereo-panning op
+  de luisteraar), de adapter is de enige plek met een `AudioContext`, en de cues
+  worden afgeleid uit twee opeenvolgende sim-toestanden. Alles in code
+  gegenereerd (oscillator + ruisbuffer), geen assets.
 - **De game** (`game/`, epic #4): `TerrainSim implements Sim` — eiland met
   hoogtekaart, spelers op slots met zwaartekracht, survival (dorst, honger,
   leven, dood), struiken met bessen, en utility-AI-dieren (grazen, drinken,
@@ -68,6 +73,7 @@ beloftes zijn nog niet ingelost. Die staan als losse issues op het board:
 | ~~#5~~ | **Klaar.** Terrein-mesh wordt in een echte `Worker` gebouwd (`engine/worker/`), met `?noworker` als fallback en latest-wins zodat een oude mesh een nieuwe nooit overschrijft. |
 | ~~#6~~ | **Klaar.** Gamepad en touch voeren dezelfde `InputState` als het toetsenbord (`web/input-sources.ts`), herbinden staat in het menu en overleeft een herlaad. |
 | ~~#7~~ | **Klaar.** Save met versie + migraties, dev-tools (`?dev`, `?perf`) en a11y zijn aangesloten en in de browser gecontroleerd. |
+| ~~#9~~ | **Klaar.** Audio: `engine/audio.ts` (pure mixer, geluid als data, afstand + stereo) met `web/audio-web.ts` als enige WebAudio-plek. Cues komen uit `game/cues.ts`, dat twee sim-toestanden vergelijkt — de sim stuurt nog steeds geen events. Volume en dempen staan in het menu, `M` dempt, en beide overleven een herlaad. |
 | ~~#8~~ | **Klaar.** Echt P2P: `net/webrtc.ts` (handshake zonder server, één plakbare code per kant) + `web/webrtc-rtc.ts` (echte `RTCPeerConnection`). De host geeft pas antwoord na toestemming in een `dialog`. In de browser bewezen met twee losse pagina's. |
 
 Daarna is het inhoud, geen fundament:
@@ -100,6 +106,7 @@ Daarna is het inhoud, geen fundament:
 
 ## Checks voor je begint
 
-`npm run check` + `npm run test` moeten groen zijn (32 testbestanden), en
+`npm run check` + `npm run test` moeten groen zijn (35 testbestanden), en
 `node scripts/browser-check.mjs` hoort te eindigen met "ALLE BROWSERCONTROLES OK"
-(59 controles).
+(68 controles). Draai die controle met een schone `/tmp`: achtergebleven
+`/tmp/wom-chrome-*`-profielen laten Chromium soms niet meer starten.
