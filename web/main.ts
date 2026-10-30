@@ -14,6 +14,10 @@ import { InputState } from '../engine/input.ts';
 import { SaveStore } from '../engine/save.ts';
 import { a11yFromPreferences, applyA11y, devReadout, wantsDevOverlay } from './devtools.ts';
 import { hasFlag } from '../engine/devflags.ts';
+import { ChannelTransport, HANDSHAKE_TIMEOUT_MS, MIN_ROOM_LENGTH, hostFromOffer, makeGuestOffer, withTimeout } from '../net/webrtc.ts';
+import type { RtcPeer } from '../net/webrtc.ts';
+import type { Transport } from '../contracts/transport.ts';
+import { createRtcPeer, describeRtcError, webrtcSupported } from './webrtc-rtc.ts';
 import { workerMesher, type TerrainMesher } from '../engine/worker/terrain-mesh.ts';
 import {
   TOUCH_BUTTONS, applyStick, loadBindings, pollGamepad, rebindKey, releaseTouch, saveBindings,
@@ -65,14 +69,18 @@ const SLOT_LOCAL = 0;
 const SLOT_GUEST = 1;
 const SEED = 1337;
 
-function readParams(): { mode: Mode; room: string } {
+function readParams(): { mode: Mode; room: string; p2p: boolean } {
   const params = new URLSearchParams(location.search);
   const mode = params.get('mode');
   const room = params.get('room') ?? '';
-  if (mode === 'host') return { mode: 'host', room: room || 'demo' };
-  if (mode === 'join') return { mode: 'join', room };
-  if (mode === 'solo') return { mode: 'solo', room };
-  return { mode: 'menu', room };
+  // `p2p` picks the WebRTC transport instead of the same-browser channel. Two
+  // players in one browser use the channel; two players on different machines
+  // must use WebRTC, so this is a choice, not a setting.
+  const p2p = params.has('p2p');
+  if (mode === 'host') return { mode: 'host', room: room || 'demo', p2p };
+  if (mode === 'join') return { mode: 'join', room, p2p };
+  if (mode === 'solo') return { mode: 'solo', room, p2p };
+  return { mode: 'menu', room, p2p };
 }
 
 async function start(): Promise<void> {
@@ -112,21 +120,44 @@ async function start(): Promise<void> {
   let guestSession: GuestSession | null = null;
   let hostSession: HostSession | null = null;
   let localSlot = SLOT_LOCAL;
+  // How the two sides reach each other. Same-browser play uses the channel; two
+  // machines need WebRTC, and a WebRTC link only exists after the players have
+  // swapped codes, so connecting is a separate step from starting the game.
+  const linkKind: 'kanaal' | 'p2p' = config.p2p ? 'p2p' : 'kanaal';
+  /** Set while a P2P handshake is in progress; null once connected or aborted. */
+  let pendingHandshake: (() => void) | null = null;
+  // Declared before use: a P2P guest is created after the world exists, and the
+  // closure below must see the final binding, not a narrowed `null`.
+  let worldRef: GameWorld | null = null;
+
+  const adoptGuest = (transport: Transport, dispose: () => void): void => {
+    const session = new GuestSession(transport, () => 0.5, `guest-${Date.now() % 1e6}`, sim);
+    guestSession = session;
+    if (worldRef) session.onSnapshot = (bytes: Uint8Array) => worldRef!.feedSnapshot(bytes);
+    // The host decides which slot a guest gets; SLOT_GUEST is only what we ask
+    // for. Following the assignment keeps the camera on the right body.
+    localSlot = SLOT_GUEST;
+    (window as any).__womClose = dispose;
+  };
 
   if (config.mode === 'host') {
     hostSession = new HostSession(sim);
-    const listener = hostRoom(config.room, (transport) => hostSession!.accept(transport));
-    hudStatus.textContent = `Samen spelen — host van kamer ${config.room}`;
-    (window as any).__womClose = () => listener.close();
+    const session = hostSession;
+    if (linkKind === 'p2p') {
+      hudStatus.textContent = `Samen spelen — P2P-host van kamer ${config.room}`;
+    } else {
+      const listener = hostRoom(config.room, (transport) => session.accept(transport));
+      hudStatus.textContent = `Samen spelen — host van kamer ${config.room}`;
+      (window as any).__womClose = () => listener.close();
+    }
+  } else if (config.mode === 'join' && linkKind === 'p2p') {
+    localSlot = SLOT_GUEST;
+    hudStatus.textContent = `Samen spelen — P2P-gast in kamer ${config.room}`;
   } else if (config.mode === 'join') {
     const link = joinRoom(config.room, SLOT_GUEST);
-    guestSession = new GuestSession(link.transport, () => 0.5, `guest-${Date.now() % 1e6}`, sim);
-    // The host decides which slot a guest gets; SLOT_GUEST is only the slot we
-    // ask for. Following the assignment keeps the camera on the right body when
-    // a room has more than one guest.
+    adoptGuest(link.transport, () => link.dispose());
     localSlot = SLOT_GUEST;
     hudStatus.textContent = `Samen spelen — gast in kamer ${config.room}`;
-    (window as any).__womClose = () => link.dispose();
   } else {
     hudStatus.textContent = 'Solo';
   }
@@ -143,10 +174,27 @@ async function start(): Promise<void> {
   const mesherOffloaded = mesher !== null;
   const world = new GameWorld(sim, {
     localSlot,
-    interpolate: guestSession !== null,
+    interpolate: config.mode === 'join',
     mesher,
   });
-  if (guestSession) guestSession.onSnapshot = (bytes) => world.feedSnapshot(bytes);
+  worldRef = world;
+  // Through a helper on purpose: inside this scope every assignment to
+  // guestSession happens in a closure, so TypeScript narrows the variable to
+  // `never` and would reject the call.
+  attachSnapshot(guestSession, world);
+
+  // Start the handshake before the world finishes building. Exchanging codes is
+  // waiting on a human, and a human should not have to wait for a mesh: with the
+  // handshake gated behind world.load() a slow first frame delayed the codes.
+  if (linkKind === 'p2p') {
+    if (config.mode === 'host' && hostSession) {
+      const session = hostSession;
+      pendingHandshake = wireP2pHost(session, config.room);
+    } else if (config.mode === 'join') {
+      pendingHandshake = wireP2pGuest((transport, dispose) => adoptGuest(transport, dispose), config.room);
+    }
+  }
+
   await world.load();
 
   // ---- input plumbing ------------------------------------------------------
@@ -181,10 +229,14 @@ async function start(): Promise<void> {
       frames: (window as any).__wom.frames,
       renderables: (window as any).__wom.renderables,
       tick: sim.tick,
-      joined: guestSession ? guestSession.joined : true,
+      // A guest that has no session yet has NOT joined: reporting true there made
+      // a "wait until the guest sees the world" check pass before connecting.
+      joined: config.mode === 'join' ? guestSession !== null && guestSession.joined : true,
       // Which path the terrain mesh took: the browser check uses this to prove
       // the worker really is a worker and not a silently accepted fallback.
       mesher: mesherOffloaded ? 'worker' : 'hoofdthread',
+      link: linkKind,
+      handshake: pendingHandshake !== null,
       meshes: world.terrainMeshCount,
       slots: sim.playerList().map((p) => ({
         slot: p.slot, x: p.x / 100, z: p.z / 100, health: p.health, alive: p.alive,
@@ -416,6 +468,264 @@ async function start(): Promise<void> {
 }
 
 
+
+/** Send a guest's raw snapshots to the world so it can blend them. */
+function attachSnapshot(session: GuestSession | null, world: GameWorld): void {
+  if (!session) return;
+  session.onSnapshot = (bytes: Uint8Array) => world.feedSnapshot(bytes);
+}
+
+// ---- P2P: hand-carried signalling -----------------------------------------
+
+/**
+ * Ask the player to accept an incoming peer.
+ *
+ * A real modal `<dialog>`: consent that can be scrolled past is not consent, and
+ * the whole point of this message is that the host decides. The promise resolves
+ * false when the dialog is dismissed in any other way (Escape, backdrop), because
+ * a question that was not answered is not a yes.
+ */
+function askConsent(room: string): Promise<boolean> {
+  const dialog = document.getElementById('consent') as HTMLDialogElement | null;
+  const roomLabel = document.getElementById('consent-room');
+  const yes = document.getElementById('consent-yes') as HTMLButtonElement | null;
+  const no = document.getElementById('consent-no') as HTMLButtonElement | null;
+  if (!dialog || !roomLabel || !yes || !no) return Promise.resolve(false);
+  roomLabel.textContent = room;
+  return new Promise((resolve) => {
+    let answered = false;
+    const finish = (value: boolean) => {
+      if (answered) return;
+      answered = true;
+      yes.removeEventListener('click', onYes);
+      no.removeEventListener('click', onNo);
+      dialog.removeEventListener('close', onClose);
+      if (dialog.open) dialog.close();
+      resolve(value);
+    };
+    const onYes = () => finish(true);
+    const onNo = () => finish(false);
+    const onClose = () => finish(false);
+    yes.addEventListener('click', onYes);
+    no.addEventListener('click', onNo);
+    dialog.addEventListener('close', onClose);
+    dialog.showModal();
+  });
+}
+
+interface P2pPanel {
+  steps: HTMLElement;
+  instruction: HTMLElement;
+  code: HTMLTextAreaElement;
+  copy: HTMLButtonElement;
+  next: HTMLButtonElement;
+  error: HTMLElement;
+}
+
+function p2pPanel(): P2pPanel | null {
+  const steps = document.getElementById('p2p-steps');
+  const instruction = document.getElementById('p2p-instruction');
+  const code = document.getElementById('p2p-code') as HTMLTextAreaElement | null;
+  const copy = document.getElementById('p2p-copy') as HTMLButtonElement | null;
+  const next = document.getElementById('p2p-next') as HTMLButtonElement | null;
+  const error = document.getElementById('p2p-error');
+  if (!steps || !instruction || !code || !copy || !next || !error) return null;
+  return { steps, instruction, code, copy, next, error };
+}
+
+function showP2pError(message: string): void {
+  const panel = p2pPanel();
+  if (!panel) return;
+  panel.error.textContent = message;
+  panel.error.hidden = false;
+}
+
+/**
+ * Host side of the handshake: wait for a pasted offer, ask consent, and hand back
+ * an answer for the guest to paste.
+ *
+ * The answer is shown to the host to copy, which is unavoidable without a
+ * signalling server — and is also the honest interface: the host can see exactly
+ * what it hands out.
+ */
+function wireP2pHost(session: HostSession, room: string): () => void {
+  let peer: RtcPeer | null = null;
+  let closed = false;
+
+  (async () => {
+    const panel = p2pPanel();
+    if (!panel || !webrtcSupported()) {
+      showP2pError('deze browser kan geen directe verbinding opzetten');
+      return;
+    }
+    panel.steps.hidden = false;
+    panel.instruction.textContent =
+      'Plak hier de uitnodigingscode van je medespeler. Daarna krijg je een antwoord dat je terugstuurt.';
+    panel.copy.hidden = true;
+
+    const offer = await waitForNextClick(panel);
+    if (closed || !offer) return;
+
+    try {
+      peer = createRtcPeer(false);
+      const link = await hostFromOffer(peer, offer, (askedRoom) => {
+        // A blob carries its own room code; connecting two different rooms is
+        // almost always a paste error, so ask and show it.
+        return askConsent(askedRoom);
+      }, SLOT_GUEST);
+      if (!link) {
+        showP2pError('je hebt het verzoek geweigerd; er is niets gedeeld.');
+        peer.close();
+        return;
+      }
+      panel.instruction.textContent =
+        `Antwoord voor kamer "${link.room}". Stuur dit terug naar je medespeler; daarna ben je verbonden.`;
+      panel.code.value = link.answer;
+      panel.code.readOnly = true;
+      panel.copy.hidden = false;
+      panel.next.disabled = true;
+
+      const transport = await withTimeout(link.connected, HANDSHAKE_TIMEOUT_MS);
+      session.accept(transport);
+      hudStatus.textContent = `Samen spelen — gast verbonden via P2P in kamer ${link.room}`;
+      panel.steps.hidden = true;
+      (window as any).__womP2p = { role: 'host', connected: true };
+    } catch (error) {
+      showP2pError(describeRtcError(error));
+      (window as any).__womP2p = { role: 'host', connected: false };
+      peer?.close();
+    }
+  })();
+
+  return () => {
+    closed = true;
+    peer?.close();
+  };
+}
+
+/**
+ * Guest side: produce an offer, then finish with the host's answer.
+ *
+ * The offer is put in the box already, so the player's first action is copying it
+ * rather than wondering what to do.
+ */
+function wireP2pGuest(
+  adopt: (transport: Transport, dispose: () => void) => void,
+  room: string,
+): () => void {
+  let peer: RtcPeer | null = null;
+  let closed = false;
+
+  (async () => {
+    const panel = p2pPanel();
+    if (!panel || !webrtcSupported()) {
+      showP2pError('deze browser kan geen directe verbinding opzetten');
+      return;
+    }
+    panel.steps.hidden = false;
+    try {
+      peer = createRtcPeer(true);
+      const guest = await makeGuestOffer(peer, room);
+      panel.instruction.textContent =
+        `Stuur deze code naar de host van kamer "${room}". Plak daarna het antwoord hieronder en klik op Verder.`;
+      panel.code.value = guest.offer;
+      panel.copy.hidden = false;
+
+      const answer = await waitForNextClick(panel);
+      if (closed || !answer) return;
+      await guest.finish(answer);
+      const channel = await withTimeout(guest.connected, HANDSHAKE_TIMEOUT_MS);
+      const transport = new ChannelTransport(channel, SLOT_GUEST);
+      adopt(transport, () => { transport.close(); peer?.close(); });
+      hudStatus.textContent = `Samen spelen — verbonden via P2P met de host van kamer ${room}`;
+      panel.steps.hidden = true;
+      (window as any).__womP2p = { role: 'gast', connected: true };
+    } catch (error) {
+      showP2pError(describeRtcError(error));
+      (window as any).__womP2p = { role: 'gast', connected: false };
+      peer?.close();
+    }
+  })();
+
+  return () => {
+    closed = true;
+    peer?.close();
+  };
+}
+
+/**
+ * Wait for the player to click Verder and return the code in the box.
+ *
+ * Returns null when the panel is gone (mode switched): the caller must stop
+ * instead of waiting on a button that no longer exists.
+ */
+function waitForNextClick(panel: P2pPanel): Promise<string | null> {
+  return new Promise((resolve) => {
+    const onClick = () => {
+      const text = panel.code.value.trim();
+      if (text.length === 0) {
+        panel.error.textContent = 'plak eerst de code van de andere speler';
+        panel.error.hidden = false;
+        return;
+      }
+      panel.error.hidden = true;
+      panel.next.removeEventListener('click', onClick);
+      resolve(text);
+    };
+    panel.next.addEventListener('click', onClick);
+  });
+}
+
+/** The copy button, wired once, so the code can actually leave the page. */
+function wireCopyButton(): void {
+  const copy = document.getElementById('p2p-copy') as HTMLButtonElement | null;
+  const code = document.getElementById('p2p-code') as HTMLTextAreaElement | null;
+  const error = document.getElementById('p2p-error');
+  if (!copy || !code) return;
+  copy.addEventListener('click', () => {
+    const text = code.value;
+    if (!text) return;
+    // navigator.clipboard needs a secure context; falling back to selecting the
+    // text is the difference between "copy this" working and not, on http.
+    navigator.clipboard?.writeText(text).then(
+      () => { copy.textContent = 'Gekopieerd'; },
+      () => { code.select(); copy.textContent = 'Geselecteerd — druk Ctrl+C'; },
+    );
+    if (error) error.hidden = true;
+  });
+}
+
+/**
+ * The menu buttons that start a P2P session: they switch the mode, and the mode
+ * decides the transport (see readParams).
+ */
+function wireP2pMenu(): void {
+  const toHost = document.getElementById('p2p-host');
+  const toGuest = document.getElementById('p2p-guest');
+  const wrong = document.getElementById('p2p-error');
+  const tell = (message: string) => {
+    if (!wrong) return;
+    wrong.textContent = message;
+    wrong.hidden = false;
+  };
+  toHost?.addEventListener('click', () => {
+    const room = roomInput.value.trim();
+    if (room.length < MIN_ROOM_LENGTH) {
+      tell(`een kamercode heeft minstens ${MIN_ROOM_LENGTH} tekens`);
+      return;
+    }
+    location.search = `?mode=host&p2p&room=${encodeURIComponent(room)}`;
+  });
+  toGuest?.addEventListener('click', () => {
+    const room = roomInput.value.trim();
+    if (room.length < MIN_ROOM_LENGTH) {
+      tell(`een kamercode heeft minstens ${MIN_ROOM_LENGTH} tekens`);
+      return;
+    }
+    location.search = `?mode=join&p2p&room=${encodeURIComponent(room)}`;
+  });
+}
+
 // ---- terrain mesh offload ------------------------------------------------
 
 /**
@@ -621,6 +931,8 @@ function wireEscape(): void {
 
 // The rebind list lives in the menu, which exists whether or not a session runs.
 wireRebinding();
+wireP2pMenu();
+wireCopyButton();
 
 start().catch((error: unknown) => {
   // Never leave the player with a silent black screen.

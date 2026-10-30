@@ -21,10 +21,14 @@
   hoogtekaart wijzigde.
 - **Samen spelen** (`net/session.ts` + `game/multiplayer_test.ts` +
   `web/multiplayer-channel_test.ts`): host/gast op de echte sim, late join met
-  volledige staat eerst, daarna delta's, rebind na wegval.
+  volledige staat eerst, daarna delta's, rebind na wegval. Twee transporten op
+  dezelfde kernel: `BroadcastChannel` tussen tabs, en **WebRTC** over het netwerk
+  (`net/webrtc.ts`: versiecode met SDP erin, geen signaleringsserver; de spelers
+  dragen de codes zelf over).
 - **Browser** (`web/`): HUD (leven/honger/dorst), startmenu (alleen / host /
-  meedoen met kamercode), `BroadcastChannel`-transport voor twee tabs — geen
-  externe dienst (Three.js **lokaal**, geen CDN).
+  meedoen met kamercode), `BroadcastChannel`-transport voor twee tabs én een
+  WebRTC-pad (`?p2p`) met code-uitwisseling en toestemmingsvraag — geen externe
+  dienst (Three.js **lokaal**, geen CDN).
 
 ## Draaien
 
@@ -64,7 +68,7 @@ beloftes zijn nog niet ingelost. Die staan als losse issues op het board:
 | ~~#5~~ | **Klaar.** Terrein-mesh wordt in een echte `Worker` gebouwd (`engine/worker/`), met `?noworker` als fallback en latest-wins zodat een oude mesh een nieuwe nooit overschrijft. |
 | ~~#6~~ | **Klaar.** Gamepad en touch voeren dezelfde `InputState` als het toetsenbord (`web/input-sources.ts`), herbinden staat in het menu en overleeft een herlaad. |
 | ~~#7~~ | **Klaar.** Save met versie + migraties, dev-tools (`?dev`, `?perf`) en a11y zijn aangesloten en in de browser gecontroleerd. |
-| #8 | WebRTC-transport + signalering. Nu speel je samen tussen twee tabs via `BroadcastChannel`; dat is lokaal, niet over het netwerk. |
+| ~~#8~~ | **Klaar.** Echt P2P: `net/webrtc.ts` (handshake zonder server, één plakbare code per kant) + `web/webrtc-rtc.ts` (echte `RTCPeerConnection`). De host geeft pas antwoord na toestemming in een `dialog`. In de browser bewezen met twee losse pagina's. |
 
 Daarna is het inhoud, geen fundament:
 
@@ -96,4 +100,6 @@ Daarna is het inhoud, geen fundament:
 
 ## Checks voor je begint
 
-`npm run check` + `npm run test` moeten groen zijn (27 testbestanden).
+`npm run check` + `npm run test` moeten groen zijn (32 testbestanden), en
+`node scripts/browser-check.mjs` hoort te eindigen met "ALLE BROWSERCONTROLES OK"
+(59 controles).

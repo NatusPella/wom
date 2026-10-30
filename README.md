@@ -57,9 +57,12 @@ node scripts/serve.mjs   # http://localhost:8123
 ```
 
 Het startmenu biedt **Alleen spelen**, **Host** en **Meedoen**. Samen spelen
-werkt lokaal tussen twee tabs met dezelfde kamercode (BroadcastChannel); er gaat
-niets naar buiten. Toetsen: WASD lopen, muis kijken, spatie springen, E drinken
-of bessen eten, R/F grond omhoog/omlaag.
+tussen twee tabs van dezelfde browser gaat via dezelfde kamercode
+(BroadcastChannel). Over het netwerk speel je met `?p2p`: de gast maakt een
+uitnodigingscode, de host plakt die erin, geeft toestemming en geeft de
+antwoordcode terug. Die codes gaan met de hand (kopiëren/plakken) — er is geen
+signaleringsserver, dus er gaat niets naar buiten. Toetsen: WASD lopen, muis
+kijken, spatie springen, E drinken of bessen eten, R/F grond omhoog/omlaag.
 
 ## Waar het staat
 

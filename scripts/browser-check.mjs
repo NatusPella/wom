@@ -17,6 +17,14 @@ import { spawn } from 'node:child_process';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 const BASE = process.env.WOM_URL ?? 'http://localhost:8123/';
+
+/** Distance between two JSON snapshots of a player, in metres. */
+function beforeAfter(a, b) {
+  const from = JSON.parse(a);
+  const to = JSON.parse(b);
+  if (!from || !to) return 0;
+  return Math.hypot(to.x - from.x, to.z - from.z);
+}
 const PORT = 9333;
 const CHROME = process.env.CHROME ?? 'chromium';
 
@@ -78,6 +86,25 @@ class Cdp {
     return res.result.value;
   }
 
+  /**
+   * Poll without throwing, for diagnosis around a check that may fail.
+   *
+   * A page that is still navigating has no DOM yet, so an evaluation can throw
+   * "cannot read properties of null". That is not a failure, it is "not yet".
+   */
+  async poll(expression, timeoutMs) {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      try {
+        if (await this.eval(expression)) return true;
+      } catch {
+        // still loading
+      }
+      await sleep(150);
+    }
+    return false;
+  }
+
   async waitFor(expression, timeoutMs, what) {
     const start = Date.now();
     let lastError = null;
@@ -97,7 +124,21 @@ class Cdp {
     throw new Error(`time-out bij wachten op ${what} ${detail}`);
   }
 
-  close() { this.#ws.close(); }
+  /**
+   * Close the page for real.
+   *
+   * Closing only the WebSocket leaves the tab alive and rendering: with software
+   * WebGL those zombie tabs starve every page opened after them, and the checks
+   * started timing out for lack of CPU instead of for a code fault.
+   */
+  close() {
+    this.#ws.close();
+    if (this.targetId) {
+      // Fire-and-forget, and swallowed: the browser is often already gone by the
+      // time the last tab closes, and an unhandled rejection would fail the run.
+      fetch(`http://127.0.0.1:${PORT}/json/close/${this.targetId}`).catch(() => {});
+    }
+  }
 }
 
 // ---- browser plumbing ----------------------------------------------------
@@ -106,6 +147,7 @@ async function openPage() {
   const res = await fetch(`http://127.0.0.1:${PORT}/json/new?about:blank`, { method: 'PUT' });
   const target = await res.json();
   const cdp = await Cdp.attach(target.webSocketDebuggerUrl);
+  cdp.targetId = target.id;
   await cdp.send('Page.enable');
   await cdp.send('Runtime.enable');
   // Surface page errors instead of silently passing a broken page.
@@ -318,11 +360,17 @@ async function main() {
     const padDrift = Math.hypot(padStopB.x - padStopA.x, padStopB.z - padStopA.z);
     check(padDrift < 0.4, `stick los betekent stoppen (${padDrift.toFixed(2)} m drift)`);
 
+    // Sample over a window instead of once: a jump is only a few frames long, and
+    // a single reading on a loaded machine tends to catch the landing.
     await solo.eval('window.__pad.buttons[0].pressed = true; true');
-    await sleep(200);
-    const padJump = await solo.eval('window.__womStats().player');
+    let padPeak = padStopB.y;
+    for (let i = 0; i < 12; i++) {
+      await sleep(60);
+      const y = (await solo.eval('window.__womStats().player')).y;
+      if (y > padPeak) padPeak = y;
+    }
     await solo.eval('window.__pad.buttons[0].pressed = false; true');
-    check(padJump.y > padStopB.y + 0.05, `de A-knop springt (${padStopB.y.toFixed(2)} → ${padJump.y.toFixed(2)})`);
+    check(padPeak > padStopB.y + 0.05, `de A-knop springt (${padStopB.y.toFixed(2)} → ${padPeak.toFixed(2)})`);
 
     // Touch control must not exist on a desktop unless asked for.
     await solo.send('Page.navigate', { url: BASE + '?mode=solo' });
@@ -342,14 +390,18 @@ async function main() {
       b.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 7 }));
       return true;
     })()`);
-    await sleep(200);
-    const touchJump = await solo.eval('window.__womStats().player');
+    let touchPeak = touchBefore.y;
+    for (let i = 0; i < 12; i++) {
+      await sleep(60);
+      const y = (await solo.eval('window.__womStats().player')).y;
+      if (y > touchPeak) touchPeak = y;
+    }
     await solo.eval(`(() => {
       const b = document.querySelector('.touch-jump');
       b.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 7 }));
       return true;
     })()`);
-    check(touchJump.y > touchBefore.y + 0.05, `de touchknop Spring laat de speler springen (${touchBefore.y.toFixed(2)} → ${touchJump.y.toFixed(2)})`);
+    check(touchPeak > touchBefore.y + 0.05, `de touchknop Spring laat de speler springen (${touchBefore.y.toFixed(2)} → ${touchPeak.toFixed(2)})`);
 
     // ---- samen spelen -----------------------------------------------------
     const host = solo;
@@ -427,8 +479,122 @@ async function main() {
     await sleep(500);
     check((await host.eval('window.__womStats().frames')) > hostAlive, 'de host blijft draaien');
 
+    // ---- samen spelen over het netwerk (P2P) -----------------------------
+    // The channel above only works between tabs of one browser. This block proves
+    // the WebRTC path: two pages that swap codes by hand, a consent prompt that
+    // really gates the connection, and gameplay bytes crossing the datachannel.
+    // Close the earlier pages first. Four pages each rendering WebGL on software
+    // rasterisation starve each other, and a starved page misses ICE checks: the
+    // P2P test would then fail for lack of CPU rather than for a code fault.
     solo.close();
     guest.close();
+    await sleep(1000);
+
+    const p2pRoom = 'p2p-' + (process.pid % 10000);
+    const p2pHost = await openPage();
+    await p2pHost.send('Page.navigate', { url: BASE + `?mode=host&p2p&room=${p2pRoom}` });
+    const p2pHostReady = await p2pHost.waitFor(
+      "!!window.__womStats && window.__womStats().link === 'p2p'", 25000, 'de P2P-host');
+    check(p2pHostReady, 'de host start in P2P-modus');
+    check(await p2pHost.poll("!!document.getElementById('p2p-steps') && !document.getElementById('p2p-steps').hidden", 20000),
+      'de host ziet de codewissel meteen');
+
+    const p2pGuest = await openPage();
+    await p2pGuest.send('Page.navigate', { url: BASE + `?mode=join&p2p&room=${p2pRoom}` });
+    // Gathering ICE waits for STUN, which can take seconds; wait for the blob.
+    const hasOffer = await p2pGuest.waitFor(
+      "document.getElementById('p2p-code').value.length > 100", 60000, 'de uitnodiging van de gast');
+    check(hasOffer, 'de gast maakt een uitnodigingscode');
+    const offer = await p2pGuest.eval("document.getElementById('p2p-code').value");
+    check(typeof offer === 'string' && offer.startsWith('wom1.'), 'de uitnodiging is een plakbare code');
+
+    await p2pHost.eval(`document.getElementById('p2p-code').value = ${JSON.stringify(offer)}; true`);
+    await p2pHost.eval("document.getElementById('p2p-next').click(); true");
+    const asked = await p2pHost.waitFor("document.getElementById('consent').open", 15000, 'de toestemmingsvraag');
+    check(asked, 'de host krijgt een toestemmingsvraag voor hij iets deelt');
+    check((await p2pHost.eval("document.getElementById('consent-room').textContent")) === p2pRoom,
+      'de vraag noemt de juiste kamer');
+
+    await p2pHost.eval("document.getElementById('consent-no').click(); true");
+    await sleep(600);
+    check(!(await p2pHost.eval("document.getElementById('consent').open")), 'weigeren sluit de vraag');
+    // The box still holds the offer the host pasted; what matters is that it does
+    // not hold an answer, and that no peer connected.
+    check(!(await p2pHost.eval("document.getElementById('p2p-code').value")).startsWith('wom1.eyJ2Ijoid29tMSIsImsiOiJhbnN3ZXI'),
+      'na weigeren komt er geen antwoord: er is niets gedeeld');
+    check((await p2pHost.eval("document.getElementById('p2p-error').textContent")).includes('geweigerd'),
+      'de host ziet dat hij geweigerd heeft');
+    check((await p2pHost.eval("(window.__womP2p && window.__womP2p.connected) === true")) === false,
+      'na weigeren is er geen verbinding');
+
+    // Now accept for real, with a fresh offer (the first peer was closed).
+    await p2pGuest.close();
+    const p2pGuest2 = await openPage();
+    await p2pGuest2.send('Page.navigate', { url: BASE + `?mode=join&p2p&room=${p2pRoom}` });
+    const hasOffer2 = await p2pGuest2.poll(
+      "document.getElementById('p2p-code').value.length > 100", 60000);
+    if (!hasOffer2) {
+      console.log('DIAG gast2 fout:', await p2pGuest2.eval("document.getElementById('p2p-error').textContent"));
+      console.log('DIAG gast2 stats:', await p2pGuest2.eval("window.__womStats ? JSON.stringify(window.__womStats()).slice(0,200) : 'geen'"));
+    }
+    check(hasOffer2, 'een tweede gast maakt een nieuwe uitnodiging');
+    const offer2 = await p2pGuest2.eval("document.getElementById('p2p-code').value");
+
+    await p2pHost.send('Page.navigate', { url: BASE + `?mode=host&p2p&room=${p2pRoom}` });
+    await p2pHost.waitFor("!!window.__womStats && window.__womStats().link === 'p2p'", 25000, 'de host opnieuw');
+    await p2pHost.eval(`document.getElementById('p2p-code').value = ${JSON.stringify(offer2)}; true`);
+    await p2pHost.eval("document.getElementById('p2p-next').click(); true");
+    await p2pHost.waitFor("document.getElementById('consent').open", 15000, 'de tweede vraag');
+    await p2pHost.eval("document.getElementById('consent-yes').click(); true");
+    // The box also holds the offer the host pasted, so a length check would pass
+    // on the wrong blob. readOnly is only set once the answer is in the box.
+    const hasAnswer = await p2pHost.waitFor("document.getElementById('p2p-code').readOnly === true", 40000,
+      'het antwoord van de host');
+    check(hasAnswer, 'na toestemming maakt de host een antwoord');
+    const answer = await p2pHost.eval("document.getElementById('p2p-code').value");
+
+    await p2pGuest2.eval(`document.getElementById('p2p-code').value = ${JSON.stringify(answer)}; true`);
+    await p2pGuest2.eval("document.getElementById('p2p-next').click(); true");
+    const guestLinked = await p2pGuest2.waitFor("window.__womP2p && window.__womP2p.connected === true", 60000,
+      'de verbinding van de gast');
+    const hostLinked = await p2pHost.waitFor("window.__womP2p && window.__womP2p.connected === true", 60000,
+      'de verbinding van de host');
+    check(guestLinked && hostLinked, 'beide kanten melden een geslaagde P2P-verbinding');
+
+    // The world must arrive over the datachannel, not from the local sim.
+    const joined = await p2pGuest2.poll("window.__womStats().joined === true", 40000);
+    if (!joined) {
+      console.log('DIAG gast:', await p2pGuest2.eval("JSON.stringify(window.__womStats()).slice(0,300)"));
+      console.log('DIAG gast p2p:', await p2pGuest2.eval("document.getElementById('p2p-error').textContent"));
+      console.log('DIAG host slots:', await p2pHost.eval("window.__womStats().slots.length"));
+      console.log('DIAG host p2p:', await p2pHost.eval("JSON.stringify(window.__womP2p)"));
+    }
+    check(joined, 'de gast ontvangt de wereld van de host over de datachannel');
+    const slotsHost = await p2pHost.eval('window.__womStats().slots.length');
+    check(slotsHost === 2, `de host ziet twee spelers (${slotsHost})`);
+
+    // Gameplay bytes: walk the guest and watch the host's copy of slot 1 move.
+    const guestSlotBefore = await p2pHost.eval(
+      "JSON.stringify(window.__womStats().slots.find((p) => p.slot === 1))");
+    await p2pGuest2.eval(`(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'w', code: 'KeyW', bubbles: true }));
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'd', code: 'KeyD', bubbles: true }));
+      return true;
+    })()`);
+    await sleep(2500);
+    await p2pGuest2.eval(`(() => {
+      window.dispatchEvent(new KeyboardEvent('keyup', { key: 'w', bubbles: true }));
+      window.dispatchEvent(new KeyboardEvent('keyup', { key: 'd', bubbles: true }));
+      return true;
+    })()`);
+    await sleep(800);
+    const guestSlotAfter = await p2pHost.eval(
+      "JSON.stringify(window.__womStats().slots.find((p) => p.slot === 1))");
+    const moved = beforeAfter(guestSlotBefore, guestSlotAfter);
+    check(moved > 0.5, `de gast beweegt bij de host over de datachannel (${moved.toFixed(2)} m)`);
+
+    p2pGuest2.close();
+    p2pHost.close();
   } finally {
     shutdown();
   }

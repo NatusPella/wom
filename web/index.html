@@ -80,6 +80,12 @@
     .bind-row button { min-width: 96px; min-height: 32px; font-size: 12px; }
     .bind-row button.listening { background: #ffd166; }
     .hint-small { font-size: 12px; color: #456; margin: 4px 0 8px; }
+    .error { color: #a11; font-size: 13px; }
+    #p2p textarea { width: 100%; box-sizing: border-box; font-family: ui-monospace, monospace;
+                    font-size: 11px; word-break: break-all; }
+    #consent { border: 0; border-radius: 10px; max-width: 420px; padding: 18px 20px;
+               box-shadow: 0 12px 40px rgba(0,0,0,.35); }
+    #consent::backdrop { background: rgba(0,0,0,.55); }
 
     #hint { position: fixed; left: 12px; top: 12px; color: #123; background: rgba(255,255,255,.8);
             padding: 6px 10px; border-radius: 6px; max-width: 46ch; }
@@ -144,6 +150,27 @@
         <div id="error" hidden></div>
       </div>
       <div class="sep"></div>
+      <details id="p2p">
+        <summary>Over het netwerk spelen (P2P)</summary>
+        <p class="hint-small">
+          Dit gaat rechtstreeks tussen twee browsers, zonder server. Jullie wisselen
+          twee codes uit via chat of mail: eerst de uitnodiging, dan het antwoord.
+        </p>
+        <div class="row">
+          <button id="p2p-host">Ik ben host</button>
+          <button id="p2p-guest">Ik doe mee</button>
+        </div>
+        <div id="p2p-steps" hidden>
+          <p id="p2p-instruction" class="hint-small"></p>
+          <textarea id="p2p-code" rows="4" spellcheck="false" placeholder="plak hier de code"></textarea>
+          <div class="row inline">
+            <button id="p2p-copy">Kopieer mijn code</button>
+            <button id="p2p-next" class="primary">Verder</button>
+          </div>
+        </div>
+        <div id="p2p-error" class="error" hidden></div>
+      </details>
+      <div class="sep"></div>
       <details id="settings">
         <summary>Besturing</summary>
         <p class="hint-small">Klik een actie en druk daarna op de toets die je wilt gebruiken. Gamepad en aanraking blijven gewoon werken.</p>
@@ -151,6 +178,22 @@
       </details>
     </div>
   </div>
+
+  <!-- Consent for an incoming peer. A real dialog element, because it must block:
+       nobody should end up in a shared world because they did not see the
+       question. -->
+  <dialog id="consent">
+    <h2>Iemand wil meedoen</h2>
+    <p>Er komt een verzoek binnen voor kamer <strong id="consent-room"></strong>.</p>
+    <p class="hint-small">
+      Als je toestaat, deelt diegene jouw wereld: hij ziet waar je bent en kan
+      rondlopen. Je kunt altijd stoppen door het tabblad te sluiten.
+    </p>
+    <div class="row inline">
+      <button id="consent-yes" class="primary">Toestaan</button>
+      <button id="consent-no">Weigeren</button>
+    </div>
+  </dialog>
 
   <script type="module" src="./web/main.js"></script>
 </body>
