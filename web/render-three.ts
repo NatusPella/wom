@@ -9,6 +9,7 @@
 
 import * as THREE from 'three';
 import type { GeometryData, Renderable, V3 } from '../contracts/world-provider.ts';
+import { Precipitation, type PrecipitationKind } from './precipitation.ts';
 
 /** A plain RGB triple (0..1), as the game palette hands them out. */
 export type Rgb = [number, number, number];
@@ -24,16 +25,34 @@ export interface RenderBackend {
   resize(w: number, h: number): void;
   /** Apply the world's sky for this moment: light level and rain/storm mood. */
   setSky(sky: SkyState): void;
+  /**
+   * Advance the weather effects. Called by `render`, and exposed so a test or a
+   * profiling harness can step them without drawing a frame.
+   */
+  stepPrecipitation(): void;
+  /** How many precipitation particles are currently drawn (0 when dry). */
+  drawnPrecipitation(): number;
+  /** A cheap fingerprint of the particle buffer, to see that it is really moving. */
+  precipitationSample(): string;
 }
 
-/** What the sky looks like right now, derived from the sim's weather. */
+/**
+ * What the sky looks like right now, derived from the sim's weather.
+ *
+ * Note what is *not* here: no tick, no seed, no wind direction. The renderer is
+ * told what it looks like, not what the weather is — see ADR 0005.
+ */
 export interface SkyState {
   /** 0 (night) .. 1 (noon). */
   light: number;
   /** 0 (clear) .. 1 (storm). */
   gloom: number;
-  /** True while it rains or storms: draws the rain overlay. */
+  /** True while it rains or storms: darkens the ground and keeps it dark. */
   wet: boolean;
+  /** What is falling. Presentation only; the sim does not know this exists. */
+  precipitation: PrecipitationKind;
+  /** 0..1, how hard it falls. Scales the number of particles drawn. */
+  intensity: number;
 }
 
 const SKY_CLEAR = new THREE.Color(0x87b6d9);
@@ -117,6 +136,17 @@ export function createRenderBackend(palette: Record<string, Rgb> = {}): RenderBa
   const materials = new Map<string, THREE.Material>();
   const entries = new Map<number, MeshEntry>();
 
+  // Weather effects (ADR 0005): a box of falling points that lives around the
+  // camera. It is presentation only — no game rule reads it and nothing about it
+  // is saved or sent. The buffer is allocated once and recycled in place.
+  const PRECIP_COUNT = 4000;
+  const precip = new Precipitation(PRECIP_COUNT, 0x5eed);
+  let precipPoints: THREE.Points | null = null;
+  let precipGeom: THREE.BufferGeometry | null = null;
+  let precipMat: THREE.PointsMaterial | null = null;
+  let precipScale = 1;
+  let lastPrecipAt = 0;
+
   // Calls made before mount() are remembered and applied once the camera exists,
   // so the runtime does not have to care about call order.
   let pendingCamera: { pos: V3; yaw: number; pitch: number; fov: number } | null = null;
@@ -192,6 +222,27 @@ export function createRenderBackend(palette: Record<string, Rgb> = {}): RenderBa
       const cam = new THREE.PerspectiveCamera(60, 1, 0.1, 1000);
       cam.rotation.order = 'YXZ';
 
+      const precipGeometry = new THREE.BufferGeometry();
+      precipGeometry.setAttribute('position', new THREE.BufferAttribute(precip.positions, 3));
+      precipGeometry.setDrawRange(0, 0);
+      const precipMaterial = new THREE.PointsMaterial({
+        color: 0xcfe3f2,
+        size: 0.09,
+        transparent: true,
+        opacity: 0.55,
+        depthWrite: false,
+        sizeAttenuation: true,
+      });
+      const points = new THREE.Points(precipGeometry, precipMaterial);
+      // Drawn after the world and never culled: the box follows the camera, so
+      // its bounding sphere is meaningless and frustum culling would blink it.
+      points.frustumCulled = false;
+      points.renderOrder = 10;
+      world.add(points);
+      precipPoints = points;
+      precipGeom = precipGeometry;
+      precipMat = precipMaterial;
+
       const sun = new THREE.DirectionalLight(0xffffff, 2.5);
       sun.position.set(60, 100, 40);
       world.add(sun);
@@ -217,6 +268,16 @@ export function createRenderBackend(palette: Record<string, Rgb> = {}): RenderBa
     },
 
     setSky(next: SkyState): void {
+      // The particle box follows the weather even before the scene exists: it is
+      // pure arithmetic, and the first frame after mount() should already have
+      // drops in the right place instead of waiting for a second setSky.
+      precip.setKind(next.precipitation, next.intensity * precipScale);
+      // Colour and size carry the difference between rain and snow: a flat
+      // white speck reads as snow, a bluish narrow one as rain.
+      if (precipMat) {
+        precipMat.color.set(next.precipitation === 'sneeuw' ? 0xffffff : 0xcfe3f2);
+        precipMat.size = next.precipitation === 'sneeuw' ? 0.14 : 0.075;
+      }
       if (!scene) return;
       // Night dims everything; a storm both dims and desaturates the sky, so
       // weather is readable from the light alone, without a single texture.
@@ -308,7 +369,51 @@ export function createRenderBackend(palette: Record<string, Rgb> = {}): RenderBa
         entries.delete(id);
       }
 
+      this.stepPrecipitation();
+
       renderer.render(scene, isoActive && isoCamera ? isoCamera : camera);
+    },
+
+    /**
+     * Move the particle box one frame and re-anchor it to the camera.
+     *
+     * Deliberately driven from render, not from the sim: it must advance with
+     * wall-clock frames (so it looks right on any framerate) and must never
+     * touch game state. When nothing falls this is one branch.
+     */
+    drawnPrecipitation(): number {
+      if (!precipGeom || !precipMat || !precipMat.visible) return 0;
+      return precipGeom.drawRange.count;
+    },
+
+    precipitationSample(): string {
+      // A few positions is enough to tell "moving" from "frozen" without
+      // shipping four thousand floats over the debugging protocol.
+      const step = Math.max(3, Math.floor(precip.positions.length / 30) * 3);
+      let s = '';
+      for (let i = 0; i < precip.positions.length; i += step) s += precip.positions[i].toFixed(2) + ',';
+      return s;
+    },
+
+    stepPrecipitation(): void {
+      if (!precipGeom || !precipPoints || !camera) return;
+      const now = performance.now();
+      const dt = lastPrecipAt === 0 ? 0 : Math.min(0.1, (now - lastPrecipAt) / 1000);
+      lastPrecipAt = now;
+
+      const anchor = isoActive && isoCamera ? isoCamera : camera;
+      precip.step(dt, { x: anchor.position.x, y: anchor.position.y, z: anchor.position.z });
+      precipPoints.position.set(precip.center.x, precip.center.y, precip.center.z);
+
+      const visible = precip.visible;
+      precipGeom.setDrawRange(0, visible);
+      if (precipMat) precipMat.visible = visible > 0;
+      if (visible > 0) {
+        // Only the drawn part of the buffer needs uploading; the rest is stale
+        // by design and would cost bandwidth for nothing.
+        const attr = precipGeom.getAttribute('position') as THREE.BufferAttribute;
+        attr.needsUpdate = true;
+      }
     },
 
     resize(w: number, h: number): void {

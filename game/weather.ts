@@ -210,6 +210,32 @@ export function regrowMultiplier(w: WeatherState): number {
   return Math.min(2.2, Math.max(0.15, speed));
 }
 
+/**
+ * What falls from the sky, for a renderer that has to draw it.
+ *
+ * Kept here next to the weather itself so the HUD and the particles can never
+ * disagree: winter falls as snow, everything else as rain. The intensity is the
+ * weather's own, so a drizzle and a downpour are the same kind with a different
+ * number — one thing to tell a renderer, not two lists of effects.
+ *
+ * Presentation only (ADR 0005): no game rule reads this and nothing about it is
+ * saved or sent. It is a pure function of the weather, which is a pure function
+ * of (seed, tick), so host and guest always agree for free.
+ */
+export interface PrecipitationKind {
+  kind: 'geen' | 'regen' | 'sneeuw';
+  intensity: number;
+}
+
+export function precipitationOf(w: WeatherState): PrecipitationKind {
+  const wet = w.kind === WeatherKind.RAIN || w.kind === WeatherKind.STORM;
+  if (!wet) return { kind: 'geen', intensity: 0 };
+  const kind = w.season === Season.WINTER ? 'sneeuw' : 'regen';
+  // A storm is a downpour even at low storm intensity; rain scales from drizzle.
+  const floor = w.kind === WeatherKind.STORM ? 0.55 : 0.2;
+  return { kind, intensity: floor + (1 - floor) * w.intensity };
+}
+
 /** A one-line Dutch summary, for the HUD. */
 export function describeWeather(w: WeatherState): string {
   const degrees = Math.round(w.temperature);

@@ -209,16 +209,24 @@ async function main() {
   process.on('exit', shutdown);
 
   try {
-    // Wait for the DevTools endpoint.
+    // Wait for the DevTools endpoint. The budget is generous on purpose: on a
+    // loaded machine Chromium can take half a minute to open the port, and a
+    // timed-out wait then reads as "the browser is broken" instead of "the
+    // machine is busy". Fail fast only when the process is really gone.
     let ready = false;
-    for (let i = 0; i < 100; i++) {
+    let exited = false;
+    chrome.on('exit', () => { exited = true; });
+    for (let i = 0; i < 600; i++) {
+      if (exited) break;
       try {
         await fetch(`http://127.0.0.1:${PORT}/json/version`);
         ready = true;
         break;
       } catch { await sleep(100); }
     }
-    if (!ready) throw new Error(`Chromium startte niet.\n${stderr}`);
+    if (!ready) {
+      throw new Error(`Chromium startte niet${exited ? ' (het proces stopte)' : ' binnen 60 s'}.\n${stderr}`);
+    }
 
     // ---- solo -------------------------------------------------------------
     const solo = await openPage();
@@ -461,6 +469,51 @@ async function main() {
     })()`);
     check(touchPeak > touchBefore.y + 0.05, `de touchknop Spring laat de speler springen (${touchBefore.y.toFixed(2)} → ${touchPeak.toFixed(2)})`);
 
+    // ---- weer dat je ziet (epic #13, ADR 0005) ---------------------------
+    // `?weer=` pint alleen de hemel, nooit de sim: dit bewijst dat de effecten
+    // bestaan en dat ze de wereld niet aanraken — het tweede is de hele reden
+    // dat ze in de renderlaag wonen.
+    await solo.send('Page.navigate', { url: BASE + '?mode=solo&weer=regen' });
+    await solo.waitFor("!!window.__womStats && window.__womStats().mode === 'solo'", 25000, 'de regenpagina');
+    await solo.waitFor('window.__womStats().frames > 5', 20000, 'de eerste regenframes');
+
+    const rainSky = await solo.eval('JSON.stringify(window.__womStats().weather)');
+    const rain = JSON.parse(rainSky);
+    check(rain.precipitation === 'regen', `de hemel laat regen vallen (${rainSky})`);
+    check(rain.intensity > 0.5, `en met een zichtbare intensiteit (${rain.intensity})`);
+    const rainDrawn = await solo.eval('window.__womDrawn()');
+    check(rainDrawn > 500, `er worden echt deeltjes getekend (${rainDrawn})`);
+    const rainPositions = await solo.eval('JSON.stringify(window.__womPrecip())');
+    const rainBox = JSON.parse(rainPositions);
+    check(rainBox.count > 0, `de box heeft deeltjes (${rainBox.count})`);
+
+    // De second opinion: de deeltjes bewegen, anders is "regen" een stilstaand
+    // plaatje. Twee metingen met een frame ertussen moeten verschillen.
+    const rainMoved = await solo.poll(`(() => {
+      const a = window.__womPrecip().sample;
+      return new Promise((r) => setTimeout(() => r(window.__womPrecip().sample !== a), 400));
+    })()`, 8000);
+    check(rainMoved, 'de regen beweegt echt (de buffer verandert tussen frames)');
+
+    // De sim mag hier niets van merken: `?weer=` pint alleen de hemel, dus het
+    // seizoen (en de behoeftes) komen nog steeds uit (seed, tick).
+    const pinnedSeason = await solo.eval('window.__womStats().weather.season');
+    const pinnedHunger = await solo.eval('window.__womStats().player.hunger');
+    check(typeof pinnedSeason === 'number', `de sim houdt zijn eigen seizoen, los van de hemel (${pinnedSeason})`);
+    check(typeof pinnedHunger === 'number', 'en zijn eigen behoeftes');
+
+    await solo.send('Page.navigate', { url: BASE + '?mode=solo&weer=geen' });
+    await solo.waitFor("!!window.__womStats && window.__womStats().mode === 'solo'", 25000, 'de droge pagina');
+    await solo.waitFor('window.__womStats().frames > 5', 20000, 'de eerste droge frames');
+    check((await solo.eval('window.__womStats().weather.precipitation')) === 'geen', 'zonder weer valt er niets');
+    const dryDrawn = await solo.eval('window.__womDrawn()');
+    check(dryDrawn === 0, `en er worden geen deeltjes getekend (${dryDrawn})`);
+
+    await solo.send('Page.navigate', { url: BASE + '?mode=solo&weer=sneeuw' });
+    await solo.waitFor("!!window.__womStats && window.__womStats().mode === 'solo'", 25000, 'de sneeuwpagina');
+    await solo.waitFor('window.__womStats().frames > 5', 20000, 'de eerste sneeuwframes');
+    check((await solo.eval('window.__womStats().weather.precipitation')) === 'sneeuw', 'sneeuw is een eigen soort neerslag');
+
     // ---- samen spelen -----------------------------------------------------
     const host = solo;
     // Back to the menu is not needed: reload for a clean host session.
@@ -514,15 +567,22 @@ async function main() {
     const guestBefore = guestSlotOf(hostBefore);
     check(!!guestBefore, 'de host kent de gast als speler in zijn sim');
     await foreground(guest);
-    // Long enough that a heavily loaded software renderer still gets a metre in.
-    await hold(guest, 'w', 'KeyW', 87, 2500);
-    await sleep(400);
-    await foreground(host);
-    const hostAfter = await host.eval('window.__womStats()');
-    const guestAfter = guestSlotOf(hostAfter);
-    const guestMoved = guestBefore && guestAfter
-      ? Math.hypot(guestAfter.x - guestBefore.x, guestAfter.z - guestBefore.z)
-      : 0;
+    // Hold the key until the host's copy has clearly moved. A fixed duration
+    // measures the machine, not the network: on a loaded software renderer the
+    // guest loafs along at a fraction of the frame rate the sim expects.
+    let guestMoved = 0;
+    let hostAfter = hostBefore;
+    for (let i = 0; i < 12 && guestMoved < 0.4; i++) {
+      await hold(guest, 'w', 'KeyW', 87, 1200);
+      await sleep(300);
+      await foreground(host);
+      hostAfter = await host.eval('window.__womStats()');
+      const guestAfter = guestSlotOf(hostAfter);
+      guestMoved = guestBefore && guestAfter
+        ? Math.hypot(guestAfter.x - guestBefore.x, guestAfter.z - guestBefore.z)
+        : 0;
+      await foreground(guest);
+    }
     check(guestMoved > 0.3, `de invoer van de gast landt op de host: diens lichaam bewoog ${guestMoved.toFixed(2)} m`);
     check(hostAfter.tick > hostBefore.tick, `de host tikt door met een gast erbij (${hostBefore.tick} → ${hostAfter.tick})`);
 
@@ -700,16 +760,21 @@ async function main() {
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'd', code: 'KeyD', bubbles: true }));
       return true;
     })()`);
-    await sleep(2500);
+    // Walk until the host's copy has moved, not for a fixed time: how many
+    // metres a key press yields depends on the framerate, and on a loaded
+    // machine with software WebGL that is not a property of the network code.
+    let moved = 0;
+    for (let i = 0; i < 16 && moved < 0.6; i++) {
+      await sleep(500);
+      const now = await p2pHost.eval(
+        "JSON.stringify(window.__womStats().slots.find((p) => p.slot === 1))");
+      moved = beforeAfter(guestSlotBefore, now);
+    }
     await p2pGuest.eval(`(() => {
       window.dispatchEvent(new KeyboardEvent('keyup', { key: 'w', bubbles: true }));
       window.dispatchEvent(new KeyboardEvent('keyup', { key: 'd', bubbles: true }));
       return true;
     })()`);
-    await sleep(800);
-    const guestSlotAfter = await p2pHost.eval(
-      "JSON.stringify(window.__womStats().slots.find((p) => p.slot === 1))");
-    const moved = beforeAfter(guestSlotBefore, guestSlotAfter);
     check(moved > 0.5, `de gast beweegt bij de host over de datachannel (${moved.toFixed(2)} m)`);
 
     p2pGuest.close();

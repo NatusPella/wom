@@ -9,6 +9,7 @@ import {
   YEAR_TICKS,
   describeWeather,
   needRates,
+  precipitationOf,
   regrowMultiplier,
   weatherAt,
 } from './weather.ts';
@@ -132,6 +133,45 @@ function check(cond: boolean, msg: string) {
 {
   const line = describeWeather(weatherAt(3, Math.round(DAY_TICKS / 2)));
   check(/^(lente|zomer|herfst|winter) · (helder|bewolkt|regen|onweer) · -?\d+°$/.test(line), `weerregel: "${line}"`);
+}
+
+// What falls from the sky: derived from the weather, never stored (ADR 0005).
+{
+  const seen = new Set<string>();
+  for (let tick = 0; tick < YEAR_TICKS; tick += 137) {
+    const w = weatherAt(99, tick);
+    const p = precipitationOf(w);
+    seen.add(p.kind);
+    if (w.kind === WeatherKind.CLEAR || w.kind === WeatherKind.CLOUDY) {
+      check(p.kind === 'geen' && p.intensity === 0, `droog weer laat niets vallen (tick ${tick})`);
+    } else {
+      const expected = w.season === Season.WINTER ? 'sneeuw' : 'regen';
+      check(p.kind === expected, `nattigheid valt als ${expected} (tick ${tick})`);
+      check(p.intensity > 0 && p.intensity <= 1, `de intensiteit blijft binnen 0..1 (${p.intensity.toFixed(2)})`);
+    }
+  }
+  check(seen.has('regen') && seen.has('sneeuw') && seen.has('geen'),
+    `een jaar weer kent regen, sneeuw én droogte (${[...seen].join(', ')})`);
+}
+
+// A storm is always a downpour, a drizzle never is: the floor differs per kind,
+// which is what stops "onweer" from being a few sad drops.
+{
+  const stormIds = [];
+  for (let tick = 0; tick < YEAR_TICKS; tick += 61) {
+    const w = weatherAt(2024, tick);
+    if (w.kind === WeatherKind.STORM) stormIds.push(precipitationOf(w).intensity);
+  }
+  check(stormIds.length > 0, `een jaar bevat minstens één onweer (${stormIds.length})`);
+  check(stormIds.every((i) => i >= 0.55), 'onweer valt minstens met 0.55 intensiteit');
+}
+
+// Dezelfde seed en tick geven hetzelfde effect: dat is wat "geen bytes over de
+// lijn" mogelijk maakt — een gast ziet dezelfde bui zonder iets te ontvangen.
+{
+  const a = precipitationOf(weatherAt(5150, 777777));
+  const b = precipitationOf(weatherAt(5150, 777777));
+  check(JSON.stringify(a) === JSON.stringify(b), 'host en gast leiden dezelfde neerslag af');
 }
 
 // Negative or wild ticks must not throw: the sim clamps before it asks.

@@ -13,7 +13,7 @@ import { WorldHost } from '../engine/host.ts';
 import { InputState } from '../engine/input.ts';
 import { SaveStore } from '../engine/save.ts';
 import { a11yFromPreferences, applyA11y, devReadout, wantsDevOverlay } from './devtools.ts';
-import { hasFlag } from '../engine/devflags.ts';
+import { getFlag, hasFlag } from '../engine/devflags.ts';
 import { ChannelTransport, HANDSHAKE_TIMEOUT_MS, MIN_ROOM_LENGTH, hostFromOffer, makeGuestOffer, withTimeout } from '../net/webrtc.ts';
 import type { RtcPeer } from '../net/webrtc.ts';
 import type { Transport } from '../contracts/transport.ts';
@@ -32,7 +32,7 @@ import { createAudioSink, type AudioSink } from './audio-web.ts';
 import type { Storage } from '../engine/save.ts';
 import { loadAudio, saveAudio } from './audio-settings.ts';
 import { GameWorld } from '../game/world-game.ts';
-import { Season, WeatherKind, describeWeather } from '../game/weather.ts';
+import { Season, WeatherKind, describeWeather, precipitationOf } from '../game/weather.ts';
 import { describeSupply } from './nav.ts';
 import { FIXED_DT, Input, TerrainSim, encodeInput } from '../game/sim.ts';
 import type { PlayerState } from '../game/state.ts';
@@ -290,7 +290,24 @@ async function start(): Promise<void> {
       player: player
         ? { x: player.x / 100, y: player.y / 100, z: player.z / 100, health: player.health, hunger: player.hunger, thirst: player.thirst, alive: player.alive }
         : null,
+      // What the sky is doing, so a check can prove the weather is visible and
+      // that it is derived (not a second source of truth).
+      weather: {
+        kind: sim.weather.kind,
+        season: sim.weather.season,
+        precipitation: appliedSky.precipitation,
+        intensity: appliedSky.intensity,
+      },
     };
+  };
+
+  // Proof that the weather effects are *drawn* and that they move: a check can
+  // read the buffer without a screenshot, and the numbers come from the same
+  // object the GPU uploads (see stepPrecipitation).
+  (window as any).__womDrawn = () => backend.drawnPrecipitation();
+  (window as any).__womPrecip = () => {
+    const b = backend.precipitationSample();
+    return { count: backend.drawnPrecipitation(), sample: b };
   };
 
   const readout = devReadout(location.search);
@@ -414,7 +431,19 @@ async function start(): Promise<void> {
     return Math.round(pitch * 100);
   }
 
+  function pinnedPrecipitation(): { kind: 'geen' | 'regen' | 'sneeuw'; intensity: number } | null {
+    const want = getFlag('weer', location.search);
+    if (want === 'regen') return { kind: 'regen', intensity: 0.9 };
+    if (want === 'sneeuw') return { kind: 'sneeuw', intensity: 0.8 };
+    if (want === 'storm') return { kind: 'regen', intensity: 1 };
+    if (want === 'geen') return { kind: 'geen', intensity: 0 };
+    return null;
+  }
+
   let lastSky = '';
+  // The last sky handed to the renderer. Kept so the debug hook can report what
+  // is actually on screen instead of recomputing it a second way.
+  let appliedSky = { precipitation: 'geen' as 'geen' | 'regen' | 'sneeuw', intensity: 0 };
   /** The sky follows the sim's weather: light level plus a wet/gloomy tint. */
   function updateSky(): void {
     const weather = sim.weather;
@@ -425,10 +454,26 @@ async function start(): Promise<void> {
         : weather.kind === WeatherKind.CLOUDY
           ? 0.4 * weather.intensity
           : 0;
-    const key = `${weather.light.toFixed(2)}|${gloom.toFixed(2)}`;
+    // `?weer=regen|sneeuw|geen|storm` pins the *sky only*, for looking at the
+    // effects or for a browser check that cannot wait for a rainy day. It never
+    // touches the sim: the weather the player feels stays derived from
+    // (seed, tick), which is exactly the claim ADR 0005 makes.
+    const pinned = pinnedPrecipitation();
+    const falling = pinned ?? precipitationOf(weather);
+    // Intensity is rounded into the key: a storm that ticks up by 0.001 does not
+    // need a new particle budget, and rebuilding the sky every frame would make
+    // this a hot path for nothing.
+    const key = `${weather.light.toFixed(2)}|${gloom.toFixed(2)}|${falling.kind}|${falling.intensity.toFixed(2)}`;
     if (key !== lastSky) {
       lastSky = key;
-      backend.setSky({ light: weather.light, gloom, wet: weather.kind === WeatherKind.RAIN || weather.kind === WeatherKind.STORM });
+      appliedSky = { precipitation: falling.kind, intensity: Number(falling.intensity.toFixed(2)) };
+      backend.setSky({
+        light: weather.light,
+        gloom,
+        wet: falling.kind !== 'geen',
+        precipitation: falling.kind,
+        intensity: falling.intensity,
+      });
     }
     const line = describeWeather(weather);
     if (hudWeather.textContent !== line) hudWeather.textContent = line;
