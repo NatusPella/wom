@@ -17,6 +17,7 @@ import type {
   WorldProvider,
 } from '../contracts/world-provider.ts';
 import type { AnimalState, BushState, PlayerState } from './state.ts';
+import { LatestWins, type TerrainMesher } from '../engine/worker/terrain-mesh.ts';
 import type { TerrainSim } from './sim.ts';
 import { InterpolatedView, type ViewAnimal, type ViewBush, type ViewPlayer } from './interp-view.ts';
 import {
@@ -132,6 +133,12 @@ export interface GameWorldOptions {
   /** Guest mode: render a blended, slightly old frame from the host's
       snapshots instead of the newest one, so 20 Hz does not look like 20 fps. */
   interpolate?: boolean;
+  /**
+   * Rebuild the terrain mesh off the main thread. Without one (or with null) the
+   * rebuild is synchronous, which is fine for tests and small worlds but stalls
+   * the frame while a player terraforms.
+   */
+  mesher?: TerrainMesher | null;
 }
 
 export class GameWorld implements WorldProvider {
@@ -143,6 +150,12 @@ export class GameWorld implements WorldProvider {
   /** Heightmap snapshot the current terrain mesh was built from. */
   private heightsSeen: Uint8Array;
   private disposed = false;
+  /** Optional off-thread mesh builder; null means "build it right here". */
+  private mesher: TerrainMesher | null;
+  /** How many times a new terrain mesh was actually applied. */
+  private meshCount = 0;
+  /** Generations of in-flight mesh requests, so a stale result cannot land. */
+  private meshWins = new LatestWins();
 
   private view: InterpolatedView | null = null;
   private clock = 0;
@@ -155,6 +168,7 @@ export class GameWorld implements WorldProvider {
   constructor(sim: TerrainSim, options: GameWorldOptions = {}) {
     this.sim = sim;
     this.localSlot = options.localSlot ?? 0;
+    this.mesher = options.mesher ?? null;
     if (options.interpolate) this.view = new InterpolatedView();
     this.terrain = buildTerrainGeometry(sim.map);
     this.water = buildWaterGeometry();
@@ -170,6 +184,15 @@ export class GameWorld implements WorldProvider {
 
   // ---- WorldProvider -------------------------------------------------------
 
+  /**
+   * How many terrain meshes have been applied. Exposed so a check can prove the
+   * off-thread mesh actually landed instead of the world silently keeping its
+   * first mesh forever.
+   */
+  get terrainMeshCount(): number {
+    return this.meshCount;
+  }
+
   /** The slot this client controls; the camera follows it. */
   setLocalSlot(slot: number): void {
     this.localSlot = slot;
@@ -183,11 +206,46 @@ export class GameWorld implements WorldProvider {
   update(dt: number, _camera: V3): void {
     if (this.disposed) return;
     this.clock += dt;
-    if (this.terrainChanged()) {
+    if (this.terrainChanged()) this.remeshTerrain();
+    this.rebuild();
+  }
+
+  /**
+   * Rebuild the terrain mesh, off-thread when a mesher was given.
+   *
+   * `heightsSeen` is updated when the *request* is made, not when the result
+   * arrives: otherwise every frame during a build would queue another one. The
+   * previous mesh keeps rendering until the new one is ready, so the world never
+   * blinks grey while the player terraforms.
+   */
+  private remeshTerrain(): void {
+    const heights = this.sim.map.heights;
+    if (!this.mesher) {
       this.terrain = buildTerrainGeometry(this.sim.map);
       this.heightsSeen = this.heightSignature();
+      this.meshCount++;
+      return;
     }
-    this.rebuild();
+
+    const generation = this.meshWins.next();
+    const snapshot = heights.slice();
+    this.heightsSeen = this.heightSignature();
+    this.mesher.build({ heights: snapshot, seed: this.sim.map.seed }).then((built) => {
+      // A worker can finish after the world was thrown away, or after a newer
+      // request was issued; both must be ignored.
+      if (this.disposed || !this.meshWins.isCurrent(generation)) return;
+      this.terrain = built.geometry;
+      this.meshCount++;
+      this.rebuild();
+    }).catch((error: unknown) => {
+      // A failed offload must not leave the player on a stale world with no
+      // explanation: fall back to meshing here and say so once.
+      console.error('terrein-mesh in de worker mislukte, nu op de hoofdthread', error);
+      if (this.disposed) return;
+      this.terrain = buildTerrainGeometry(this.sim.map);
+      this.meshCount++;
+      this.rebuild();
+    });
   }
 
   /** Guest side: offer a received snapshot payload for the blended view. */
@@ -208,6 +266,8 @@ export class GameWorld implements WorldProvider {
     if (this.disposed) return;
     this.disposed = true;
     this.items = [];
+    this.mesher?.dispose();
+    this.mesher = null;
   }
 
   // ---- view ----------------------------------------------------------------

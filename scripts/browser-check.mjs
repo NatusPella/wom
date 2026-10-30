@@ -274,6 +274,28 @@ async function main() {
     const thirstAria = await solo.eval("document.getElementById('thirst-meter').getAttribute('aria-valuenow')");
     check(/^\d+$/.test(String(thirstAria)), `de dorst is voor een schermlezer leesbaar (aria-valuenow=${thirstAria})`);
 
+    // ---- terrein-mesh in een worker --------------------------------------
+    // The engine promised geometry offload. Proving it needs two things: the
+    // worker path is really taken, and a mesh built there really lands.
+    const workerStats = await solo.eval('window.__womStats()');
+    check(workerStats.mesher === 'worker', `het terrein wordt in een worker gemesht (${workerStats.mesher})`);
+    const meshesBefore = workerStats.meshes;
+    await solo.eval(`(() => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'r', bubbles: true }));
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'r', bubbles: true }));
+      return true;
+    })()`);
+    await sleep(1800);
+    await solo.eval('window.dispatchEvent(new KeyboardEvent("keyup", { key: "r", bubbles: true })); true');
+    await sleep(900);
+    const meshesAfter = await solo.eval('window.__womStats().meshes');
+    check(meshesAfter > meshesBefore, `de worker-mesh landt echt (${meshesBefore} → ${meshesAfter})`);
+
+    await solo.send('Page.navigate', { url: BASE + '?mode=solo&noworker' });
+    await solo.waitFor("!!window.__womStats && window.__womStats().mode === 'solo'", 25000, 'de noworker-pagina');
+    const inlineStats = await solo.eval('window.__womStats()');
+    check(inlineStats.mesher === 'hoofdthread', `?noworker mesht op de hoofdthread (${inlineStats.mesher})`);
+
     // ---- gamepad, touch en herbinden -------------------------------------
     // A fake pad, polled the same way a real one is: the Gamepad API has no
     // events, so the only honest test is a snapshot that changes.

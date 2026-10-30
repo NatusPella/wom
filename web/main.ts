@@ -13,6 +13,8 @@ import { Engine } from '../engine/engine.ts';
 import { InputState } from '../engine/input.ts';
 import { SaveStore } from '../engine/save.ts';
 import { a11yFromPreferences, applyA11y, devReadout, wantsDevOverlay } from './devtools.ts';
+import { hasFlag } from '../engine/devflags.ts';
+import { workerMesher, type TerrainMesher } from '../engine/worker/terrain-mesh.ts';
 import {
   TOUCH_BUTTONS, applyStick, loadBindings, pollGamepad, rebindKey, releaseTouch, saveBindings,
   stickVector,
@@ -137,7 +139,13 @@ async function start(): Promise<void> {
     if (restored) hudStatus.textContent = `${hudStatus.textContent} — wereld hersteld`;
   }
 
-  const world = new GameWorld(sim, { localSlot, interpolate: guestSession !== null });
+  const mesher = terrainMesher();
+  const mesherOffloaded = mesher !== null;
+  const world = new GameWorld(sim, {
+    localSlot,
+    interpolate: guestSession !== null,
+    mesher,
+  });
   if (guestSession) guestSession.onSnapshot = (bytes) => world.feedSnapshot(bytes);
   await world.load();
 
@@ -174,6 +182,10 @@ async function start(): Promise<void> {
       renderables: (window as any).__wom.renderables,
       tick: sim.tick,
       joined: guestSession ? guestSession.joined : true,
+      // Which path the terrain mesh took: the browser check uses this to prove
+      // the worker really is a worker and not a silently accepted fallback.
+      mesher: mesherOffloaded ? 'worker' : 'hoofdthread',
+      meshes: world.terrainMeshCount,
       slots: sim.playerList().map((p) => ({
         slot: p.slot, x: p.x / 100, z: p.z / 100, health: p.health, alive: p.alive,
       })),
@@ -403,6 +415,28 @@ async function start(): Promise<void> {
   });
 }
 
+
+// ---- terrain mesh offload ------------------------------------------------
+
+/**
+ * Offload terrain meshing to a worker, unless the player asked not to or the
+ * browser cannot.
+ *
+ * Falls back to the synchronous path rather than failing: a game that refuses to
+ * start because Worker is missing would be worse than one that stutters while
+ * terraforming.
+ */
+function terrainMesher(): TerrainMesher | null {
+  if (hasFlag('noworker', location.search)) return null;
+  if (typeof Worker !== 'function') return null;
+  try {
+    return workerMesher(() => new Worker(new URL('../engine/worker/terrain-mesh.worker.js', import.meta.url), { type: 'module' }));
+  } catch (error) {
+    // Some browsers refuse module workers; the game must still run.
+    console.warn('geen worker voor het terrein, ik mesh op de hoofdthread', error);
+    return null;
+  }
+}
 
 // ---- touch and gamepad plumbing -------------------------------------------
 

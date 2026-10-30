@@ -3,6 +3,7 @@
 import { GameWorld } from './world-game.ts';
 import { FIXED_DT, Input, STEP_HZ, TerrainSim, encodeInput } from './sim.ts';
 import { WORLD_SIZE } from './terrain-data.ts';
+import { workerMesher, type TerrainRequest, meshFromHeights, toGeometry } from '../engine/worker/terrain-mesh.ts';
 
 let failures = 0;
 function check(cond: boolean, msg: string) {
@@ -163,6 +164,117 @@ function check(cond: boolean, msg: string) {
   let covered = true;
   for (const key of keys) if (!(key in palette)) covered = false;
   check(covered, `elke materialKey heeft een kleur (${[...keys].join(', ')})`);
+}
+
+
+// ---- terrain mesh offload -------------------------------------------------
+// A mesher that runs the real meshing code but on a timer, to prove the provider
+// waits for the answer instead of assuming it is instant.
+{
+  let starts = 0;
+  const slowMesher = {
+    offloaded: true,
+    build(request: TerrainRequest) {
+      starts++;
+      const response = meshFromHeights(request);
+      // Resolving on a timer, not immediately: the point is that the provider
+      // must not assume the mesh is ready the moment it asks.
+      return new Promise((resolve) => {
+        setTimeout(() => resolve({ geometry: toGeometry(response), heights: response.heights }), 5);
+      });
+    },
+    dispose() {},
+  };
+
+  const sim = new TerrainSim({ seed: 77, animals: 0, bushes: 0 });
+  const world = new GameWorld(sim, { mesher: slowMesher as never });
+  await world.load();
+  const before = world.terrainMeshCount;
+
+  // Terraform hard enough that the heightmap really changes.
+  sim.map.heights[100] += 5;
+  world.update(FIXED_DT, { x: 0, y: 0, z: 0 });
+  check(world.terrainMeshCount === before, 'de mesh landt niet meteen: de worker doet het werk');
+
+  await new Promise((r) => setTimeout(r, 40));
+  check(world.terrainMeshCount === before + 1, 'de mesh landt zodra de worker klaar is');
+  check(starts === 1, 'precies een mesh-aanvraag voor een wijziging');
+
+  // A second edit while the first is still running must not be applied twice in
+  // the wrong order: the newest height map wins.
+  sim.map.heights[200] += 5;
+  world.update(FIXED_DT, { x: 0, y: 0, z: 0 });
+  sim.map.heights[200] += 5;
+  world.update(FIXED_DT, { x: 0, y: 0, z: 0 });
+  await new Promise((r) => setTimeout(r, 60));
+  check(world.terrainMeshCount === before + 2, 'twee wijzigingen geven twee meshes, niet drie');
+  check(starts === 3, 'elke wijziging vroeg precies een mesh');
+  world.dispose();
+}
+
+// A mesher that throws must not leave the player on a stale mesh without a new
+// one: the provider falls back to meshing in place.
+{
+  const angry = {
+    offloaded: true,
+    build() { return Promise.reject(new Error('kapot')); },
+    dispose() {},
+  };
+  const sim = new TerrainSim({ seed: 91, animals: 0, bushes: 0 });
+  const world = new GameWorld(sim, { mesher: angry as never });
+  await world.load();
+  const before = world.terrainMeshCount;
+  sim.map.heights[300] += 5;
+  const quiet = console.error;
+  console.error = () => {};
+  world.update(FIXED_DT, { x: 0, y: 0, z: 0 });
+  await new Promise((r) => setTimeout(r, 30));
+  console.error = quiet;
+  check(world.terrainMeshCount === before + 1, 'na een workerfout mesh ik toch, op de hoofdthread');
+  world.dispose();
+}
+
+// The worker mesher talks the protocol the worker really speaks: it posts a
+// request and resolves on the reply that carries the same id.
+{
+  const sent: Array<{ id: number; heights: Float32Array; seed: number }> = [];
+  const fakeWorker = {
+    onmessage: null as null | ((event: MessageEvent) => void),
+    onerror: null as null | ((event: ErrorEvent) => void),
+    postMessage(msg: { id: number; heights: Float32Array; seed: number }) {
+      sent.push(msg);
+      const response = meshFromHeights({ heights: msg.heights, seed: msg.seed });
+      setTimeout(() => this.onmessage?.({ data: { id: msg.id, ok: true, response } } as MessageEvent), 1);
+    },
+    terminate() { (this as any).terminated = true; },
+  };
+  const mesher = workerMesher(() => fakeWorker as unknown as Worker);
+  check(mesher.offloaded, 'de worker-mesher zegt dat hij offloadt');
+  const sim = new TerrainSim({ seed: 5, animals: 0, bushes: 0 });
+  const built = await mesher.build({ heights: sim.map.heights.slice(), seed: 5 });
+  check(sent.length === 1, 'er ging precies een bericht naar de worker');
+  check(typeof sent[0].id === 'number', 'het bericht heeft een id');
+  check(built.geometry.positions.length > 0, 'het antwoord levert een mesh');
+
+  mesher.dispose();
+  check((fakeWorker as any).terminated === true, 'dispose stopt de worker');
+}
+
+// The real mesher refuses new work after dispose instead of hanging forever.
+{
+  const fakeWorker = {
+    onmessage: null, onerror: null,
+    postMessage() {}, terminate() {},
+  };
+  const mesher = workerMesher(() => fakeWorker as unknown as Worker);
+  mesher.dispose();
+  let refused = false;
+  try {
+    await mesher.build({ heights: new Float32Array(0), seed: 1 });
+  } catch {
+    refused = true;
+  }
+  check(refused, 'na dispose weigert de mesher nieuwe aanvragen');
 }
 
 if (failures > 0) {

@@ -61,9 +61,9 @@ beloftes zijn nog niet ingelost. Die staan als losse issues op het board:
 
 | issue | wat er mist |
 |---|---|
-| #5 | Geometry-offload naar een worker. `?noworker` bestaat als flag, maar er is nergens een `Worker`; de mesh-opbouw draait synchroon in de renderlus. |
-| #6 | Gamepad + touch als invoerbronnen, en herbinden in het menu. `InputState` is puur en herbindbaar, maar de web-laag luistert direct naar toetsenbord/muis. |
-| #7 | `engine/save.ts`, `devflags.ts` en `a11y.ts` zijn getest maar **nergens aangesloten**; `web/main.ts` schrijft een eigen save zonder versie of migratiepad. |
+| ~~#5~~ | **Klaar.** Terrein-mesh wordt in een echte `Worker` gebouwd (`engine/worker/`), met `?noworker` als fallback en latest-wins zodat een oude mesh een nieuwe nooit overschrijft. |
+| ~~#6~~ | **Klaar.** Gamepad en touch voeren dezelfde `InputState` als het toetsenbord (`web/input-sources.ts`), herbinden staat in het menu en overleeft een herlaad. |
+| ~~#7~~ | **Klaar.** Save met versie + migraties, dev-tools (`?dev`, `?perf`) en a11y zijn aangesloten en in de browser gecontroleerd. |
 | #8 | WebRTC-transport + signalering. Nu speel je samen tussen twee tabs via `BroadcastChannel`; dat is lokaal, niet over het netwerk. |
 
 Daarna is het inhoud, geen fundament:
@@ -73,6 +73,14 @@ Daarna is het inhoud, geen fundament:
 - **Inhoud**: meer soorten, gereedschap, bouwen.
 
 ## Lessen die geld kosten om opnieuw te leren
+
+- **Een test die nooit draait is geen test.** `scripts/test-all.mjs` liep alleen
+  de bovenste laag van elke map langs, dus een test in `engine/worker/` werd
+  stil overgeslagen. Nu recursief.
+- **Een wachttijd op framenummers is geenhaal.** De gast-check wachtte op 30
+  frames; op een drukke machine met software-WebGL haalt de gast er 19 en faalt
+  de check terwijl het samenspelen prima werkt. Wacht op de toestand die je
+  bedoelt (`joined`), niet op een snelheid.
 
 - **Een groene suite bewijst geen speelbaar spel.** Alle 25 tests waren groen
   terwijl een sprong 84 m hoog was, het menu onbereikbaar was en een gast geen
