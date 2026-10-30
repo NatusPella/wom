@@ -274,6 +274,61 @@ async function main() {
     const thirstAria = await solo.eval("document.getElementById('thirst-meter').getAttribute('aria-valuenow')");
     check(/^\d+$/.test(String(thirstAria)), `de dorst is voor een schermlezer leesbaar (aria-valuenow=${thirstAria})`);
 
+    // ---- gamepad, touch en herbinden -------------------------------------
+    // A fake pad, polled the same way a real one is: the Gamepad API has no
+    // events, so the only honest test is a snapshot that changes.
+    await solo.eval(`(() => {
+      window.__pad = { axes: [0, -1], buttons: Array.from({ length: 16 }, () => ({ pressed: false })) };
+      navigator.getGamepads = () => [window.__pad];
+      return true;
+    })()`);
+    const padBefore = await solo.eval('window.__womStats().player');
+    await sleep(2000);
+    const padAfter = await solo.eval('window.__womStats().player');
+    const padMoved = Math.hypot(padAfter.x - padBefore.x, padAfter.z - padBefore.z);
+    check(padMoved > 0.3, `een gamepadstick laat de speler lopen (${padMoved.toFixed(2)} m)`);
+
+    await solo.eval('window.__pad.axes = [0, 0]; true');
+    await sleep(900);
+    const padStopA = await solo.eval('window.__womStats().player');
+    await sleep(1200);
+    const padStopB = await solo.eval('window.__womStats().player');
+    const padDrift = Math.hypot(padStopB.x - padStopA.x, padStopB.z - padStopA.z);
+    check(padDrift < 0.4, `stick los betekent stoppen (${padDrift.toFixed(2)} m drift)`);
+
+    await solo.eval('window.__pad.buttons[0].pressed = true; true');
+    await sleep(200);
+    const padJump = await solo.eval('window.__womStats().player');
+    await solo.eval('window.__pad.buttons[0].pressed = false; true');
+    check(padJump.y > padStopB.y + 0.05, `de A-knop springt (${padStopB.y.toFixed(2)} → ${padJump.y.toFixed(2)})`);
+
+    // Touch control must not exist on a desktop unless asked for.
+    await solo.send('Page.navigate', { url: BASE + '?mode=solo' });
+    await solo.waitFor("!!window.__womStats && window.__womStats().mode === 'solo'", 25000, 'de gewone pagina');
+    check((await solo.eval("!!document.getElementById('touch')")) === false, 'zonder ?touch zijn er geen touchknoppen');
+
+    await solo.send('Page.navigate', { url: BASE + '?mode=solo&touch' });
+    await solo.waitFor("!!window.__womStats && window.__womStats().mode === 'solo'", 25000, 'de touchpagina');
+    const touchButtons = await solo.eval("document.querySelectorAll('.touch-btn').length");
+    check(touchButtons === 4, `?touch toont vier knoppen (${touchButtons})`);
+    const touchTarget = await solo.eval("(() => { const r = document.querySelector('.touch-jump').getBoundingClientRect(); return Math.min(r.width, r.height); })()");
+    check(touchTarget >= 44, `de touchknoppen zijn groot genoeg voor een duim (${touchTarget}px)`);
+
+    const touchBefore = await solo.eval('window.__womStats().player');
+    await solo.eval(`(() => {
+      const b = document.querySelector('.touch-jump');
+      b.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 7 }));
+      return true;
+    })()`);
+    await sleep(200);
+    const touchJump = await solo.eval('window.__womStats().player');
+    await solo.eval(`(() => {
+      const b = document.querySelector('.touch-jump');
+      b.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 7 }));
+      return true;
+    })()`);
+    check(touchJump.y > touchBefore.y + 0.05, `de touchknop Spring laat de speler springen (${touchBefore.y.toFixed(2)} → ${touchJump.y.toFixed(2)})`);
+
     // ---- samen spelen -----------------------------------------------------
     const host = solo;
     // Back to the menu is not needed: reload for a clean host session.

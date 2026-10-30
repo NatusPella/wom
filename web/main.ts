@@ -13,6 +13,10 @@ import { Engine } from '../engine/engine.ts';
 import { InputState } from '../engine/input.ts';
 import { SaveStore } from '../engine/save.ts';
 import { a11yFromPreferences, applyA11y, devReadout, wantsDevOverlay } from './devtools.ts';
+import {
+  TOUCH_BUTTONS, applyStick, loadBindings, pollGamepad, rebindKey, releaseTouch, saveBindings,
+  stickVector,
+} from './input-sources.ts';
 import { SAVE_MIGRATIONS, SAVE_VERSION, browserStorage, bytesToBase64, loadInto } from './save-game.ts';
 import { createRenderBackend } from './render-three.ts';
 import { GameWorld } from '../game/world-game.ts';
@@ -98,16 +102,8 @@ async function start(): Promise<void> {
   // key is unchanged so the saves written by the previous raw-btoa scheme are
   // found and discarded as unreadable instead of breaking the start-up.
   const saves = new SaveStore(browserStorage(), 'wom-save-v1', SAVE_VERSION, SAVE_MIGRATIONS);
-  const input = new InputState({
-    forward: ['w', 'ArrowUp'],
-    back: ['s', 'ArrowDown'],
-    left: ['a', 'ArrowLeft'],
-    right: ['d', 'ArrowRight'],
-    jump: [' '],
-    use: ['e', 'E'],
-    raise: ['r', 'R'],
-    lower: ['f', 'F'],
-  });
+  // Bindings are per player and persisted, so a rebinding survives a reload.
+  const input = new InputState(loadBindings(browserStorage()));
 
   let yaw = 0;
   let pitch = -0.1;
@@ -151,6 +147,13 @@ async function start(): Promise<void> {
   }
   window.addEventListener('keydown', (event) => input.setKey(keyName(event), true));
   window.addEventListener('keyup', (event) => input.setKey(keyName(event), false));
+
+  // ---- gamepad and touch ---------------------------------------------------
+  // Both feed the same InputState as the keyboard under namespaced keys, so an
+  // action stays bound to every source at once (see web/input-sources.ts).
+  const touchEnabled = touchMode(location.search);
+  if (touchEnabled) document.documentElement.classList.add('touch-ui');
+  const touchRelease = wireTouch(input, touchEnabled);
   canvas.addEventListener('click', () => canvas.requestPointerLock());
   document.addEventListener('mousemove', (event) => {
     if (document.pointerLockElement !== canvas) return;
@@ -194,6 +197,7 @@ async function start(): Promise<void> {
 
   const engine = new Engine({ fixedDt: FIXED_DT, maxSteps: 5 }, {
     step() {
+      pollGamepad(input, firstGamepad());
       if (guestSession) {
         // Send input; the host's snapshots already updated `sim`.
         guestSession.setInput(encodeInput({ buttons: buttons(), yaw: yawToCm(), pitch: pitchToCm() }));
@@ -399,6 +403,177 @@ async function start(): Promise<void> {
   });
 }
 
+
+// ---- touch and gamepad plumbing -------------------------------------------
+
+/**
+ * Is touch control active? `?touch` forces it on, which is what makes the touch
+ * UI testable on a desktop (and is how the browser check covers it). A device
+ * that only has a touchscreen gets it automatically.
+ */
+function touchMode(search: string): boolean {
+  if (new URLSearchParams(search).has('touch')) return true;
+  const coarse = window.matchMedia?.('(pointer: coarse)')?.matches === true;
+  return coarse && 'ontouchstart' in window;
+}
+
+/**
+ * A virtual stick plus four action buttons.
+ *
+ * The stick appears where the finger lands (on the left half) rather than at a
+ * fixed spot: a fixed spot is nearly impossible to hit without looking, and this
+ * is a game you play with your eyes on the world.
+ */
+function wireTouch(input: InputState, enabled: boolean): () => void {
+  if (!enabled) return () => {};
+
+  const layer = document.createElement('div');
+  layer.id = 'touch';
+  layer.setAttribute('aria-hidden', 'true');
+  document.body.appendChild(layer);
+
+  const stickBase = document.createElement('div');
+  stickBase.className = 'stick-base';
+  const stickKnob = document.createElement('div');
+  stickKnob.className = 'stick-knob';
+  stickBase.appendChild(stickKnob);
+  layer.appendChild(stickBase);
+
+  // 44 px minimum: smaller than a fingertip and you cannot hit it reliably.
+  for (const action of TOUCH_BUTTONS) {
+    const el = document.createElement('button');
+    el.className = `touch-btn touch-${action}`;
+    el.textContent = { jump: 'Spring', use: 'Gebruik', raise: 'Omhoog', lower: 'Omlaag' }[action];
+    el.addEventListener('pointerdown', (event) => {
+      event.preventDefault();
+      input.setKey(`touch:${action}`, true);
+    });
+    const off = () => input.setKey(`touch:${action}`, false);
+    el.addEventListener('pointerup', off);
+    el.addEventListener('pointercancel', off);
+    el.addEventListener('pointerleave', off);
+    layer.appendChild(el);
+  }
+
+  let stickId: number | null = null;
+  let origin = { x: 0, y: 0 };
+
+  const moveStick = (event: PointerEvent) => {
+    const dx = event.clientX - origin.x;
+    const dy = event.clientY - origin.y;
+    const radius = 60;
+    const v = stickVector(dx, dy, radius);
+    applyStick(input, v);
+    stickKnob.style.transform = `translate(${Math.max(-radius, Math.min(radius, dx))}px, ${Math.max(-radius, Math.min(radius, dy))}px)`;
+  };
+
+  layer.addEventListener('pointerdown', (event) => {
+    // The left half drives movement; the right half is for looking, which the
+    // pointer-lock mouse look already handles on desktop.
+    if (event.clientX > window.innerWidth / 2) return;
+    stickId = event.pointerId;
+    origin = { x: event.clientX, y: event.clientY };
+    stickBase.style.left = `${origin.x}px`;
+    stickBase.style.top = `${origin.y}px`;
+    stickBase.classList.add('active');
+    stickKnob.style.transform = 'translate(0, 0)';
+    // setPointerCapture throws when the pointer is already gone (a fast tap, or
+    // a pointer this element never owned). Losing the capture only costs us
+    // moves outside the element, so it must never break the input.
+    try {
+      layer.setPointerCapture?.(event.pointerId);
+    } catch {
+      /* geen capture: de stick werkt nog, alleen niet buiten de laag */
+    }
+  });
+  layer.addEventListener('pointermove', (event) => {
+    if (stickId === event.pointerId) moveStick(event);
+  });
+  const endStick = (event: PointerEvent) => {
+    if (stickId !== event.pointerId) return;
+    stickId = null;
+    stickBase.classList.remove('active');
+    stickKnob.style.transform = 'translate(0, 0)';
+    releaseTouch(input);
+  };
+  layer.addEventListener('pointerup', endStick);
+  layer.addEventListener('pointercancel', endStick);
+
+  return () => {
+    releaseTouch(input);
+    layer.remove();
+  };
+}
+
+/** The first connected pad, or null. The Gamepad API is polled, not evented. */
+function firstGamepad(): Gamepad | null {
+  const pads = navigator.getGamepads?.() ?? [];
+  for (const pad of pads) if (pad) return pad;
+  return null;
+}
+
+// ---- rebinding UI ---------------------------------------------------------
+
+/** Human labels for the actions, and a readable name for a key. */
+const ACTION_LABELS: Record<string, string> = {
+  forward: 'Vooruit', back: 'Achteruit', left: 'Links', right: 'Rechts',
+  jump: 'Springen', use: 'Gebruiken', raise: 'Grond omhoog', lower: 'Grond omlaag',
+};
+
+function keyLabel(key: string): string {
+  if (key === ' ') return 'spatie';
+  if (key.startsWith('Arrow')) return key.replace('Arrow', 'pijl ');
+  return key.length === 1 ? key.toUpperCase() : key;
+}
+
+/**
+ * Build the rebind list. Only keyboard keys are listed and editable: the gamepad
+ * and touch keys are not the player's to change, and are kept automatically.
+ */
+function wireRebinding(): void {
+  const list = document.getElementById('bindlist');
+  if (!list) return;
+  const storage = browserStorage();
+  let bindings = loadBindings(storage);
+  let listening: string | null = null;
+
+  const render = () => {
+    list.textContent = '';
+    for (const action of Object.keys(ACTION_LABELS)) {
+      const row = document.createElement('div');
+      row.className = 'bind-row';
+      const name = document.createElement('span');
+      name.textContent = ACTION_LABELS[action];
+      const button = document.createElement('button');
+      const keyboardKey = (bindings[action] ?? []).find((k) => !k.startsWith('pad:') && !k.startsWith('touch:'));
+      button.textContent = listening === action ? 'druk op een toets…' : keyLabel(keyboardKey ?? '—');
+      if (listening === action) button.classList.add('listening');
+      button.addEventListener('click', () => {
+        listening = action;
+        render();
+      });
+      row.append(name, button);
+      list.appendChild(row);
+    }
+  };
+
+  window.addEventListener('keydown', (event) => {
+    if (listening === null) return;
+    event.preventDefault();
+    // Escape cancels instead of binding, so a player who changed their mind is
+    // not stuck with Escape as their jump key.
+    if (event.key !== 'Escape') {
+      const key = event.key.length === 1 ? event.key.toLowerCase() : event.key;
+      bindings = rebindKey(bindings, listening, key);
+      saveBindings(storage, bindings);
+    }
+    listening = null;
+    render();
+  }, true);
+
+  render();
+}
+
 /**
  * The menu is only reachable when it is also the way back: without a way out of
  * a session, the room code of a host can never be retyped in the same tab.
@@ -409,6 +584,9 @@ function wireEscape(): void {
     if (event.key === 'Escape') location.search = '';
   });
 }
+
+// The rebind list lives in the menu, which exists whether or not a session runs.
+wireRebinding();
 
 start().catch((error: unknown) => {
   // Never leave the player with a silent black screen.
