@@ -10,10 +10,23 @@
 - **Net-kernel** (`net/`, epic #2): `memtransport`, `protocol` (Reliable +
   handshake), `session` (host/gast, slots 0..15, rebind), `interp`, `klok`.
   Puur (geen THREE/DOM/klok) en getest.
-- **Engine-runtime** (`engine/`, epic #3): `loop`, `engine`, `spatial`, `input`,
-  `save`, `quality`, `devflags`, `a11y`, `audio`, `worker/mesh-offload`. Puur en
-  getest, en `engine/agnostic_test.ts` houdt dat zo: de engine mag alleen
+- **Engine-runtime** (`engine/`, epic #3): `loop`, `engine`, `host`, `spatial`,
+  `input`, `save`, `quality`, `devflags`, `a11y`, `audio`, `worker/mesh-offload`.
+  Puur en getest, en `engine/agnostic_test.ts` houdt dat zo: de engine mag alleen
   `contracts/` en zichzelf importeren, en raakt geen DOM, opslag of `three`.
+- **De runtime stuurt de frame, niet de game.** `engine/host.ts` (`WorldHost`)
+  dwingt de volgorde af: `step(dt)` → `camera()` → `world.update(dt, camera)` →
+  `world.renderables()` → `present(renderables, alpha)`. De game vult alleen die
+  drie haken in. Dit is wat "de runtime draait de wereld" betekent; zonder
+  `WorldHost` besliste `web/main.ts` zelf over de volgorde en kon een tweede game
+  er een andere definitie van "een frame" op nahouden.
+  - `start()` laadt de wereld en is idempotent; voor die tijd tekent de runtime
+    niets (een half-geladen wereld die een leeg scherm toont lijkt op een
+    werkend spel met een lege wereld).
+  - De accumulator loopt niet tijdens het laden, dus een trage load wordt geen
+    inhaalslag van `maxSteps` stappen.
+  - `present` draait elke frame, ook als er geen fixed step liep, zodat het beeld
+    niet stopt bij een korte frame.
 - **Geluid** (`engine/audio.ts` + `game/cues.ts` + `web/audio-web.ts`): de mixer
   is puur (geluid als data, stemmenbudget, afstandsdemping en stereo-panning op
   de luisteraar), de adapter is de enige plek met een `AudioContext`, en de cues
@@ -108,10 +121,12 @@ Daarna is het inhoud, geen fundament:
 
 ## Checks voor je begint
 
-`npm run check` + `npm run test` moeten groen zijn (36 testbestanden), en
+`npm run check` + `npm run test` moeten groen zijn (37 testbestanden), en
 `node scripts/browser-check.mjs` hoort te eindigen met "ALLE BROWSERCONTROLES OK"
 (68 controles). Draai die controle met een schone `/tmp` en zonder andere
 Chromium: achtergebleven `/tmp/wom-chrome-*`-profielen en een bezette
 poort 9333 laten de controle "Chromium startte niet" melden, wat op een codefout
-lijkt maar het niet is. De controle gebruikt bewust `127.0.0.1` en niet
+lijkt maar het niet is. Hetzelfde geldt voor een machine die krap bij geheugen
+zit: dan start Chromium wel, maar vallen de audio- en springcontroles om. Kijk
+eerst naar `free -m` en `ps aux | grep chrom` voor je code gaat zoeken. De controle gebruikt bewust `127.0.0.1` en niet
 `localhost` (zie `scripts/browser-check.mjs`).

@@ -9,7 +9,7 @@
 // Keys: WASD walk, mouse look, space jump, E use (drink in the shallows / eat a
 // bush), R raise the ground, F lower it. The HUD shows health, hunger, thirst.
 
-import { Engine } from '../engine/engine.ts';
+import { WorldHost } from '../engine/host.ts';
 import { InputState } from '../engine/input.ts';
 import { SaveStore } from '../engine/save.ts';
 import { a11yFromPreferences, applyA11y, devReadout, wantsDevOverlay } from './devtools.ts';
@@ -213,7 +213,22 @@ async function start(): Promise<void> {
     }
   }
 
-  await world.load();
+  /**
+   * Where the eye is. The runtime asks for it before it updates the world, and
+   * the presentation needs it again, so it is derived in one place.
+   */
+  function eyeNow(): { x: number; y: number; z: number } {
+    // Follow the host's slot assignment first: the camera must be on the body the
+    // player actually controls, not on the slot we asked for.
+    if (guestSession && guestSession.assignedSlot >= 0 && guestSession.assignedSlot !== localSlot) {
+      localSlot = guestSession.assignedSlot;
+      world.setLocalSlot(localSlot);
+    }
+    const player = sim.playerAt(localSlot);
+    return player
+      ? { x: player.x / 100, y: player.y / 100, z: player.z / 100 }
+      : { x: WORLD_SIZE / 2, y: 14, z: WORLD_SIZE / 2 };
+  }
 
   // ---- input plumbing ------------------------------------------------------
   function keyName(event: KeyboardEvent): string {
@@ -307,7 +322,10 @@ async function start(): Promise<void> {
     };
   }
 
-  const engine = new Engine({ fixedDt: FIXED_DT, maxSteps: 5 }, {
+  // The runtime owns the frame order (step → camera → world.update →
+  // renderables → present); this game only fills in the hooks. Loading is the
+  // runtime's job too, so `start()` is where the world comes alive.
+  const host = new WorldHost({ fixedDt: FIXED_DT, maxSteps: 5 }, world, {
     step() {
       pollGamepad(input, firstGamepad());
       if (guestSession) {
@@ -320,23 +338,16 @@ async function start(): Promise<void> {
       }
       guestSession?.tick(FIXED_DT);
     },
-    render() {
+    camera: eyeNow,
+    present(renderables, _alpha) {
       const player = sim.playerAt(localSlot);
-      const eye = player
-        ? { x: player.x / 100, y: player.y / 100, z: player.z / 100 }
-        : { x: WORLD_SIZE / 2, y: 14, z: WORLD_SIZE / 2 };
-      world.update(FIXED_DT, eye);
+      const eye = eyeNow();
       backend.setCamera(eye, yaw, pitch);
       updateSky();
-      backend.render(world.renderables());
+      backend.render(renderables);
       pumpAudio(player, eye);
       updateHud(player);
       updateNav(player);
-      // Follow the host's slot assignment once it arrives.
-      if (guestSession && guestSession.assignedSlot >= 0 && guestSession.assignedSlot !== localSlot) {
-        localSlot = guestSession.assignedSlot;
-        world.setLocalSlot(localSlot);
-      }
       (window as any).__wom.frames++;
       (window as any).__wom.renderables = world.renderables().length;
       (window as any).__wom.joined = guestSession ? guestSession.joined : true;
@@ -461,7 +472,7 @@ async function start(): Promise<void> {
     }, 10_000);
   }
 
-  (window as any).__womTick = (dt: number) => engine.frame(dt);
+  (window as any).__womTick = (dt: number) => host.frame(dt);
 
   // The loop is rAF-driven, which browsers freeze in a background tab. For a
   // host that is fatal: the sim and the snapshot stream are what everybody else
@@ -480,9 +491,12 @@ async function start(): Promise<void> {
     const dt = Math.min(0.05, (now - last) / 1000);
     last = now;
     lastFrameAt = now;
-    engine.frame(dt);
+    host.frame(dt);
     requestAnimationFrame(frame);
   }
+  // Load through the runtime, not around it: WorldHost.start() is what makes the
+  // world presentable, and draws nothing before it resolves.
+  await host.start();
   requestAnimationFrame(frame);
 
   setInterval(() => {
@@ -491,7 +505,7 @@ async function start(): Promise<void> {
     const dt = Math.min(HIDDEN_DT_CAP, (now - last) / 1000);
     last = now;
     lastFrameAt = now;
-    engine.frame(dt);
+    host.frame(dt);
   }, WATCHDOG_MS);
 }
 

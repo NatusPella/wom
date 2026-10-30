@@ -26,7 +26,9 @@ eerste implementatie van die runtime.
 
 - **loop** — vaste-stap-simulatielus die de framevolgorde afdwingt: input
   verzamelen/ontvangen → `sim.step(dt)` → `WorldProvider.update(dt, camera)` →
-  `renderables()` tekenen → HUD/audio → `input.endFrame()`.
+  `renderables()` tekenen → HUD/audio → `input.endFrame()`. Geïmplementeerd als
+  `engine/host.ts` (`WorldHost`): de game levert `step`/`camera`/`present`, de
+  runtime bepaalt de volgorde, laadt de wereld en telt de frames.
 - **scene + camera** — een minimale renderbaar-voorziening en camera die de
   runtime doorgeeft aan `WorldProvider.update` en `renderables`.
 - **input** — herbindbare invoer, met ondersteuning voor toetsenbord/muis,
