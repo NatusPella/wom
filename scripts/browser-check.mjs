@@ -242,6 +242,23 @@ async function main() {
     check(t1.tick > t0.tick, `de sim tikt door (${t0.tick} → ${t1.tick})`);
     check(t1.player.thirst > t0.player.thirst, `de dorst loopt op (${t0.player.thirst} → ${t1.player.thirst})`);
 
+    // ---- overleeft de wereld een herlaad? --------------------------------
+    // The autosave runs every 10 s and nothing used to read it back, so every
+    // reload quietly started a new world. Compare actual positions across a
+    // real reload rather than trusting that a save was written.
+    await sleep(11000);
+    const savedPos = await solo.eval('window.__womStats().player');
+    const saveEnvelope = await solo.eval("(() => { try { return JSON.parse(localStorage.getItem('wom-save-v1')).version; } catch { return null; } })()");
+    check(saveEnvelope === 1, `de save heeft een versie (${saveEnvelope})`);
+
+    await solo.send('Page.reload');
+    await solo.waitFor("!!window.__womStats && window.__womStats().mode === 'solo'", 25000, 'de herlaadde pagina');
+    const reloaded = await solo.eval('window.__womStats()');
+    const drift = Math.hypot(reloaded.player.x - savedPos.x, reloaded.player.z - savedPos.z);
+    check(drift < 1, `de wereld overleeft een herlaad: de speler staat ${drift.toFixed(2)} m van waar hij was`);
+    const restoredStatus = await solo.eval("document.getElementById('status').textContent");
+    check(/hersteld/.test(restoredStatus), `en dat zegt hij ook (${restoredStatus})`);
+
     // ---- samen spelen -----------------------------------------------------
     const host = solo;
     // Back to the menu is not needed: reload for a clean host session.

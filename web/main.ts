@@ -11,6 +11,8 @@
 
 import { Engine } from '../engine/engine.ts';
 import { InputState } from '../engine/input.ts';
+import { SaveStore } from '../engine/save.ts';
+import { SAVE_MIGRATIONS, SAVE_VERSION, browserStorage, bytesToBase64, loadInto } from './save-game.ts';
 import { createRenderBackend } from './render-three.ts';
 import { GameWorld } from '../game/world-game.ts';
 import { Season, WeatherKind, describeWeather } from '../game/weather.ts';
@@ -80,6 +82,12 @@ async function start(): Promise<void> {
   // Solo and host own the sim; a guest starts from a copy and receives the real
   // world from the host before it renders anything.
   const sim = new TerrainSim({ seed: SEED });
+
+  // A save is a versioned envelope, not raw bytes: without a version there is no
+  // way to ever change the state format without losing every existing world. The
+  // key is unchanged so the saves written by the previous raw-btoa scheme are
+  // found and discarded as unreadable instead of breaking the start-up.
+  const saves = new SaveStore(browserStorage(), 'wom-save-v1', SAVE_VERSION, SAVE_MIGRATIONS);
   const input = new InputState({
     forward: ['w', 'ArrowUp'],
     back: ['s', 'ArrowDown'],
@@ -117,6 +125,12 @@ async function start(): Promise<void> {
   menu.hidden = true;
   wireEscape();
 
+  // Only the owner of the world restores it: a guest's world belongs to the host.
+  if (!guestSession) {
+    const restored = loadInto(sim, saves);
+    if (restored) hudStatus.textContent = `${hudStatus.textContent} — wereld hersteld`;
+  }
+
   const world = new GameWorld(sim, { localSlot, interpolate: guestSession !== null });
   if (guestSession) guestSession.onSnapshot = (bytes) => world.feedSnapshot(bytes);
   await world.load();
@@ -138,7 +152,6 @@ async function start(): Promise<void> {
   // ---- the loop ------------------------------------------------------------
   // The local player is simulated by whoever owns the sim; a guest only sends
   // input up and reads the state back.
-  const saveKey = 'wom-save-v1';
   (window as any).__wom = { frames: 0, renderables: 0, mode: config.mode, joined: config.mode !== 'join' };
   (window as any).__womStats = () => {
     const player = sim.playerAt(localSlot);
@@ -281,8 +294,7 @@ async function start(): Promise<void> {
   if (!guestSession) {
     setInterval(() => {
       try {
-        const encoded = sim.serialize();
-        localStorage.setItem(saveKey, btoa(String.fromCharCode(...encoded)));
+        saves.save(bytesToBase64(sim.serialize()));
       } catch {
         // A save that fails (quota, private mode) must never break the loop.
       }
