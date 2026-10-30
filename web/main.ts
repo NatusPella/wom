@@ -18,6 +18,7 @@ import { ChannelTransport, HANDSHAKE_TIMEOUT_MS, MIN_ROOM_LENGTH, hostFromOffer,
 import type { RtcPeer } from '../net/webrtc.ts';
 import type { Transport } from '../contracts/transport.ts';
 import { createRtcPeer, describeRtcError, webrtcSupported } from './webrtc-rtc.ts';
+import { grantNetConsent, hasNetConsent, netDisclosureText } from './net-consent.ts';
 import { workerMesher, type TerrainMesher } from '../game/terrain-mesh.ts';
 import {
   TOUCH_BUTTONS, applyStick, loadBindings, pollGamepad, rebindKey, releaseTouch, saveBindings,
@@ -548,6 +549,46 @@ function attachSnapshot(session: GuestSession | null, world: GameWorld): void {
  * false when the dialog is dismissed in any other way (Escape, backdrop), because
  * a question that was not answered is not a yes.
  */
+/**
+ * Ask the player to allow the one thing that leaves the machine: a STUN lookup
+ * so two browsers can find each other. Shown before the peer connection exists,
+ * so "no" really means nothing was contacted.
+ *
+ * Remembered for the session: asking again for every reconnect would train the
+ * player to click through it, which is worse than not asking.
+ */
+function askNetConsent(room: string): Promise<boolean> {
+  const storage = browserStorage();
+  if (hasNetConsent(storage)) return Promise.resolve(true);
+  const dialog = document.getElementById('net-consent') as HTMLDialogElement | null;
+  const body = document.getElementById('net-consent-text');
+  const yes = document.getElementById('net-consent-yes') as HTMLButtonElement | null;
+  const no = document.getElementById('net-consent-no') as HTMLButtonElement | null;
+  if (!dialog || !body || !yes || !no) return Promise.resolve(false);
+  body.textContent = netDisclosureText(room);
+  return new Promise((resolve) => {
+    let answered = false;
+    const finish = (value: boolean) => {
+      if (answered) return;
+      answered = true;
+      yes.removeEventListener('click', onYes);
+      no.removeEventListener('click', onNo);
+      dialog.removeEventListener('close', onClose);
+      if (dialog.open) dialog.close();
+      if (value) grantNetConsent(storage);
+      resolve(value);
+    };
+    const onYes = () => finish(true);
+    const onNo = () => finish(false);
+    // Escape or a backdrop click is not a yes.
+    const onClose = () => finish(false);
+    yes.addEventListener('click', onYes);
+    no.addEventListener('click', onNo);
+    dialog.addEventListener('close', onClose);
+    dialog.showModal();
+  });
+}
+
 function askConsent(room: string): Promise<boolean> {
   const dialog = document.getElementById('consent') as HTMLDialogElement | null;
   const roomLabel = document.getElementById('consent-room');
@@ -629,6 +670,13 @@ function wireP2pHost(session: HostSession, room: string): () => void {
     const offer = await waitForNextClick(panel);
     if (closed || !offer) return;
 
+    if (!(await askNetConsent(room))) {
+      showP2pError('je hebt niet ingestemd met het opzoeken van je adres; er is niets naar buiten gestuurd. Speel lokaal met twee tabbladen, of probeer het opnieuw.');
+      panel.steps.hidden = true;
+      return;
+    }
+    if (closed) return;
+
     try {
       peer = createRtcPeer(false);
       const link = await hostFromOffer(peer, offer, (askedRoom) => {
@@ -686,6 +734,12 @@ function wireP2pGuest(
       return;
     }
     panel.steps.hidden = false;
+    if (!(await askNetConsent(room))) {
+      showP2pError('je hebt niet ingestemd met het opzoeken van je adres; er is niets naar buiten gestuurd. Speel lokaal met twee tabbladen, of probeer het opnieuw.');
+      panel.steps.hidden = true;
+      return;
+    }
+    if (closed) return;
     try {
       peer = createRtcPeer(true);
       const guest = await makeGuestOffer(peer, room);

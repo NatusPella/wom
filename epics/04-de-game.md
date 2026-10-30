@@ -47,11 +47,16 @@ onderdeel waar de wereld zich later mee onderscheidt van een generieke voxel-dem
 
 ## Buiten scope
 
-- Weer en seizoenen (wel voorbereid in de behoeftes, niet gebouwd).
+- Weer en seizoenen als *zichtbaar* effect: het model bestaat (`game/weather.ts`,
+  regen, kou, seizoenen) en de HUD toont het, maar er zijn nog geen deeltjes of
+  natte oppervlakken. Zie epic #5.
 - Mensen als NPC's; de natuur is dierlijk.
 - Tekst- en voicechat (later, opt-in, volgens de constitution).
-- Echte P2P over het internet (WebRTC + STUN/signalering) — de kernel is er
-  klaar voor, de adapter nog niet.
+- ~~Echte P2P over het internet~~ — **inmiddels gebouwd** als issue #8:
+  `net/webrtc.ts` doet de handshake zonder signaleringsserver (één plakbare code
+  per kant, de spelers dragen hem zelf over), `web/webrtc-rtc.ts` is de echte
+  `RTCPeerConnection`. Zonder STUN/TURN, dus het werkt op hetzelfde netwerk en
+  over NAT heen alleen als de router meewerkt.
 
 ## Per functie: Samen spelen
 
@@ -69,7 +74,7 @@ volledige staat. Zonder die volgorde mist een late joiner terrein-edits.
 
 ## Acceptatie
 
-- `npm run check` en `npm run test` groen (27 testbestanden).
+- `npm run check` en `npm run test` groen (37 testbestanden, alle mappen).
 - In de browser nagespeeld met `scripts/browser-check.mjs`: solo (lopen,
   springen, terraformen, HUD, behoeftes die leeglopen) en Samen spelen met
   host + gast in twee tabs, inclusief het bewijs dat de invoer van de gast het
@@ -80,6 +85,8 @@ volledige staat. Zonder die volgorde mist een late joiner terrein-edits.
   en ziet daarna elke edit aankomen.
 - Een speler overleeft een minuut wandelen en bezwijkt wel als hij niets drinkt.
 - De dieren blijven na tien seconden host en gast identiek.
+- Alle negen werkitems zijn klaar; de vier dingen die pas het naspelen in de
+  browser vond, staan hieronder en zijn gefixt.
 
 ## Werkitems
 

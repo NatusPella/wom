@@ -83,9 +83,9 @@
     .error { color: #a11; font-size: 13px; }
     #p2p textarea { width: 100%; box-sizing: border-box; font-family: ui-monospace, monospace;
                     font-size: 11px; word-break: break-all; }
-    #consent { border: 0; border-radius: 10px; max-width: 420px; padding: 18px 20px;
-               box-shadow: 0 12px 40px rgba(0,0,0,.35); }
-    #consent::backdrop { background: rgba(0,0,0,.55); }
+    #consent, #net-consent { border: 0; border-radius: 10px; max-width: 480px;
+               padding: 18px 20px; box-shadow: 0 12px 40px rgba(0,0,0,.35); }
+    #consent::backdrop, #net-consent::backdrop { background: rgba(0,0,0,.55); }
 
     #hint { position: fixed; left: 12px; top: 12px; color: #123; background: rgba(255,255,255,.8);
             padding: 6px 10px; border-radius: 6px; max-width: 46ch; }
@@ -153,8 +153,13 @@
       <details id="p2p">
         <summary>Over het netwerk spelen (P2P)</summary>
         <p class="hint-small">
-          Dit gaat rechtstreeks tussen twee browsers, zonder server. Jullie wisselen
-          twee codes uit via chat of mail: eerst de uitnodiging, dan het antwoord.
+          Het spel zelf gaat rechtstreeks en versleuteld tussen jullie twee
+          browsers; er is geen spel-server. Om elkaar op het internet te vinden,
+          vragen we je openbare adres op bij <strong>stun.l.google.com</strong> en
+          <strong>stun1.l.google.com</strong>. Daar is geen account voor nodig en
+          er wordt niets opgeslagen. Jullie wisselen twee codes uit via chat of
+          mail: eerst de uitnodiging, dan het antwoord. Wil je niets naar buiten
+          sturen, speel dan lokaal met twee tabbladen.
         </p>
         <div class="row">
           <button id="p2p-host">Ik ben host</button>
@@ -195,6 +200,18 @@
   <!-- Consent for an incoming peer. A real dialog element, because it must block:
        nobody should end up in a shared world because they did not see the
        question. -->
+  <!-- Consent for the outbound part: a peer connection asks a public STUN
+       server for the player's address. Shown before the connection exists, so a
+       refusal really means nothing was contacted. -->
+  <dialog id="net-consent">
+    <h2>Naar buiten om te verbinden</h2>
+    <p id="net-consent-text"></p>
+    <div class="row inline">
+      <button id="net-consent-yes" class="primary">Akkoord, verbind</button>
+      <button id="net-consent-no">Liever niet</button>
+    </div>
+  </dialog>
+
   <dialog id="consent">
     <h2>Iemand wil meedoen</h2>
     <p>Er komt een verzoek binnen voor kamer <strong id="consent-room"></strong>.</p>
