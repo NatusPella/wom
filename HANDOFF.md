@@ -11,7 +11,9 @@
   handshake), `session` (host/gast, slots 0..15, rebind), `interp`, `klok`.
   Puur (geen THREE/DOM/klok) en getest.
 - **Engine-runtime** (`engine/`, epic #3): `loop`, `engine`, `spatial`, `input`,
-  `save`, `quality`, `devflags`, `a11y`, `audio`. Puur en getest.
+  `save`, `quality`, `devflags`, `a11y`, `audio`, `worker/mesh-offload`. Puur en
+  getest, en `engine/agnostic_test.ts` houdt dat zo: de engine mag alleen
+  `contracts/` en zichzelf importeren, en raakt geen DOM, opslag of `three`.
 - **Geluid** (`engine/audio.ts` + `game/cues.ts` + `web/audio-web.ts`): de mixer
   is puur (geluid als data, stemmenbudget, afstandsdemping en stereo-panning op
   de luisteraar), de adapter is de enige plek met een `AudioContext`, en de cues
@@ -70,7 +72,7 @@ beloftes zijn nog niet ingelost. Die staan als losse issues op het board:
 
 | issue | wat er mist |
 |---|---|
-| ~~#5~~ | **Klaar.** Terrein-mesh wordt in een echte `Worker` gebouwd (`engine/worker/`), met `?noworker` als fallback en latest-wins zodat een oude mesh een nieuwe nooit overschrijft. |
+| ~~#5~~ | **Klaar.** Terrein-mesh wordt in een echte `Worker` gebouwd, met `?noworker` als fallback en latest-wins zodat een oude mesh een nieuwe nooit overschrijft. De *framing* (id, ok, transferables, latest-wins) zit in `engine/worker/mesh-offload.ts`; het *meshen* zelf in `game/terrain-mesh.ts`, want de engine mag de wereld niet kennen. |
 | ~~#6~~ | **Klaar.** Gamepad en touch voeren dezelfde `InputState` als het toetsenbord (`web/input-sources.ts`), herbinden staat in het menu en overleeft een herlaad. |
 | ~~#7~~ | **Klaar.** Save met versie + migraties, dev-tools (`?dev`, `?perf`) en a11y zijn aangesloten en in de browser gecontroleerd. |
 | ~~#9~~ | **Klaar.** Audio: `engine/audio.ts` (pure mixer, geluid als data, afstand + stereo) met `web/audio-web.ts` als enige WebAudio-plek. Cues komen uit `game/cues.ts`, dat twee sim-toestanden vergelijkt — de sim stuurt nog steeds geen events. Volume en dempen staan in het menu, `M` dempt, en beide overleven een herlaad. |
@@ -85,7 +87,7 @@ Daarna is het inhoud, geen fundament:
 ## Lessen die geld kosten om opnieuw te leren
 
 - **Een test die nooit draait is geen test.** `scripts/test-all.mjs` liep alleen
-  de bovenste laag van elke map langs, dus een test in `engine/worker/` werd
+  de bovenste laag van elke map langs, dus een test in een submap werd
   stil overgeslagen. Nu recursief.
 - **Een wachttijd op framenummers is geenhaal.** De gast-check wachtte op 30
   frames; op een drukke machine met software-WebGL haalt de gast er 19 en faalt
@@ -106,7 +108,10 @@ Daarna is het inhoud, geen fundament:
 
 ## Checks voor je begint
 
-`npm run check` + `npm run test` moeten groen zijn (35 testbestanden), en
+`npm run check` + `npm run test` moeten groen zijn (36 testbestanden), en
 `node scripts/browser-check.mjs` hoort te eindigen met "ALLE BROWSERCONTROLES OK"
-(68 controles). Draai die controle met een schone `/tmp`: achtergebleven
-`/tmp/wom-chrome-*`-profielen laten Chromium soms niet meer starten.
+(68 controles). Draai die controle met een schone `/tmp` en zonder andere
+Chromium: achtergebleven `/tmp/wom-chrome-*`-profielen en een bezette
+poort 9333 laten de controle "Chromium startte niet" melden, wat op een codefout
+lijkt maar het niet is. De controle gebruikt bewust `127.0.0.1` en niet
+`localhost` (zie `scripts/browser-check.mjs`).

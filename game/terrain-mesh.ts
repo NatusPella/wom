@@ -16,8 +16,15 @@
 //
 // Pure: no DOM, no worker construction at import time.
 
-import { CELL_SIZE, TERRAIN_CELLS, TERRAIN_SAMPLES, buildTerrainGeometry } from '../../game/terrain-data.ts';
-import type { GeometryData } from '../../contracts/world-provider.ts';
+import { CELL_SIZE, TERRAIN_CELLS, TERRAIN_SAMPLES, buildTerrainGeometry } from './terrain-data.ts';
+import type { GeometryData } from '../contracts/world-provider.ts';
+import {
+  inlineOffloader,
+  workerOffloader,
+  type GeometryOffloader,
+} from '../engine/worker/mesh-offload.ts';
+
+export { LatestWins } from '../engine/worker/mesh-offload.ts';
 
 /** What the caller sends. A plain object: structured-cloneable by design. */
 export interface TerrainRequest {
@@ -103,15 +110,25 @@ export const TERRAIN_MESH_INFO = {
 } as const;
 
 /**
- * A mesh builder that may be asynchronous. `build` resolves to geometry plus the
- * heights it was built from, so the caller can tell what it is holding.
+ * The terrain's own seam over the engine's generic offloader: the caller gets the
+ * heights back with the geometry, so `world-game` can tell which height map a
+ * mesh belongs to without knowing anything about worker framing.
  */
 export interface TerrainMesher {
-  /** Start a build. */
   build(request: TerrainRequest): Promise<{ geometry: GeometryData; heights: Float32Array }>;
-  /** True when the work happens off the main thread. */
   readonly offloaded: boolean;
   dispose(): void;
+}
+
+function wrap(inner: GeometryOffloader<TerrainRequest, TerrainResponse>): TerrainMesher {
+  return {
+    get offloaded() { return inner.offloaded; },
+    async build(request: TerrainRequest) {
+      const result = await inner.build(request);
+      return { geometry: result.geometry, heights: result.data.heights };
+    },
+    dispose: () => inner.dispose(),
+  };
 }
 
 /**
@@ -122,89 +139,13 @@ export interface TerrainMesher {
  * be able to fall back to.
  */
 export function inlineMesher(): TerrainMesher {
-  return {
-    offloaded: false,
-    build(request: TerrainRequest) {
-      const response = meshFromHeights(request);
-      return Promise.resolve({ geometry: toGeometry(response), heights: response.heights });
-    },
-    dispose() {},
-  };
+  return wrap(inlineOffloader(meshFromHeights, toGeometry));
 }
 
 /**
- * Latest-wins bookkeeping: while a build is running the player may edit the
- * terrain several more times (holding R), and only the newest height map is
- * worth applying. Without this, an older result could land after a newer one and
- * the ground would jump back.
- */
-export class LatestWins {
-  private generation = 0;
-
-  /** Claim a generation for a new request. */
-  next(): number {
-    return ++this.generation;
-  }
-
-  /** Is this result still the newest one? */
-  isCurrent(gen: number): boolean {
-    return gen === this.generation;
-  }
-}
-
-/**
- * The real off-thread mesher.
- *
- * `createWorker` is injected rather than constructed here so this file stays
- * importable in Node (there is no `Worker` global there) and so the browser check
- * can pass a stub. The caller in web/ does `new Worker(new URL(...))`.
- *
- * Requests are served one at a time: a build takes a few milliseconds and
- * queueing five of them while a player holds R would only add latency to the one
- * that matters.
+ * The real off-thread mesher. The framing lives in the engine; only the meshing
+ * function is ours, which is what keeps the engine free of terrain knowledge.
  */
 export function workerMesher(createWorker: () => Worker): TerrainMesher {
-  const worker = createWorker();
-  let nextId = 1;
-  const pending = new Map<number, { resolve: (r: { geometry: GeometryData; heights: Float32Array }) => void; reject: (e: Error) => void }>();
-  let disposed = false;
-
-  worker.onmessage = (event: MessageEvent) => {
-    const data = event.data as { id: number; ok: boolean; response?: TerrainResponse; error?: string };
-    const entry = pending.get(data.id);
-    if (!entry) return;
-    pending.delete(data.id);
-    if (data.ok && data.response) {
-      entry.resolve({ geometry: toGeometry(data.response), heights: data.response.heights });
-    } else {
-      entry.reject(new Error(data.error ?? 'onbekende worker-fout'));
-    }
-  };
-  worker.onerror = (event) => {
-    const error = new Error(`terrein-worker viel uit: ${event.message ?? 'onbekend'}`);
-    for (const entry of pending.values()) entry.reject(error);
-    pending.clear();
-  };
-
-  return {
-    offloaded: true,
-    build(request: TerrainRequest) {
-      if (disposed) return Promise.reject(new Error('deze mesher is opgeruimd'));
-      const id = nextId++;
-      return new Promise((resolve, reject) => {
-        pending.set(id, { resolve, reject });
-        // The heights array is copied rather than transferred: the caller keeps
-        // its own copy as the "what did I ask for" reference.
-        const payload: TerrainRequest & { id: number } = { id, heights: request.heights.slice(), seed: request.seed };
-        worker.postMessage(payload);
-      });
-    },
-    dispose() {
-      if (disposed) return;
-      disposed = true;
-      for (const entry of pending.values()) entry.reject(new Error('mesher opgeruimd'));
-      pending.clear();
-      worker.terminate();
-    },
-  };
+  return wrap(workerOffloader<TerrainRequest, TerrainResponse>({ createWorker, toGeometry }));
 }

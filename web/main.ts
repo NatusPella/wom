@@ -18,7 +18,7 @@ import { ChannelTransport, HANDSHAKE_TIMEOUT_MS, MIN_ROOM_LENGTH, hostFromOffer,
 import type { RtcPeer } from '../net/webrtc.ts';
 import type { Transport } from '../contracts/transport.ts';
 import { createRtcPeer, describeRtcError, webrtcSupported } from './webrtc-rtc.ts';
-import { workerMesher, type TerrainMesher } from '../engine/worker/terrain-mesh.ts';
+import { workerMesher, type TerrainMesher } from '../game/terrain-mesh.ts';
 import {
   TOUCH_BUTTONS, applyStick, loadBindings, pollGamepad, rebindKey, releaseTouch, saveBindings,
   stickVector,
@@ -789,7 +789,7 @@ function terrainMesher(): TerrainMesher | null {
   if (hasFlag('noworker', location.search)) return null;
   if (typeof Worker !== 'function') return null;
   try {
-    return workerMesher(() => new Worker(new URL('../engine/worker/terrain-mesh.worker.js', import.meta.url), { type: 'module' }));
+    return workerMesher(() => new Worker(new URL('../game/terrain-mesh.worker.js', import.meta.url), { type: 'module' }));
   } catch (error) {
     // Some browsers refuse module workers; the game must still run.
     console.warn('geen worker voor het terrein, ik mesh op de hoofdthread', error);

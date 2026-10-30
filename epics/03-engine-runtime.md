@@ -39,6 +39,8 @@ eerste implementatie van die runtime.
 - **spatial grid** — een lichte spatial/collision-primitive die de game kan
   hergebruiken.
 - **workers** — offload van geometry (meshing) en sim naar workers waar nuttig.
+  De framing (`engine/worker/mesh-offload.ts`: id, ok, transferables,
+  latest-wins) is wereld-agnostisch; de mesh-functie zelf hoort bij de wereld.
 - **a11y** — toegankelijkheidsvoorzieningen in de runtime.
 - **dev-tools** — overlay/debug-hulpmiddelen.
 - De `WorldProvider`-plugin: de runtime draait tegen de interface, niet tegen een

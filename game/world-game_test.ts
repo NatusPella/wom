@@ -3,7 +3,7 @@
 import { GameWorld } from './world-game.ts';
 import { FIXED_DT, Input, STEP_HZ, TerrainSim, encodeInput } from './sim.ts';
 import { WORLD_SIZE } from './terrain-data.ts';
-import { workerMesher, type TerrainRequest, meshFromHeights, toGeometry } from '../engine/worker/terrain-mesh.ts';
+import { workerMesher, type TerrainRequest, meshFromHeights, toGeometry } from './terrain-mesh.ts';
 
 let failures = 0;
 function check(cond: boolean, msg: string) {
@@ -237,13 +237,15 @@ function check(cond: boolean, msg: string) {
 // The worker mesher talks the protocol the worker really speaks: it posts a
 // request and resolves on the reply that carries the same id.
 {
-  const sent: Array<{ id: number; heights: Float32Array; seed: number }> = [];
+  // The wire format is the engine's: an id next to a `request` payload, so the
+  // framing stays generic and only the payload is the terrain's.
+  const sent: Array<{ id: number; request: TerrainRequest }> = [];
   const fakeWorker = {
     onmessage: null as null | ((event: MessageEvent) => void),
     onerror: null as null | ((event: ErrorEvent) => void),
-    postMessage(msg: { id: number; heights: Float32Array; seed: number }) {
+    postMessage(msg: { id: number; request: TerrainRequest }) {
       sent.push(msg);
-      const response = meshFromHeights({ heights: msg.heights, seed: msg.seed });
+      const response = meshFromHeights(msg.request);
       setTimeout(() => this.onmessage?.({ data: { id: msg.id, ok: true, response } } as MessageEvent), 1);
     },
     terminate() { (this as any).terminated = true; },

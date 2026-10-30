@@ -16,7 +16,11 @@
 import { spawn } from 'node:child_process';
 import { setTimeout as sleep } from 'node:timers/promises';
 
-const BASE = process.env.WOM_URL ?? 'http://localhost:8123/';
+// 127.0.0.1 rather than localhost: on a machine where localhost resolves to ::1
+// first, the static server (bound to IPv4) accepts the connection and never
+// answers, so every fetch hangs instead of failing. That looked like a broken
+// game the first time it happened.
+const BASE = process.env.WOM_URL ?? 'http://127.0.0.1:8123/';
 
 /** Distance between two JSON snapshots of a player, in metres. */
 function beforeAfter(a, b) {

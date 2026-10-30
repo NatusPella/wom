@@ -17,7 +17,7 @@ import type {
   WorldProvider,
 } from '../contracts/world-provider.ts';
 import type { AnimalState, BushState, PlayerState } from './state.ts';
-import { LatestWins, type TerrainMesher } from '../engine/worker/terrain-mesh.ts';
+import { LatestWins, type TerrainMesher } from './terrain-mesh.ts';
 import type { TerrainSim } from './sim.ts';
 import { InterpolatedView, type ViewAnimal, type ViewBush, type ViewPlayer } from './interp-view.ts';
 import {

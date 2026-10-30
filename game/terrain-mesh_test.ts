@@ -2,9 +2,9 @@
 // tests prove the two paths (worker and inline) produce the same mesh, and that a
 // burst of edits cannot let an old mesh win.
 //
-// Run: node engine/worker/terrain-mesh_test.ts
+// Run: node game/terrain-mesh_test.ts
 
-import { Heightmap, TERRAIN_SAMPLES, buildTerrainGeometry } from '../../game/terrain-data.ts';
+import { Heightmap, TERRAIN_SAMPLES, buildTerrainGeometry } from './terrain-data.ts';
 import { inlineMesher, meshFromHeights, toGeometry, LatestWins } from './terrain-mesh.ts';
 
 let failures = 0;
