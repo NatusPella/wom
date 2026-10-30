@@ -68,6 +68,19 @@ of bessen eten, R/F grond omhoog/omlaag.
 - **Besluit over de grens runtime vs wereld**:
   `.specs-fire/standards/adr/0001-de-naad-runtime-vs-wereld.md`.
 - **Besluit over delta-snapshots**: `.specs-fire/standards/adr/0002-snapshots-als-delta.md`.
+- **Besluit over `ensurePlayer`**: `.specs-fire/standards/adr/0004-ensure-player-in-de-naad.md`.
 - **De game**: `epics/04-de-game.md` (survival + utility-AI-natuur).
 - **Uitvoerbare contracten**: `contracts/` (TypeScript; `npm run check` = `tsc --noEmit`).
 - **Epics**: `epics/` — één GitHub-issue-body per epic.
+- **Planning en wat er nog open is**: `HANDOFF.md`.
+
+## Spelen en naspelen
+
+```bash
+node scripts/serve.mjs            # http://localhost:8123
+node scripts/browser-check.mjs    # speelt het spel echt na in Chromium
+```
+
+De browsercontrole is de enige die "het werkt" mag zeggen: ze kiest het menu,
+loopt, springt, terraformt, leest de HUD, en draait daarna host + gast in twee
+tabs om te bewijzen dat de invoer van de gast het lichaam op de host beweegt.

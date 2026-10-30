@@ -56,8 +56,9 @@ De naad is bepalend: de sim en de net-kernel zijn **puur**.
 - **Glue**: DOM/THREE/klok hoort in de render- en net-laag, niet in de sim.
 
 Concreet uit de contracten: `Sim` is headless (`applyInput`, `step`, `snapshot`,
-`serialize`, `deserialize`, een `seed` die `deserialize` herstelt) en mag niets
-aanraken wat niet deterministisch is. Alles wat niet deterministisch is, hoort
+`serialize`, `deserialize`, optioneel `applySnapshot` en `ensurePlayer`, en een
+`seed` die `deserialize` herstelt) en mag niets aanraken wat niet deterministisch
+is. Alles wat niet deterministisch is, hoort
 in de render- of net-laag.
 
 ## Determinisme

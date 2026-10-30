@@ -34,8 +34,9 @@ Afhankelijkheid loopt maar één kant op: de game hangt af van `engine` en `net`
 2. **`Sim`** (`net` definieert, game implementeert) — de deterministische
    wereld als bytes: `applyInput(slot, bytes)`, `step`, `snapshot` (delta,
    best-effort), `serialize`/`deserialize` (volledige toestand: save én
-   resync/join). Headless, geen DOM/THREE/klok. Eén sim, drie modi (zie
-   onder).
+   resync/join), en optioneel `applySnapshot` (gast past een delta toe, ADR
+   0002) en `ensurePlayer` (de kernel meldt een aangenomen gast, ADR 0004).
+   Headless, geen DOM/THREE/klok. Eén sim, drie modi (zie onder).
 
 3. **`WorldProvider`** (`engine` definieert, game implementeert) — de wereld
    als renderbare bron: `load`, `update` (streamen), `renderables`,

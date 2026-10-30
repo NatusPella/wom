@@ -55,12 +55,36 @@ hellingen). De oude alternatieven (`game/voxel.ts`, `game/world-voxel.ts`,
 
 ## Open
 
-- **Weer en seizoenen**: gedaan (`game/weather.ts`, puur uit seed + tick).
+Epics #1 (naad), #2 (net-kernel) en #4 (de game) zijn klaar en hun
+acceptatiecriteria zijn gehaald. **Epic #3 (engine-runtime) is dat niet**: vier
+beloftes zijn nog niet ingelost. Die staan als losse issues op het board:
+
+| issue | wat er mist |
+|---|---|
+| #5 | Geometry-offload naar een worker. `?noworker` bestaat als flag, maar er is nergens een `Worker`; de mesh-opbouw draait synchroon in de renderlus. |
+| #6 | Gamepad + touch als invoerbronnen, en herbinden in het menu. `InputState` is puur en herbindbaar, maar de web-laag luistert direct naar toetsenbord/muis. |
+| #7 | `engine/save.ts`, `devflags.ts` en `a11y.ts` zijn getest maar **nergens aangesloten**; `web/main.ts` schrijft een eigen save zonder versie of migratiepad. |
+| #8 | WebRTC-transport + signalering. Nu speel je samen tussen twee tabs via `BroadcastChannel`; dat is lokaal, niet over het netwerk. |
+
+Daarna is het inhoud, geen fundament:
+
 - **Zichtbare weer-effecten**: regen/deeltjes en kou zijn nu alleen HUD + tint.
-- **Echte P2P**: de kernel en het protocol zijn klaar; de WebRTC-adapter met
-  STUN/signalering (en de toestemmingsmelding) ontbreekt nog.
 - **Terrein-look** verder afstemmen (vlakgrootte, helling, kleuren).
 - **Inhoud**: meer soorten, gereedschap, bouwen.
+
+## Lessen die geld kosten om opnieuw te leren
+
+- **Een groene suite bewijst geen speelbaar spel.** Alle 25 tests waren groen
+  terwijl een sprong 84 m hoog was, het menu onbereikbaar was en een gast geen
+  lichaam had. Speel het na in een browser voor je een epic afvinkt.
+- **"De host tikt door" is een te zwakke check.** Die bleef groen terwijl er
+  geen enkele invoer aankwam. Toets het effect, niet de activiteit.
+- **`requestAnimationFrame` bevriest in een achtergrondtab.** Elke host die
+  daarop leunt, legt de kamer stil zodra hij van tab wisselt. `web/main.ts` heeft
+  daarom een watchdog naast de rAF-lus.
+- **Een nieuwe methode op de naad hoort een ADR.** `ensurePlayer` raakte
+  `contracts/sim.ts`; zonder ADR 0004 wijkt de spec af van de code en vervalt
+  epic #1's eis dat ze hetzelfde zeggen.
 
 ## Checks voor je begint
 
