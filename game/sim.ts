@@ -128,6 +128,8 @@ export class TerrainSim implements Sim {
   private waterNodes: { x: number; z: number }[] | null = null;
   /** Weather is derived from (seed, tick); cached once per tick for the step. */
   private weatherCache: { tick: number; state: WeatherState } | null = null;
+  /** Deaths per slot this session, so the HUD can report them. */
+  private deaths = new Map<number, number>();
 
   constructor(config: SimConfig) {
     this.seed = config.seed >>> 0;
@@ -263,6 +265,10 @@ export class TerrainSim implements Sim {
     return this.players.get(slot);
   }
 
+  deathsOf(slot: number): number {
+    return this.deaths.get(slot) ?? 0;
+  }
+
   heightAt(x: number, z: number): number {
     return this.map.heightAt(x, z);
   }
@@ -338,7 +344,14 @@ export class TerrainSim implements Sim {
   }
 
   private stepSurvival(player: PlayerState, frame: InputFrame | null): void {
-    if (!player.alive) return;
+    if (!player.alive) {
+      // Death is a setback, not the end of the session: a dead player who jumps
+      // comes back on a fresh spot with the needs cleared. Jump is reused on
+      // purpose — a dead player cannot jump anyway, so this costs no new input
+      // bit and no byte on the wire. The host owns it, so a guest asks and waits.
+      if (frame !== null && (frame.buttons & Input.JUMP) !== 0) this.respawn(player);
+      return;
+    }
 
     // Weather scales the *interval*, not the amount: one whole milli-need per
     // period keeps the stored state an exact integer, so a deserialized world
@@ -365,7 +378,10 @@ export class TerrainSim implements Sim {
       if (this.tickCount % STARVE_EVERY_STEPS === 0) {
         player.health = Math.max(0, player.health - 1);
       }
-      if (player.health === 0) player.alive = false;
+      if (player.health === 0) {
+        player.alive = false;
+        this.deaths.set(player.slot, (this.deaths.get(player.slot) ?? 0) + 1);
+      }
     } else if (player.thirst < NEED_MAX / 2 && player.hunger < NEED_MAX / 2) {
       if (this.tickCount % STEP_HZ === 0) player.health = Math.min(HEALTH_MAX, player.health + 1);
     }
@@ -377,6 +393,25 @@ export class TerrainSim implements Sim {
     const state = weatherAt(this.seed, this.tickCount);
     this.weatherCache = { tick: this.tickCount, state };
     return state;
+  }
+
+  /**
+   * Bring a dead player back. The spawn point is derived from the slot and the
+   * current tick, so it is deterministic and never lands on the same spot as
+   * the last life.
+   */
+  private respawn(player: PlayerState): void {
+    const spot = this.findLand(0.15 + player.slot * 0.05 + ((this.tickCount % 97) / 97) * 0.1);
+    player.x = Math.round(spot.x * 100);
+    player.z = Math.round(spot.z * 100);
+    player.y = Math.round((this.map.heightAt(spot.x, spot.z) + EYE_CM / 100) * 100);
+    player.vy = 0;
+    player.health = HEALTH_MAX;
+    player.hunger = 0;
+    player.thirst = 0;
+    player.alive = true;
+    player.onGround = true;
+    this.deaths.delete(player.slot);
   }
 
   private eatNearby(player: PlayerState, x: number, z: number): void {

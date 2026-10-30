@@ -13,6 +13,7 @@
     #hud { position: fixed; left: 12px; bottom: 12px; display: grid; gap: 4px; width: 208px; }
     #weather { font: 12px/1.3 system-ui, sans-serif; color: #e8eef5; text-shadow: 0 1px 3px #000a; letter-spacing: .02em; }
     #weather.koud { color: #9fd0ff; }
+    #deaths { font: 12px/1.3 system-ui, sans-serif; color: #ffb4a8; text-shadow: 0 1px 3px #000a; min-height: 1em; }
     .bar { position: relative; height: 18px; border-radius: 4px; background: rgba(0,0,0,.35);
            box-shadow: inset 0 0 0 1px rgba(255,255,255,.25); overflow: hidden; }
     .fill { position: absolute; inset: 0 auto 0 0; width: 100%; transition: width .2s linear; }
@@ -64,6 +65,7 @@
     <div class="bar"><div class="fill" id="hunger-fill"></div><div class="label"><span>Honger</span><span id="hunger">0%</span></div></div>
     <div class="bar"><div class="fill" id="thirst-fill"></div><div class="label"><span>Dorst</span><span id="thirst">0%</span></div></div>
     <div id="weather">lente · helder · 20°</div>
+    <div id="deaths"></div>
   </div>
 
   <div id="menu">

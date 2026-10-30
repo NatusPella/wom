@@ -30,6 +30,7 @@ const hudHunger = document.getElementById('hunger') as HTMLElement;
 const hudThirst = document.getElementById('thirst') as HTMLElement;
 const hudStatus = document.getElementById('status') as HTMLElement;
 const hudWeather = document.getElementById('weather') as HTMLElement;
+const hudDeaths = document.getElementById('deaths') as HTMLElement;
 const menu = document.getElementById('menu') as HTMLElement;
 const roomInput = document.getElementById('room') as HTMLInputElement;
 const errorBox = document.getElementById('error') as HTMLElement;
@@ -204,6 +205,7 @@ async function start(): Promise<void> {
     hudWeather.classList.toggle('koud', seasonNight);
   }
 
+  let lastDeaths = 0;
   let lastHud = '';
   function updateHud(player: { health: number; hunger: number; thirst: number; alive: boolean } | undefined): void {
     if (!player) return;
@@ -218,7 +220,12 @@ async function start(): Promise<void> {
     hudHealth.textContent = `${player.health}`;
     hudHunger.textContent = `${hungerPct}%`;
     hudThirst.textContent = `${thirstPct}%`;
-    if (!player.alive) hudStatus.textContent = 'Je bent bezweken. Herlaad de pagina om opnieuw te beginnen.';
+    if (!player.alive) hudStatus.textContent = 'Je bent bezweken — druk op spatie om opnieuw te beginnen.';
+    const deaths = sim.deathsOf(localSlot);
+    if (deaths !== lastDeaths) {
+      lastDeaths = deaths;
+      hudDeaths.textContent = deaths === 0 ? '' : `Bezweken: ${deaths}×`;
+    }
   }
 
   // Autosave every 10 s (solo/host only: a guest's world belongs to the host).
