@@ -3,7 +3,15 @@
 > Voor de volgende agent/sessie. Lees ook `AGENTS.md` (constitution) en
 > `.specs-fire/standards/system-architecture.md` (de naad).
 
-## Wat er staat (alles op `main`, gepusht)
+## Wat er staat
+
+> **Let op de basis.** `main` is nog de fundering (PR #10 brengt de game). De
+> game, de netwerk-laag en epic #13 staan op `epic-4-de-game`; deze tak
+> (`w13-kou-menu-kwaliteit`) is 9 commits daarboven en staat als PR #21 klaar om
+> in `epic-4-de-game` te landen. Wie hierna verder werkt: vertak van
+> `epic-4-de-game`, niet van `main`, anders bouw je op een wereld zonder spel.
+
+Alles hieronder is gepusht en getest.
 
 - **Fundering**: naad-contracten (`contracts/`), specs (`.specs-fire/standards/`),
   ADR 0001 + 0002, `AGENTS.md`, `README.md`.
@@ -126,6 +134,10 @@ Wat overblijft is inhoud, geen fundament:
 
 - **Terrein-look** verder afstemmen (vlakgrootte, helling, kleuren).
 - **Inhoud**: meer soorten, gereedschap, bouwen.
+- **Weer voelen in de besturing**: natte grond en kou zijn er, maar gladheid,
+  natte kleren of een vuur om bij te drogen nog niet. Dat is de logische volgende
+  stap binnen "weer dat je voelt"; het raakt de sim, dus het krijgt een
+  determinisme-test en een regel over Samen spelen.
 
 ### Weer dat je voelt (epic #13)
 
@@ -154,6 +166,25 @@ Schaduwen staan alleen aan op een echte GPU: `render-three.ts` leest de
 renderer-naam en laat `shadowMap` uit op SwiftShader/llvmpipe, want daar kost een
 schaduwmap meer dan hij oplevert. Dat is geen kwaliteitsknop voor de speler maar
 een noodrem, en de browsercontrole draait dus zonder schaduwen.
+
+**Samen spelen.** De regel die AGENTS.md eist, als test in
+`game/weather-multiplayer_test.ts`: hemel, zon en seizoen zijn van de wereld en
+worden per client uit `(seed, tick)` afgeleid, dus een gast ziet exact hetzelfde
+zonder dat er iets over de lijn gaat (240 stappen lang bit-identiek, en een
+andere seed geeft een andere hemel). Natte grond is presentatie met een eigen
+klok: een gast die later binnenkomt begint droog en ziet de bui boven zich. Dat
+mag verschillen en wordt dus niet vergeleken. In de browser vergelijkt
+`browser-check.mjs` host en gast in twee tabs, en wacht tot hun klokken binnen 3
+ticks liggen - anders meet je het verschil in tick en niet het weer.
+
+Drie fouten die hier duur waren, staan in de commits en in PR #21:
+
+- `lightDirection` klemde y en normaliseerde daarna, dus y zakte onder zijn eigen
+  bodem en de renderer klemde nog eens. De hoogte wordt nu direct gezet.
+- `setSky` bewaarde het object van de caller; `setWetness` schreef er later in.
+  Kopiëren, niet aliassen, over een ruggrens.
+- De zonscontrole was een tautologie (`y >= 0.08` is sinds de klem altijd waar).
+  Nu matcht hij de live richting tegen de pure functie.
 
 ## Lessen die geld kosten om opnieuw te leren
 
