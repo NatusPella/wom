@@ -10,6 +10,7 @@
 import * as THREE from 'three';
 import type { GeometryData, Renderable, V3 } from '../contracts/world-provider.ts';
 import { Precipitation, type PrecipitationKind } from './precipitation.ts';
+import { groundLook } from './wet-ground.ts';
 
 /** A plain RGB triple (0..1), as the game palette hands them out. */
 export type Rgb = [number, number, number];
@@ -40,6 +41,8 @@ export interface RenderBackend {
    * quality knob, not a change in the world.
    */
   setParticleScale(scale: number): void;
+  /** How wet the ground is, 0 (dry) .. 1 (soaked); see #16. */
+  setWetness(wetness: number): void;
 }
 
 /**
@@ -53,17 +56,23 @@ export interface SkyState {
   light: number;
   /** 0 (clear) .. 1 (storm). */
   gloom: number;
-  /** True while it rains or storms: darkens the ground and keeps it dark. */
-  wet: boolean;
+  /** 0 (dry) .. 1 (soaked). The ground darkens and gets a highlight with it. */
+  wetness: number;
   /** What is falling. Presentation only; the sim does not know this exists. */
   precipitation: PrecipitationKind;
   /** 0..1, how hard it falls. Scales the number of particles drawn. */
   intensity: number;
+  /**
+   * Background colour of this moment, weather included, as [r, g, b] in 0..1.
+   * The world computes it from `(seed, tick)`; the renderer only copies it, so
+   * it never has to know what a season or a rain cloud is (ADR 0005).
+   */
+  sky: Rgb;
+  /** Unit vector towards the sun; the world derives it from the hour. */
+  sunDirection: V3;
+  /** Colour of the sunlight at this hour, [r, g, b] in 0..1. */
+  sunColour: Rgb;
 }
-
-const SKY_CLEAR = new THREE.Color(0x87b6d9);
-const SKY_NIGHT = new THREE.Color(0x101a2b);
-const SKY_GLOOM = new THREE.Color(0x6d7c8c);
 
 /** A mesh plus the bookkeeping needed to spot changed geometry. */
 interface MeshEntry {
@@ -82,16 +91,28 @@ const SKY_COLOR = 0x9ed8ff;
  * Material palette. Small on purpose: the world only hands out keys, the engine
  * decides what they look like. Unknown keys fall back to a neutral grey so a new
  * world never renders invisible.
+ *
+ * Terrain is Phong rather than Lambert so wetness can do something: shininess 0
+ * and a black specular are pixel-identical to Lambert, so a dry world looks
+ * exactly as it did before (#16).
  */
 function createMaterial(key: string, vertexColors: boolean, palette: Record<string, Rgb>): THREE.Material {
   if (vertexColors && key === 'terrain') {
     // Painted ground: the world ships per-vertex colours, so the base stays
     // white. flatShading makes every heightmap cell read as a flat plane (RCT).
-    return new THREE.MeshLambertMaterial({ color: 0xffffff, vertexColors: true, flatShading: true });
+    return new THREE.MeshPhongMaterial({
+      color: 0xffffff,
+      vertexColors: true,
+      flatShading: true,
+      shininess: 0,
+      specular: 0x000000,
+    });
   }
   switch (key) {
     case 'terrain':
-      return new THREE.MeshLambertMaterial({ color: 0x5c8a3a, flatShading: true });
+      return new THREE.MeshPhongMaterial({
+        color: 0x5c8a3a, flatShading: true, shininess: 0, specular: 0x000000,
+      });
     case 'water':
       return new THREE.MeshLambertMaterial({
         color: 0x2f6f9f,
@@ -152,6 +173,8 @@ export function createRenderBackend(palette: Record<string, Rgb> = {}): RenderBa
   let precipMat: THREE.PointsMaterial | null = null;
   let precipScale = 1;
   let lastPrecipAt = 0;
+  /** Whether the shadow map is on; decided once, from the renderer's GPU name. */
+  let shadowsEnabled = false;
   /**
    * The last sky handed to setSky, kept so a particle-scale change can be applied
    * without waiting for the weather to change. Without it, turning the rain off
@@ -208,6 +231,26 @@ export function createRenderBackend(palette: Record<string, Rgb> = {}): RenderBa
     isoCamera.updateProjectionMatrix();
   }
 
+  /**
+   * Push a wetness value onto the terrain materials. Dry (0) restores shininess
+   * 0 and a black specular, which is exactly what the old Lambert ground looked
+   * like, so a dry world is unchanged rather than almost-changed.
+   */
+  function applyWetness(wetness: number): void {
+    const look = groundLook(wetness);
+    for (const [key, material] of materials) {
+      if (!key.startsWith('terrain')) continue;
+      const phong = material as THREE.MeshPhongMaterial;
+      if (phong.shininess !== undefined) {
+        phong.shininess = look.shininess;
+        phong.specular.setRGB(look.specular[0], look.specular[1], look.specular[2]);
+        // The tint multiplies the (white) base colour; vertex colours carry the
+        // painted ground, so both paths darken together.
+        phong.color.setRGB(look.tint[0], look.tint[1], look.tint[2]);
+      }
+    }
+  }
+
   function applyCamera(pos: V3, yaw: number, pitch: number, fov: number): void {
     isoActive = false;
     if (!camera) {
@@ -228,6 +271,19 @@ export function createRenderBackend(palette: Record<string, Rgb> = {}): RenderBa
     mount(canvas: HTMLCanvasElement): void {
       const webgl = new THREE.WebGLRenderer({ canvas, antialias: true });
       webgl.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+
+      // Shadows are the one weather effect that can halve the framerate, and on
+      // a software rasteriser (headless Chromium, a machine without a driver)
+      // they cost far more than they add. Detect it and stay off there: a client
+      // that cannot keep up is a worse bug than a shadowless morning.
+      const gl = webgl.getContext();
+      const info = gl.getExtension('WEBGL_debug_renderer_info');
+      const gpuName = info ? String(gl.getParameter(info.UNMASKED_RENDERER_WEBGL)) : '';
+      const software = /swiftshader|llvmpipe|software|angle \(google/i.test(gpuName);
+      shadowsEnabled = !software;
+      webgl.shadowMap.enabled = shadowsEnabled;
+      // Cheap and soft enough for flat-shaded terrain; PCFSoft doubles the taps.
+      webgl.shadowMap.type = THREE.PCFShadowMap;
 
       const world = new THREE.Scene();
       world.background = new THREE.Color(SKY_COLOR);
@@ -258,6 +314,22 @@ export function createRenderBackend(palette: Record<string, Rgb> = {}): RenderBa
 
       const sun = new THREE.DirectionalLight(0xffffff, 2.5);
       sun.position.set(60, 100, 40);
+      sun.castShadow = shadowsEnabled;
+      if (shadowsEnabled) {
+        // The world is 96 wide; one map over that whole span would be too coarse
+        // to read. 1024 keeps a shadow of a player visible without a GPU budget
+        // that only a desktop card can pay.
+        sun.shadow.mapSize.set(1024, 1024);
+        const shadowCam = sun.shadow.camera;
+        shadowCam.left = -70;
+        shadowCam.right = 70;
+        shadowCam.top = 70;
+        shadowCam.bottom = -70;
+        shadowCam.near = 1;
+        shadowCam.far = 400;
+        sun.shadow.bias = -0.0015;
+        shadowCam.updateProjectionMatrix();
+      }
       world.add(sun);
       sunLight = sun;
       const ambient = new THREE.AmbientLight(0xffffff, 0.8);
@@ -297,12 +369,27 @@ export function createRenderBackend(palette: Record<string, Rgb> = {}): RenderBa
       // weather is readable from the light alone, without a single texture.
       const brightness = 0.25 + 0.75 * next.light;
       const gloom = 1 - 0.45 * next.gloom;
-      if (sunLight) sunLight.intensity = 2.5 * brightness * gloom;
+      if (sunLight) {
+        sunLight.intensity = 2.5 * brightness * gloom;
+        // The world says where the sun is and what colour it is; the renderer
+        // only places the light (§17). A fixed lamp is why shadows never moved.
+        const d = next.sunDirection;
+        sunLight.position.set(d.x * 120, Math.max(d.y, 0.08) * 120, d.z * 120);
+        sunLight.color.setRGB(next.sunColour[0], next.sunColour[1], next.sunColour[2]);
+      }
       if (ambientLight) ambientLight.intensity = 0.8 * (0.35 + 0.65 * brightness) * gloom;
-      const background = SKY_CLEAR.clone()
-        .lerp(SKY_NIGHT, 1 - next.light)
-        .lerp(SKY_GLOOM, next.gloom * 0.7);
-      scene.background = background;
+      scene.background = new THREE.Color(next.sky[0], next.sky[1], next.sky[2]);
+      applyWetness(next.wetness);
+    },
+
+    /**
+     * How wet the ground is (0 dry .. 1 soaked). Only the terrain materials are
+     * touched: every other surface keeps its cheap Lambert look.
+     */
+    setWetness(wetness: number): void {
+      const w = Number.isFinite(wetness) ? Math.min(1, Math.max(0, wetness)) : 0;
+      if (lastSky) lastSky.wetness = w;
+      applyWetness(w);
     },
 
     setCamera(pos: V3, yaw: number, pitch: number, fov: number = 60): void {
@@ -340,6 +427,11 @@ export function createRenderBackend(palette: Record<string, Rgb> = {}): RenderBa
           const geometry = buildGeometry(renderable.geometry);
           const mesh = new THREE.Mesh(geometry, materialFor(renderable.materialKey, hasColors));
           mesh.name = `renderable:${renderable.id}`;
+          // The ground receives, everything smaller casts. A player or an animal
+          // casting onto the terrain is what makes the sun's direction readable;
+          // making the terrain cast onto itself only produces acne on the slopes.
+          mesh.receiveShadow = shadowsEnabled && renderable.materialKey === 'terrain';
+          mesh.castShadow = shadowsEnabled && renderable.materialKey !== 'terrain';
           scene.add(mesh);
           entry = {
             mesh,

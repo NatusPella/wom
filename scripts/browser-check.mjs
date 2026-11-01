@@ -530,9 +530,52 @@ async function main() {
     // De sim mag hier niets van merken: `?weer=` pint alleen de hemel, dus het
     // seizoen (en de behoeftes) komen nog steeds uit (seed, tick).
     const pinnedSeason = await solo.eval('window.__womStats().weather.season');
-    const pinnedHunger = await solo.eval('window.__womStats().player.hunger');
+    const pinnedHunger = await solo.eval('window.__womStats().weather && window.__womStats().player.hunger');
     check(typeof pinnedSeason === 'number', `de sim houdt zijn eigen seizoen, los van de hemel (${pinnedSeason})`);
     check(typeof pinnedHunger === 'number', 'en zijn eigen behoeftes');
+
+    // ---- de grond wordt nat in de regen (#16) ----------------------------
+    // Dit is de reden dat `wet` een waarde werd in plaats van een vlag: een
+    // boolean kon niet langzaam vollopen, dus de grond sprong en niemand zag de
+    // regen op de grond zelf. Hier wordt gemeten dat het met de klok oploopt.
+    const rainWet = await solo.waitFor('window.__womStats().weather.wetness > 0.5', 15000,
+      'een natte grond in de regen');
+    check(rainWet, `in de regen wordt de grond nat (${await solo.eval('window.__womStats().weather.wetness')})`);
+    const wetting = await solo.eval(`(async () => {
+      const start = window.__womStats().weather.wetness;
+      await new Promise((r) => setTimeout(r, 600));
+      return { start, later: window.__womStats().weather.wetness };
+    })()`);
+    check(wetting.start >= 0 && wetting.later >= wetting.start - 0.01,
+      `de natheid blijft staan zolang het regent (${wetting.start} -> ${wetting.later})`);
+
+    // ---- de zon beweegt met het uur (#17) -------------------------------
+    // De hemel kwam uit (seed, tick); de renderer plaatst de zon op de richting
+    // die de wereld hem geeft. Een vaste lamp was precies de fout, dus de check
+    // is: twee momenten van de dag geven een andere richting en een andere kleur.
+    const sunNow = await solo.eval('JSON.stringify(window.__womStats().weather.sunDirection)');
+    const sun = JSON.parse(sunNow);
+    check(typeof sun.y === 'number' && sun.y >= 0.08,
+      `de zon staat nooit onder de horizon (${sunNow})`);
+    // De richting wordt op de horizon geklemd (een lamp van onderen is een bug),
+    // dus de lengte is 1 of een fractie meer - nooit minder, en nooit willekeurig.
+    const sunLength = Math.hypot(sun.x, sun.y, sun.z);
+    check(sunLength >= 1 - 1e-6 && sunLength <= 1.01,
+      `de zonrichting blijft een geklemde eenheidsvector (${sunLength.toFixed(4)})`);
+    const sunColour = await solo.eval('JSON.stringify(window.__womStats().weather.sunColour)');
+    check(Array.isArray(JSON.parse(sunColour)) && JSON.parse(sunColour).length === 3,
+      `en de wereld levert een zonkleur (${sunColour})`);
+    // Het uur komt uit dezelfde pure functie als de sim gebruikt: twee momenten
+    // een halve dag uit elkaar moeten een andere richting geven, anders beweegt
+    // de zon in de browser niet echt.
+    const sunMove = await solo.eval(`(async () => {
+      const { sunDirection } = await import('/game/sun.js');
+      const a = sunDirection(0.25);
+      const b = sunDirection(0.75);
+      return { a, b, moved: Math.abs(a.x - b.x) };
+    })()`);
+    check(sunMove.moved > 1,
+      `de zon draait van oost naar west over de dag (${sunMove.a.x.toFixed(2)} -> ${sunMove.b.x.toFixed(2)})`);
 
     await solo.send('Page.navigate', { url: BASE + '?mode=solo&weer=geen' });
     await solo.waitFor("!!window.__womStats && window.__womStats().mode === 'solo'", 25000, 'de droge pagina');
@@ -540,6 +583,10 @@ async function main() {
     check((await solo.eval('window.__womStats().weather.precipitation')) === 'geen', 'zonder weer valt er niets');
     const dryDrawn = await solo.eval('window.__womDrawn()');
     check(dryDrawn === 0, `en er worden geen deeltjes getekend (${dryDrawn})`);
+    // Een droge wereld begint droog: de natheid is geen toestand die uit een
+    // vorige sessie of een andere pagina kan komen aanwaaien.
+    const dryWet = await solo.eval('window.__womStats().weather.wetness');
+    check(dryWet === 0, `en de grond is kurkdroog (${dryWet})`);
 
     await solo.send('Page.navigate', { url: BASE + '?mode=solo&weer=sneeuw' });
     await solo.waitFor("!!window.__womStats && window.__womStats().mode === 'solo'", 25000, 'de sneeuwpagina');

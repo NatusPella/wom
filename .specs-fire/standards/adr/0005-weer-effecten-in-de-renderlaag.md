@@ -37,13 +37,33 @@ tekenen zonder de sim te kennen:
 export interface SkyState {
   light: number;
   gloom: number;
-  wet: boolean;
+  /** 0 droog .. 1 kletsnat: een waarde, geen vlag, zodat de grond kan drogen. */
+  wetness: number;
   /** What is falling: none, rain or snow. Presentation, not game state. */
   precipitation: 'geen' | 'regen' | 'sneeuw';
   /** 0..1, from the weather model; the renderer scales particle count by it. */
   intensity: number;
+  /** Hemelkleur van dit moment, door de wereld berekend uit (seed, tick). */
+  sky: [number, number, number];
+  /** Eenheidsvector naar de zon; de wereld leidt hem uit het uur af. */
+  sunDirection: { x: number; y: number; z: number };
+  /** Kleur van het zonlicht op dit uur. */
+  sunColour: [number, number, number];
 }
 ```
+
+`wet` was een vlag en dat was een fout: een vlag kan niet drogen, dus de grond
+sprong en niemand zag regen op de grond zelf. `wetness` is een presentatiewaarde
+met een geheugen (`web/wet-ground.ts`, #16): hij loopt in ongeveer een seconde
+vol en droogt in ongeveer zes seconden op. Hij wordt **nergens** opgeslagen of
+verzonden; een gast die later binnenkomt begint gewoon droog en ziet de bui
+boven zich.
+
+Hetzelfde geldt voor de zon (#17): `sky`, `sunDirection` en `sunColour` komen
+uit `game/sun.ts`, een pure functie van het weer dat de sim al afleidde. De
+renderer rekent niets uit en kent geen seizoen, geen uur en geen `WeatherKind`;
+hij plaatst de lamp waar de wereld zegt en kopieert de kleur. Dat is dezelfde
+grens als bij de deeltjes, maar nu ook voor licht.
 
 De renderer houdt zijn eigen deeltjesbuffer bij, advecteert die met een vaste
 snelheid en laat hem met de camera meebewegen. De posities zijn *niet*

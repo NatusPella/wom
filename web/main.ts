@@ -32,6 +32,8 @@ import { createAudioSink, type AudioSink } from './audio-web.ts';
 import type { Storage } from '../engine/save.ts';
 import { loadAudio, saveAudio } from './audio-settings.ts';
 import { GUEST_WEATHER_NOTE, ownerSky, liveSky, type MenuSky } from './menu-weather.ts';
+import { WetGround } from './wet-ground.ts';
+import { skyLookAt } from '../game/sun.ts';
 import {
   PARTICLE_LEVELS, loadParticles, particleScale, saveParticles, type ParticleLevel,
 } from './particles-setting.ts';
@@ -423,6 +425,13 @@ async function start(): Promise<void> {
         season: sim.weather.season,
         precipitation: appliedSky.precipitation,
         intensity: appliedSky.intensity,
+        // Proof for #16 and #17: the wetness the ground material actually has,
+        // and the sun the renderer was told to place. Both come from the values
+        // pushed to the backend, not recomputed a second way.
+        wetness: Number(wetGround.wetness.toFixed(3)),
+        sunDirection: appliedLook.direction,
+        sunColour: appliedLook.colour,
+        sky: appliedLook.sky,
       },
     };
   };
@@ -580,6 +589,21 @@ async function start(): Promise<void> {
   // The last sky handed to the renderer. Kept so the debug hook can report what
   // is actually on screen instead of recomputing it a second way.
   let appliedSky = { precipitation: 'geen' as 'geen' | 'regen' | 'sneeuw', intensity: 0 };
+  // The sky look last handed to the renderer, so the debug hook reports what is
+  // on screen instead of computing a second one that might drift.
+  let appliedLook = skyLookAt(sim.weather);
+  // Wetness is the one weather effect with a memory: it lags the sky by a few
+  // seconds in both directions, so a passing shower leaves a wet ground (#16).
+  const wetGround = new WetGround();
+  // Wall-clock delta for the wetness clock. `lastFrameStart` is only advanced
+  // when a dev readout exists, so it cannot be reused here.
+  let lastSkyAt = 0;
+  function frameDt(): number {
+    const now = performance.now();
+    const dt = lastSkyAt === 0 ? 0 : (now - lastSkyAt) / 1000;
+    lastSkyAt = now;
+    return dt;
+  }
   /** The sky follows the sim's weather: light level plus a wet/gloomy tint. */
   function updateSky(): void {
     const weather = sim.weather;
@@ -596,19 +620,30 @@ async function start(): Promise<void> {
     // (seed, tick), which is exactly the claim ADR 0005 makes.
     const pinned = pinnedPrecipitation();
     const falling = pinned ?? precipitationOf(weather);
+    // Sun and sky colour are the world's business (ADR 0005): `skyLookAt` is a
+    // pure function of the weather the sim already derived, and the renderer
+    // copies its numbers. A pinned precipitation kind must not change the sky
+    // colour - that would make a dev flag look like different weather.
+    const look = skyLookAt(weather);
+    appliedLook = look;
+    wetGround.step(frameDt(), falling.kind !== 'geen', falling.intensity);
     // Intensity is rounded into the key: a storm that ticks up by 0.001 does not
     // need a new particle budget, and rebuilding the sky every frame would make
-    // this a hot path for nothing.
-    const key = `${weather.light.toFixed(2)}|${gloom.toFixed(2)}|${falling.kind}|${falling.intensity.toFixed(2)}`;
+    // this a hot path for nothing. Wetness is rounded too, but finely: it is the
+    // one value that changes while the weather stands still.
+    const key = `${weather.light.toFixed(2)}|${gloom.toFixed(2)}|${falling.kind}|${falling.intensity.toFixed(2)}|${wetGround.wetness.toFixed(2)}`;
     if (key !== lastSky) {
       lastSky = key;
       appliedSky = { precipitation: falling.kind, intensity: Number(falling.intensity.toFixed(2)) };
       backend.setSky({
         light: weather.light,
         gloom,
-        wet: falling.kind !== 'geen',
+        wetness: wetGround.wetness,
         precipitation: falling.kind,
         intensity: falling.intensity,
+        sky: look.sky,
+        sunDirection: look.direction,
+        sunColour: look.colour,
       });
     }
     const line = describeWeather(weather);

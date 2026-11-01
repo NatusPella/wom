@@ -127,6 +127,34 @@ Wat overblijft is inhoud, geen fundament:
 - **Terrein-look** verder afstemmen (vlakgrootte, helling, kleuren).
 - **Inhoud**: meer soorten, gereedschap, bouwen.
 
+### Weer dat je voelt (epic #13)
+
+De effecten leven in de renderlaag, achter `setSky(SkyState)` (ADR 0005). De
+wereld levert de getallen, de renderer tekent ze:
+
+| wat | waar | hoe het getest is |
+|---|---|---|
+| regen en sneeuw | `web/precipitation.ts` | `precipitation_test.ts`: recycling, camera-volgen, en een import-grens die `game/` verbiedt |
+| natte grond (#16) | `web/wet-ground.ts` + Phong-terrein | `wet-ground_test.ts`: nat in ~1 s, droog in ~6 s, en droog is pixelgelijk aan het oude Lambert |
+| zon en hemelkleur (#17) | `game/sun.ts` (puur) | `sun_test.ts`: de zon draait oost → west, de kleur blijft in bereik, weer maakt de hemel nooit lichter |
+| kou in de sim (#18) | `game/weather.ts` + HUD | `weather_test.ts` (determinisme) |
+| menu (#19) en kwaliteitsknop (#20) | `web/menu-weather.ts`, `web/particles-setting.ts` | eigen tests + browsercontrole |
+
+Twee dingen om niet opnieuw te doen:
+
+- **`wet` als vlag.** Een vlag kan niet drogen, dus de grond sprong en regen was
+  alleen in de lucht te zien. `wetness` is een waarde met een geheugen; hij wordt
+  nooit opgeslagen of verzonden, want het is presentatie.
+- **Een vaste zon.** `sun.position.set(60, 100, 40)` naast de dagelijkse
+  `dayFraction` betekende dat de schaduwen stil stonden terwijl de HUD een uur
+  noemde. De richting komt nu uit `game/sun.ts`, genormaliseerd, zodat de hoek
+  met het uur meebeweegt.
+
+Schaduwen staan alleen aan op een echte GPU: `render-three.ts` leest de
+renderer-naam en laat `shadowMap` uit op SwiftShader/llvmpipe, want daar kost een
+schaduwmap meer dan hij oplevert. Dat is geen kwaliteitsknop voor de speler maar
+een noodrem, en de browsercontrole draait dus zonder schaduwen.
+
 ## Lessen die geld kosten om opnieuw te leren
 
 - **Een test die nooit draait is geen test.** `scripts/test-all.mjs` liep alleen
