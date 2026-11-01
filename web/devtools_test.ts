@@ -73,6 +73,20 @@ const stats = (frameMs: number, tick = 10) => ({
   check(fps > 20, `één uitschieter van 200 ms zet de fps niet op zijn kop (${fps})`);
 }
 
+// The perf line shows the particle count (#20), because that number is the
+// difference the quality knob makes. Without it, "?perf" cannot show anything.
+{
+  const panel = devReadout('?perf')!;
+  const withParticles = panel.update({ ...stats(16), particles: 4000 });
+  check(/4000 deeltjes/.test(withParticles), `?perf toont het aantal deeltjes (${withParticles})`);
+  const off = panel.update({ ...stats(16), particles: 0 });
+  check(/0 deeltjes/.test(off), `en ziet het als de stand op uit staat (${off})`);
+  // A caller that does not know the number must not get a stray "undefined".
+  const unknown = panel.update(stats(16));
+  check(!/deeltjes/.test(unknown) && !/undefined/.test(unknown),
+    `zonder deeltjegetal blijft de regel schoon (${unknown})`);
+}
+
 // A11y classes end up on the root element, and the attributes are set.
 {
   const target = fakeTarget();

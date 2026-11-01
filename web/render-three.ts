@@ -34,6 +34,12 @@ export interface RenderBackend {
   drawnPrecipitation(): number;
   /** A cheap fingerprint of the particle buffer, to see that it is really moving. */
   precipitationSample(): string;
+  /**
+   * Scale the weather's own intensity for the particles (#20). 0 turns them off
+   * without touching the weather, the sky's gloom or the sim: this is the
+   * quality knob, not a change in the world.
+   */
+  setParticleScale(scale: number): void;
 }
 
 /**
@@ -146,6 +152,13 @@ export function createRenderBackend(palette: Record<string, Rgb> = {}): RenderBa
   let precipMat: THREE.PointsMaterial | null = null;
   let precipScale = 1;
   let lastPrecipAt = 0;
+  /**
+   * The last sky handed to setSky, kept so a particle-scale change can be applied
+   * without waiting for the weather to change. Without it, turning the rain off
+   * would only take effect on the next different sky key - which on a steady
+   * drizzle is a while, and looks broken.
+   */
+  let lastSky: SkyState | null = null;
 
   // Calls made before mount() are remembered and applied once the camera exists,
   // so the runtime does not have to care about call order.
@@ -268,6 +281,7 @@ export function createRenderBackend(palette: Record<string, Rgb> = {}): RenderBa
     },
 
     setSky(next: SkyState): void {
+      lastSky = next;
       // The particle box follows the weather even before the scene exists: it is
       // pure arithmetic, and the first frame after mount() should already have
       // drops in the right place instead of waiting for a second setSky.
@@ -384,6 +398,14 @@ export function createRenderBackend(palette: Record<string, Rgb> = {}): RenderBa
     drawnPrecipitation(): number {
       if (!precipGeom || !precipMat || !precipMat.visible) return 0;
       return precipGeom.drawRange.count;
+    },
+
+    setParticleScale(scale: number): void {
+      const clamped = Number.isFinite(scale) ? Math.min(1, Math.max(0, scale)) : 1;
+      precipScale = clamped;
+      // Re-apply the sky we already have: the weather did not change, only how
+      // much of it we are willing to draw.
+      if (lastSky) precip.setKind(lastSky.precipitation, lastSky.intensity * precipScale);
     },
 
     precipitationSample(): string {

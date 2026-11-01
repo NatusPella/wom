@@ -81,6 +81,15 @@
     .bind-row button { min-width: 96px; min-height: 32px; font-size: 12px; }
     .bind-row button.listening { background: #ffd166; }
     .hint-small { font-size: 12px; color: #456; margin: 4px 0 8px; }
+    /* The menu's sky (#19): a slightly larger line, since it is the first thing
+       that tells a guest what they are walking into. */
+    #menu-weather { display: grid; gap: 2px; padding: 8px 10px; border-radius: 6px;
+                    background: #eef3f8; box-shadow: inset 0 0 0 1px #cbd8e6; }
+    /* `display: grid` above beats the browser's own [hidden] rule, so the block
+       would show its empty paragraphs before the menu painted anything. */
+    #menu-weather[hidden] { display: none; }
+    .menu-weather-line { margin: 0; font-size: 14px; font-weight: 600; color: #234; }
+    #menu-weather .hint-small { margin: 2px 0 0; }
     .error { color: #a11; font-size: 13px; }
     #p2p textarea { width: 100%; box-sizing: border-box; font-family: ui-monospace, monospace;
                     font-size: 11px; word-break: break-all; }
@@ -142,6 +151,11 @@
   <div id="menu">
     <div class="panel">
       <h1>World of Macedonia</h1>
+      <div id="menu-weather" hidden>
+        <p id="menu-weather-line" class="menu-weather-line"></p>
+        <p id="menu-weather-note" class="hint-small"></p>
+        <p id="menu-weather-why" class="hint-small"></p>
+      </div>
       <p>Een survival-sandbox op een geterravormd eiland. Houd dorst en honger in de gaten en kijk uit voor de dieren.</p>
       <div class="row">
         <button class="primary" id="start-solo">Alleen spelen</button>
@@ -188,6 +202,21 @@
           </div>
         </div>
         <div id="p2p-error" class="error" hidden></div>
+      </details>
+      <div class="sep"></div>
+      <details id="beeld-settings">
+        <summary>Beeld</summary>
+        <p class="hint-small">Regen en sneeuw zijn deeltjes die elke frame opnieuw getekend worden. Op een zwakke
+        machine kun je ze minder maken of uitzetten; het weer zelf blijft hetzelfde, je voelt de kou nog
+        steeds.</p>
+        <div class="row">
+          <label for="particles">Neerslag</label>
+          <select id="particles">
+            <option value="vol">vol</option>
+            <option value="minder">minder</option>
+            <option value="uit">uit (meest vloeiend)</option>
+          </select>
+        </div>
       </details>
       <div class="sep"></div>
       <details id="audio-settings">

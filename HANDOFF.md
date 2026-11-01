@@ -124,7 +124,6 @@ fundament zelf, en zijn pas bij het nalezen van de acceptatiecriteria gevonden:
 
 Wat overblijft is inhoud, geen fundament:
 
-- **Zichtbare weer-effecten**: regen/deeltjes en kou zijn nu alleen HUD + tint.
 - **Terrein-look** verder afstemmen (vlakgrootte, helling, kleuren).
 - **Inhoud**: meer soorten, gereedschap, bouwen.
 
@@ -166,9 +165,9 @@ Wat overblijft is inhoud, geen fundament:
 
 ## Checks voor je begint
 
-`npm run check` + `npm run test` moeten groen zijn (39 testbestanden), en
+`npm run check` + `npm run test` moeten groen zijn (43 testbestanden), en
 `node scripts/browser-check.mjs` hoort te eindigen met "ALLE BROWSERCONTROLES OK"
-(87 controles). Draai die controle met een schone `/tmp` en zonder andere
+(128 controles). Draai die controle met een schone `/tmp` en zonder andere
 Chromium: achtergebleven `/tmp/wom-chrome-*`-profielen en een bezette
 poort 9333 laten de controle "Chromium startte niet" melden, wat op een codefout
 lijkt maar het niet is. Hetzelfde geldt voor een machine die krap bij geheugen

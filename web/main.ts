@@ -24,15 +24,19 @@ import {
   TOUCH_BUTTONS, applyStick, loadBindings, pollGamepad, rebindKey, releaseTouch, saveBindings,
   stickVector,
 } from './input-sources.ts';
-import { SAVE_MIGRATIONS, SAVE_VERSION, browserStorage, bytesToBase64, loadInto } from './save-game.ts';
+import { SAVE_MIGRATIONS, SAVE_VERSION, browserStorage, bytesToBase64, loadInto, savedTick } from './save-game.ts';
 import { createRenderBackend } from './render-three.ts';
 import { AudioMixer } from '../engine/audio.ts';
 import { CueWatcher } from '../game/cues.ts';
 import { createAudioSink, type AudioSink } from './audio-web.ts';
 import type { Storage } from '../engine/save.ts';
 import { loadAudio, saveAudio } from './audio-settings.ts';
+import { GUEST_WEATHER_NOTE, ownerSky, liveSky, type MenuSky } from './menu-weather.ts';
+import {
+  PARTICLE_LEVELS, loadParticles, particleScale, saveParticles, type ParticleLevel,
+} from './particles-setting.ts';
 import { GameWorld } from '../game/world-game.ts';
-import { COLD_LIGHT, Season, WeatherKind, describeWeather, needExplanation, precipitationOf } from '../game/weather.ts';
+import { COLD_LIGHT, Season, WeatherKind, describeWeather, needExplanation, precipitationOf, type WeatherState } from '../game/weather.ts';
 import { describeSupply } from './nav.ts';
 import { FIXED_DT, Input, TerrainSim, encodeInput } from '../game/sim.ts';
 import type { PlayerState } from '../game/state.ts';
@@ -92,7 +96,108 @@ function readParams(): { mode: Mode; room: string; p2p: boolean } {
   return { mode: 'menu', room, p2p };
 }
 
+/**
+ * Repaints the menu's sky for a world that is already running (#19). Set by
+ * start() once a sim exists; null in the menu-only modes, where the menu was
+ * painted on the saved tick and Escape cannot open it over a live world.
+ */
+let refreshMenuSky: (() => void) | null = null;
+
+/** The sim the menu is covering, if any: a guest's copy is the host's world. */
+let liveSim: { weather: WeatherState } | null = null;
+
+/**
+ * Show which world the player is about to enter, in the menu (#19).
+ *
+ * The line comes from menu-weather.ts, which uses the HUD's own functions on the
+ * saved tick; this function only puts it on screen.
+ */
+function paintMenuWeather(saves: SaveStore): void {
+  const tick = savedTick(saves);
+  paintSky(ownerSky(SEED, tick ?? 0, tick !== null ? 'save' : 'nieuw'));
+}
+
+/**
+ * The menu over a world that is already running (Escape). The weather comes from
+ * that sim, not from the save and not from this page's seed: a guest sees the
+ * host's sky, which is the only one it is actually standing in (#19).
+ */
+function paintLiveWeather(): void {
+  if (!liveSim) return;
+  paintSky(liveSky(liveSim.weather));
+}
+
+/** Put one sky on the menu, hiding whatever the previous one left behind. */
+function paintSky(sky: MenuSky): void {
+  const box = document.getElementById('menu-weather');
+  const lineEl = document.getElementById('menu-weather-line');
+  const whyEl = document.getElementById('menu-weather-why');
+  const noteEl = document.getElementById('menu-weather-note');
+  if (!box || !lineEl || !whyEl || !noteEl) return;
+
+  lineEl.textContent = sky.line;
+  lineEl.hidden = false;
+  // The same explanation the HUD shows (#18), on its own line: repeating it under
+  // a line that already contains it would read as a stutter.
+  whyEl.textContent = sky.why ?? '';
+  whyEl.hidden = sky.why === null;
+  noteEl.textContent = sky.note;
+  box.hidden = false;
+  box.dataset.source = sky.source;
+  (window as any).__womMenuWeather = { line: sky.line, why: sky.why, source: sky.source };
+}
+
+/**
+ * The menu over a guest's session: the world, and with it the weather, belongs to
+ * the host. Say that instead of naming a season from the guest's own save, which
+ * is a different world (#19).
+ */
+function paintGuestWeather(): void {
+  const box = document.getElementById('menu-weather');
+  const lineEl = document.getElementById('menu-weather-line');
+  const whyEl = document.getElementById('menu-weather-why');
+  const noteEl = document.getElementById('menu-weather-note');
+  if (!box || !lineEl || !whyEl || !noteEl) return;
+  lineEl.hidden = true;
+  whyEl.hidden = true;
+  noteEl.textContent = GUEST_WEATHER_NOTE;
+  box.hidden = false;
+  box.dataset.source = 'gast';
+  (window as any).__womMenuWeather = { line: null, why: null, source: 'gast' };
+}
+
+/**
+ * The menu's particle select (#20). Returns nothing useful: the caller owns the
+ * current level, because it also has to reach the renderer once that exists.
+ * A player who picks a level in the menu before starting gets it applied when the
+ * page starts the session; a player who opens the menu with Escape gets it applied
+ * live, through `onChange`.
+ */
+function wireParticleSelect(storage: Storage, initial: ParticleLevel, onChange: (level: ParticleLevel) => void): void {
+  const select = document.getElementById('particles') as HTMLSelectElement | null;
+  if (!select) return;
+  let current = initial;
+  select.value = current;
+  select.addEventListener('change', () => {
+    const picked = select.value;
+    if (!(PARTICLE_LEVELS as readonly string[]).includes(picked)) {
+      // A value the renderer does not know must never reach the maths.
+      select.value = current;
+      return;
+    }
+    current = picked as ParticleLevel;
+    saveParticles(storage, current);
+    onChange(current);
+  });
+}
+
 async function start(): Promise<void> {
+  // A save is a versioned envelope, not raw bytes: without a version there is no
+  // way to ever change the state format without losing every existing world. The
+  // key is unchanged so the saves written by the previous raw-btoa scheme are
+  // found and discarded as unreadable instead of breaking the start-up.
+  const saves = new SaveStore(browserStorage(), 'wom-save-v1', SAVE_VERSION, SAVE_MIGRATIONS);
+
   const config = readParams();
   // Set before anything else so the current mode is always observable, also
   // while the page is still loading (used by scripts/browser-check.mjs).
@@ -100,11 +205,18 @@ async function start(): Promise<void> {
   if (config.mode === 'menu') {
     menu.hidden = false;
     hudStatus.textContent = 'Kies een modus.';
+    paintMenuWeather(saves);
+    // Nothing renders yet, so the choice only has to be remembered; the next
+    // start reads it back. Wiring it here still matters: otherwise picking a
+    // level before playing would silently do nothing at all.
+    wireParticleSelect(browserStorage(), loadParticles(browserStorage()), () => {});
     return;
   }
   if (config.mode === 'join' && !config.room) {
     menu.hidden = false;
     hudStatus.textContent = 'Vul een kamercode in om mee te doen.';
+    paintMenuWeather(saves);
+    wireParticleSelect(browserStorage(), loadParticles(browserStorage()), () => {});
     return;
   }
 
@@ -112,15 +224,18 @@ async function start(): Promise<void> {
   backend.mount(canvas);
   backend.resize(window.innerWidth, window.innerHeight);
 
+  // Precipitation budget (#20). Applied before the first frame, so a machine that
+  // cannot afford the rain never draws one full storm just to find out. The level
+  // is a property of this machine and this player; it is never saved into the
+  // world and never sent to anybody.
+  const particleStorage = browserStorage();
+  let particleLevel = loadParticles(particleStorage);
+  backend.setParticleScale(particleScale(particleLevel));
+
   // Solo and host own the sim; a guest starts from a copy and receives the real
   // world from the host before it renders anything.
   const sim = new TerrainSim({ seed: SEED });
 
-  // A save is a versioned envelope, not raw bytes: without a version there is no
-  // way to ever change the state format without losing every existing world. The
-  // key is unchanged so the saves written by the previous raw-btoa scheme are
-  // found and discarded as unreadable instead of breaking the start-up.
-  const saves = new SaveStore(browserStorage(), 'wom-save-v1', SAVE_VERSION, SAVE_MIGRATIONS);
   // Bindings are per player and persisted, so a rebinding survives a reload.
   const input = new InputState(loadBindings(browserStorage()));
 
@@ -184,8 +299,18 @@ async function start(): Promise<void> {
     hudStatus.textContent = 'Solo';
   }
   menu.hidden = true;
+  // Escape brings the menu back over the running world; the sky there has to be
+  // the live one, so the menu and the HUD keep saying the same thing (#19).
+  liveSim = sim;
+  refreshMenuSky = paintLiveWeather;
   wireEscape();
   wireAudio(mixer, sink, audioStorage);
+  // The menu comes back on Escape, so a change there has to reach the renderer
+  // that is already running (#20) - not only after a reload.
+  wireParticleSelect(particleStorage, particleLevel, (level) => {
+    particleLevel = level;
+    backend.setParticleScale(particleScale(level));
+  });
 
   // Only the owner of the world restores it: a guest's world belongs to the host.
   if (!guestSession) {
@@ -310,6 +435,12 @@ async function start(): Promise<void> {
     const b = backend.precipitationSample();
     return { count: backend.drawnPrecipitation(), sample: b };
   };
+  // The quality knob (#20): what it is set to, and what it costs the renderer.
+  (window as any).__womParticles = () => ({
+    level: particleLevel,
+    scale: particleScale(particleLevel),
+    drawn: backend.drawnPrecipitation(),
+  });
 
   const readout = devReadout(location.search);
   let devEl: HTMLElement | null = null;
@@ -371,6 +502,7 @@ async function start(): Promise<void> {
       if (guestSession && guestSession.status === 'kicked' && !kickedTold) {
         kickedTold = true;
         hudStatus.textContent = kickedNotice();
+        paintGuestWeather();
         menu.hidden = false;
         // The world is the host's; continuing to walk in a copy of it after being
         // removed would look like the removal did not work.
@@ -400,6 +532,9 @@ async function start(): Promise<void> {
           frameMs: now - lastFrameStart,
           seed: SEED,
           slot: localSlot,
+          // Only asked for when a readout exists: drawnPrecipitation() is cheap,
+          // but the whole point is not to spend a frame on weather (#20).
+          particles: backend.drawnPrecipitation(),
         });
         lastFrameStart = now;
         // Every frame writes would thrash the DOM for nothing.
@@ -1273,6 +1408,10 @@ function wireEscape(): void {
     const open = !document.getElementById('menu')?.hidden;
     if (open) { location.search = ''; return; }
     menu.hidden = false;
+    // The menu previews the sky "now" when a world is already running (#19):
+    // showing the save on disk would name a different moment than the one the
+    // player just left.
+    refreshMenuSky?.();
     (window as any).__womMenu = 'open';
   });
 }

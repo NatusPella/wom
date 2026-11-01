@@ -184,6 +184,21 @@ async function hold(cdp, key, code, keyCode, ms) {
 
 // ---- the actual checks ---------------------------------------------------
 
+/**
+ * A save of a fresh world at the start of winter (midnight: dark and cold), as
+ * the envelope the game writes. Built here rather than committed as a fixture:
+ * a winter tick is a property of (seed, tick), and a fixture would go stale the
+ * moment the state format changes.
+ */
+async function makeWinterSave() {
+  const { TerrainSim, FIXED_DT } = await import('../game/sim.ts');
+  const { isCold } = await import('../game/weather.ts');
+  const sim = new TerrainSim({ seed: 1337 });
+  while (!isCold(sim.weather)) sim.step(FIXED_DT);
+  const bytes = sim.serialize();
+  return { version: 1, data: Buffer.from(bytes).toString('base64') };
+}
+
 async function main() {
   const chrome = spawn(CHROME, [
     '--headless=new',
@@ -236,6 +251,23 @@ async function main() {
     await solo.waitFor("window.__womMode === 'menu'", 15000, 'de pagina die laadt');
     const menuVisible = await solo.eval("!document.getElementById('menu').hidden");
     check(menuVisible, 'het menu staat er bij het starten');
+    // Het menu noemt het weer van de wereld die je binnengaat (#19), in het
+    // Nederlands en met een seizoen dat uit het weermodel komt - niet uit een
+    // tweede lijstje in de HTML.
+    const menuSky = await solo.eval(`(() => {
+      const box = document.getElementById('menu-weather');
+      return {
+        shown: !!box && !box.hidden,
+        line: document.getElementById('menu-weather-line').textContent,
+        note: document.getElementById('menu-weather-note').textContent,
+        source: box?.dataset.source ?? null,
+      };
+    })()`);
+    check(menuSky.shown, 'het menu toont een weerregel');
+    check(/^(lente|zomer|herfst|winter) · (helder|bewolkt|regen|onweer) · -?\d+°$/.test(menuSky.line),
+      `de regel noemt seizoen, weer en temperatuur (${menuSky.line})`);
+    check(['nieuw', 'save'].includes(menuSky.source), `en zegt bij welke wereld hij hoort (${menuSky.source})`);
+    check(/host/.test(menuSky.note), `wie meedoet leest dat het weer van de host komt (${menuSky.note})`);
     // Click "Alleen spelen" the way a player would. This navigates, so the page
     // reloads and the game (and its __womStats hook) only appears afterwards.
     await solo.eval("document.getElementById('start-solo').click()");
@@ -514,6 +546,124 @@ async function main() {
     await solo.waitFor('window.__womStats().frames > 5', 20000, 'de eerste sneeuwframes');
     check((await solo.eval('window.__womStats().weather.precipitation')) === 'sneeuw', 'sneeuw is een eigen soort neerslag');
 
+    // ---- kwaliteitsknop voor deeltjes (epic #13, #20) --------------------
+    // De knop is presentatie: hij mag het aantal getekende deeltjes veranderen
+    // en moet het weer, de kou en de sim met rust laten. `?perf` is erbij omdat
+    // dat de regel is waarop een speler (en deze check) het verschil ziet.
+    await solo.send('Page.navigate', { url: BASE + '?mode=solo&weer=regen&perf' });
+    await solo.waitFor("!!window.__womStats && window.__womStats().mode === 'solo'", 25000, 'de perf-pagina');
+    await solo.waitFor('window.__womStats().frames > 5', 20000, 'de eerste perf-frames');
+    // Een vorige run kan de stand op "uit" hebben laten staan: begin bij vol.
+    await solo.eval(`(() => {
+      const s = document.getElementById('particles');
+      s.value = 'vol';
+      s.dispatchEvent(new Event('change'));
+      return s.value;
+    })()`);
+    await solo.waitFor('window.__womParticles().level === "vol"', 5000, 'de stand vol');
+    await sleep(400);
+
+    const volState = await solo.eval('window.__womParticles()');
+    check(volState.level === 'vol' && volState.scale === 1, `de stand vol schaalt 1 op 1 (${JSON.stringify(volState)})`);
+    check(volState.drawn > 500, `vol tekent veel deeltjes (${volState.drawn})`);
+    const perfLineVol = await solo.eval("document.getElementById('wom-dev')?.textContent ?? ''");
+    check(/deeltjes/.test(perfLineVol), `?perf noemt het aantal deeltjes (${perfLineVol})`);
+
+    // Minder: hetzelfde weer, minder deeltjes.
+    await solo.eval(`(() => {
+      const s = document.getElementById('particles');
+      s.value = 'minder';
+      s.dispatchEvent(new Event('change'));
+    })()`);
+    await solo.waitFor('window.__womParticles().level === "minder"', 5000, 'de stand minder');
+    await sleep(500);
+    const lessState = await solo.eval('window.__womParticles()');
+    check(lessState.drawn > 0, `minder tekent nog steeds regen (${lessState.drawn})`);
+    check(lessState.drawn < volState.drawn * 0.6,
+      `minder tekent duidelijk minder dan vol (${lessState.drawn} tegen ${volState.drawn})`);
+
+    // Uit: geen deeltjes, maar het blijft regenen.
+    await solo.eval(`(() => {
+      const s = document.getElementById('particles');
+      s.value = 'uit';
+      s.dispatchEvent(new Event('change'));
+    })()`);
+    await solo.waitFor('window.__womParticles().level === "uit"', 5000, 'de stand uit');
+    await solo.waitFor('window.__womParticles().drawn === 0', 5000, 'de deeltjes die stoppen');
+    const offState = await solo.eval('window.__womParticles()');
+    check(offState.drawn === 0, `uit tekent niets (${offState.drawn})`);
+    // De harde eis: de knop raakt de wereld niet. De hemel, het seizoen en de
+    // behoeftes komen nog steeds uit (seed, tick).
+    const offSky = await solo.eval('JSON.stringify(window.__womStats().weather)');
+    const offWeather = JSON.parse(offSky);
+    check(offWeather.precipitation === 'regen', `met de deeltjes uit blijft het regenen (${offSky})`);
+    check(typeof offWeather.season === 'number', 'en het seizoen is nog steeds het zijne');
+
+    // De stand is van deze speler en blijft bewaard: na een herlaadbeurt staat de
+    // knop nog op uit en blijft het droog op het scherm.
+    await solo.send('Page.navigate', { url: BASE + '?mode=solo&weer=regen&perf' });
+    await solo.waitFor('window.__womStats().frames > 5', 25000, 'de pagina na herladen');
+    const keptLevel = await solo.eval('window.__womParticles()');
+    check(keptLevel.level === 'uit', `de stand overleeft een herlaadbeurt (${keptLevel.level})`);
+    check(await solo.eval("document.getElementById('particles').value") === 'uit',
+      'en de keuzelijst toont hem ook');
+    check(keptLevel.drawn === 0, `en er valt nog steeds niets (${keptLevel.drawn})`);
+
+    // Terug naar vol, zodat de rest van de run niet met een halve wereld werkt.
+    await solo.eval(`(() => {
+      const s = document.getElementById('particles');
+      s.value = 'vol';
+      s.dispatchEvent(new Event('change'));
+    })()`);
+    await solo.waitFor('window.__womParticles().drawn > 500', 8000, 'de regen die terugkomt');
+    check(true, 'en de regen komt terug als de speler vol kiest');
+
+    // Het startmenu toont dezelfde stand: de knop hoort bij de wereld die je
+    // binnengaat, niet pas bij het spelen.
+    await solo.send('Page.navigate', { url: BASE });
+    await solo.waitFor("window.__womMode === 'menu'", 15000, 'het menu met de beeldstand');
+    check(await solo.eval("document.getElementById('particles').value") === 'vol',
+      'het menu toont de bewaarde deeltjesstand');
+
+    // ---- kou die je voelt, end-to-end (epic #13, #18) ---------------------
+    // De kou is een sim-regel met een Nederlandse uitleg in de HUD. Wat de tests
+    // headless al bewijzen, moet ook kloppen met een echte save in een echte
+    // browser: het menu noemt hetzelfde wintermoment als de HUD even later.
+    //
+    // De save wordt hier vooraf doorgerekend op een wintertick (middernacht, dus
+    // donker en koud) en in localStorage gezet. Dat is de enige manier om de kou
+    // te zien zonder acht minuten te wachten.
+    const winterSave = await makeWinterSave();
+    await solo.eval(`localStorage.setItem('wom-save-v1', ${JSON.stringify(JSON.stringify(winterSave))})`);
+    await solo.send('Page.navigate', { url: BASE });
+    await solo.waitFor("window.__womMode === 'menu'", 15000, 'het menu met de winterwereld');
+    const winterMenu = await solo.eval(`({
+      source: document.getElementById('menu-weather').dataset.source,
+      line: window.__womMenuWeather.line,
+      note: document.getElementById('menu-weather-note').textContent,
+    })`);
+    check(winterMenu.source === 'save', `het menu herkent de bewaarde wereld (${winterMenu.source})`);
+    check(/^winter · /.test(winterMenu.line), `en noemt de winter (${winterMenu.line})`);
+    check(/gaat verder waar je was/i.test(winterMenu.note), `met de uitleg voor een hervatte wereld (${winterMenu.note})`);
+
+    await solo.eval("document.getElementById('start-solo').click()");
+    await solo.waitFor('window.__womStats().frames > 10', 30000, 'de winterwereld die laadt');
+    const coldHud = await solo.eval(`({
+      weather: document.getElementById('weather').textContent,
+      why: document.getElementById('why').textContent,
+      cold: document.getElementById('weather').classList.contains('koud'),
+      tick: window.__womStats().tick,
+    })`);
+    check(coldHud.weather.startsWith(winterMenu.line), `de HUD noemt hetzelfde moment als het menu (${coldHud.weather})`);
+    check(/^kou: /.test(coldHud.why), `de HUD legt uit wat de kou met je doet (${coldHud.why})`);
+    check(/eet sneller/.test(coldHud.why) && /drinkt langzamer/.test(coldHud.why),
+      'en noemt beide kanten, in gewone taal');
+    check(coldHud.cold === true, 'de weermarkering staat op koud');
+    check(coldHud.tick >= 129600, `de wereld is echt hervat op de bewaarde tick (${coldHud.tick})`);
+
+    // Opruimen: de rest van de run hoort niet in een winterwereld te zitten.
+    await solo.eval("localStorage.removeItem('wom-save-v1'); true");
+
     // ---- samen spelen -----------------------------------------------------
     const host = solo;
     // Back to the menu is not needed: reload for a clean host session.
@@ -610,6 +760,19 @@ async function main() {
     const menuBack = await host.poll("!document.getElementById('menu').hidden", 8000);
     check(menuBack, 'Escape brengt de host terug naar het menu');
     if (menuBack) {
+      // Het menu over een lopende wereld toont het weer van *nu*, niet dat van de
+      // laatste autosave (#19). Anders noemt het menu een ander moment dan de HUD
+      // dat de speler net zag.
+      const liveSky = await host.eval(`({
+        source: document.getElementById('menu-weather').dataset.source,
+        line: window.__womMenuWeather.line,
+        shown: document.getElementById('menu-weather-line').textContent,
+        hud: document.getElementById('weather').textContent,
+      })`);
+      check(liveSky.source === 'nu', `het menu over een lopende wereld zegt "nu" (${liveSky.source})`);
+      check(liveSky.line === liveSky.hud,
+        `en noemt precies wat de HUD noemt (${liveSky.line} / ${liveSky.hud})`);
+      check(liveSky.shown.startsWith(liveSky.line), `de regel op het scherm begint met diezelfde tekst (${liveSky.shown})`);
       const peopleShown = await host.eval("!document.getElementById('people').hidden");
       check(peopleShown, 'de host ziet de lijst met deelnemers');
       const rowsText = await host.eval("document.getElementById('people-list').textContent || ''");
@@ -634,6 +797,16 @@ async function main() {
       check(told, `de gast leest dat hij verwijderd is (${await guest.eval("document.getElementById('status').textContent")})`);
       check((await guest.eval("!document.getElementById('menu').hidden")) === true,
         'en de gast krijgt het menu terug in plaats van een spookwereld');
+      // Een gast die het menu terugkrijgt, mag daar niet het weer van zijn eigen
+      // schijf te zien krijgen: dat is een andere wereld dan die van de host (#19).
+      const guestSky = await guest.eval(`({
+        source: document.getElementById('menu-weather').dataset.source,
+        lineHidden: document.getElementById('menu-weather-line').hidden,
+        note: document.getElementById('menu-weather-note').textContent,
+      })`);
+      check(guestSky.source === 'gast', `het menu van de gast zegt dat het weer van de host komt (${guestSky.source})`);
+      check(guestSky.lineHidden === true, 'en noemt zelf geen seizoen of temperatuur');
+      check(/host/.test(guestSky.note), `met de uitleg erbij (${guestSky.note})`);
     }
 
     // ---- samen spelen over het netwerk (P2P) -----------------------------
