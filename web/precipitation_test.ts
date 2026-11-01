@@ -3,7 +3,13 @@
 // recycling: particles must wrap instead of running out of the box, and a moving
 // camera must not leave the field behind.
 
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { FIXED_DT, TerrainSim, encodeInput } from '../game/sim.ts';
 import { DEFAULT_BOX, Precipitation, PROFILES } from './precipitation.ts';
+
+const IDLE = encodeInput({ buttons: 0, yaw: 0, pitch: 0 });
 
 let failures = 0;
 function check(cond: boolean, msg: string): void {
@@ -128,6 +134,39 @@ const ORIGIN = { x: 0, y: 0, z: 0 };
   p.setKind('sneeuw', 1);
   p.step(30, { x: 1e6, y: -1e6, z: 0 });
   check(p.positions.every((v) => Number.isFinite(v)), 'een absurde dt geeft geen NaN of oneindig');
+}
+
+// ---- de deeltjeslaag raakt de sim niet -----------------------------------
+// The whole point of ADR 0005 is that rain is presentation: the sim must be
+// bit-identical whether or not anybody is drawing drops. Run the same world
+// twice, step a precipitation box along the second one's camera, and compare the
+// serialized bytes.
+{
+  const a = new TerrainSim({ seed: 77, animals: 0, bushes: 0 });
+  const b = new TerrainSim({ seed: 77, animals: 0, bushes: 0 });
+  const rain = new Precipitation(500, 5);
+  for (let i = 0; i < 400; i++) {
+    a.applyInput(0, IDLE);
+    b.applyInput(0, IDLE);
+    a.step(FIXED_DT);
+    b.step(FIXED_DT);
+    rain.setKind('regen', 1);
+    rain.step(FIXED_DT, { x: i * 0.1, y: 20, z: 0 });
+  }
+  check(a.serialize().every((v, i) => v === b.serialize()[i]),
+    'dezelfde wereld met en zonder vallende deeltjes geeft dezelfde bytes');
+  check(rain.visible > 0, 'en er vielen echt deeltjes tijdens die run');
+}
+
+// The boundary itself: the two files that draw weather may not import game/ at
+// all. That is the rule ADR 0005 exists for, and it is checked here rather than
+// only in the ADR text because a rule that is not a test slides back.
+{
+  const here = dirname(fileURLToPath(import.meta.url));
+  const drawLayer = readFileSync(join(here, 'precipitation.ts'), 'utf8')
+    + readFileSync(join(here, 'render-three.ts'), 'utf8');
+  check(!/from '\.\.\/game\//.test(drawLayer),
+    'de deeltjeslaag importeert niets uit game/');
 }
 
 console.log(failures === 0 ? 'ALLE NEERSLAG-TESTS OK' : `${failures} controle(s) gefaald`);
