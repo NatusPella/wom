@@ -3,13 +3,13 @@
 > Voor de volgende agent/sessie. Lees ook `AGENTS.md` (constitution) en
 > `.specs-fire/standards/system-architecture.md` (de naad).
 
-## Wat er staat
+## Wat er staat (alles op `main`, gepusht)
 
-> **Let op de basis.** `main` is nog de fundering (PR #10 brengt de game). De
-> game, de netwerk-laag en epic #13 staan op `epic-4-de-game`; deze tak
-> (`w13-kou-menu-kwaliteit`) is 9 commits daarboven en staat als PR #21 klaar om
-> in `epic-4-de-game` te landen. Wie hierna verder werkt: vertak van
-> `epic-4-de-game`, niet van `main`, anders bouw je op een wereld zonder spel.
+> **De basis is nu `main`.** PR #10 heeft de game, de netwerk-laag en epic #13
+> naar `main` gebracht (`f510223`). Vertak nieuwe takken van `main`. De oude
+> `epic-4-de-game` en `w13-kou-menu-kwaliteit` zijn gemerged en niet meer nodig.
+> `main` is geverifieerd op een schone clone: check + 46/46 tests + build +
+> 144 browsercontroles groen.
 
 Alles hieronder is gepusht en getest.
 
@@ -177,7 +177,7 @@ mag verschillen en wordt dus niet vergeleken. In de browser vergelijkt
 `browser-check.mjs` host en gast in twee tabs, en wacht tot hun klokken binnen 3
 ticks liggen - anders meet je het verschil in tick en niet het weer.
 
-Drie fouten die hier duur waren, staan in de commits en in PR #21:
+Drie fouten die hier duur waren, staan in de commits en in PR #21 (gemerged als `17573bb`):
 
 - `lightDirection` klemde y en normaliseerde daarna, dus y zakte onder zijn eigen
   bodem en de renderer klemde nog eens. De hoogte wordt nu direct gezet.
