@@ -142,8 +142,8 @@ Wat overblijft is inhoud, geen fundament:
 
 - **Terrein-look** verder afstemmen (vlakgrootte, helling, kleuren).
 - **Inhoud**: meer soorten, gereedschap, bouwen.
-- **Weer voelen in de besturing**: natte grond en kou zijn er, en gladheid ook
-  (issue #25). Wat nog niet bestaat: natte kleren en een vuur om bij te drogen.
+- **Weer voelen in de besturing**: natte grond, kou en gladheid (#25) zijn er, en
+  natte kleren met een vuur om bij te drogen ook (#27, #28).
 
 ### Gladheid (#25)
 
@@ -173,6 +173,35 @@ Drie dingen om niet opnieuw te doen:
   renderer, dus twee clients zouden anders glijden. De gladheid komt uit
   `(seed, tick)`, net als het weer zelf.
 
+### Natte kleren en vuur (#27, #28)
+
+Regen maakt de kleren van de speler nat, nat in de kou kost meer honger, en een
+vuur droogt hem weer. Natheid en vuur zijn **toestand**, niet presentatie: de host
+simuleert ze en een gast moet dezelfde natheid en hetzelfde vuur op dezelfde plek
+zien. De afweging staat in ADR 0007.
+
+| wat | waar | hoe het getest is |
+|---|---|---|
+| nat worden en drogen | `game/weather.ts`: `soakSteps`, `drySteps`, `chillFactor`, `WET_MAX` | `wet_test.ts` meet de sim: nat in de regen, droog in de zon, sneller aan een vuur |
+| het vuur | `game/fire.ts` (puur) + `game/sim.ts`: `stepFires`, `tryLightFire`, `warmthAt` | `wet_test.ts`: hout kost een vuur, een tweede vuur op dezelfde plek niet, doven na de brandduur, geen vuur in het water |
+| hout sprokkelen | `sim.eatNearby` valt terug op `pickUpWood` bij een kale struik | `wet_test.ts`: hout bij de struik, niets drie meter verderop |
+| de uitleg | `wetExplanation` / `fireExplanation` via `sim.statusLine`, HUD `#why` | `wet_test.ts` en de browsercontrole lezen dezelfde functie als de sim |
+| de bytevorm | `STATE_VERSION = 3`, `SAVE_VERSION = 3`, `Input.FIRE = 256` | `wet_test.ts`: v1/v2-saves blijven leesbaar, een vijf-byte inputframe ook |
+| de tekening | `game/world-game.ts` (`playerLook`, vuur-renderable) + `web/render-three.ts` | `world-game_test.ts` en de browsercontrole: een vuur in de sim is een vuur in beeld |
+
+Drie dingen om niet opnieuw te doen:
+
+- **Natheid in de renderlaag.** Natte grond mag daar wonen (ADR 0005); natte
+  kleren niet, want daar hangen honger en leven aan. Twee clients zouden anders
+  met dezelfde regen verschillend hongeren.
+- **De negende knop invoegen in het inputframe.** De `FIRE`-bit reist in een
+  staartbyte achter de bestaande vijf. Invoegen zou yaw verschuiven en elke
+  oudere gast scheef laten lopen.
+- **Een water-check met de hand naschrijven.** De eerste versie had
+  `!isUnderWater && height <= WATER_LEVEL`, wat precies omgekeerd was: een vuur
+  in de branding mocht en een vuur op de oever niet. Nu is de grens
+  `heightAt <= WATER_LEVEL`, en `wet_test.ts` zoekt zelf een natte en een droge
+  tegel op.
 ### Weer dat je voelt (epic #13)
 
 De effecten leven in de renderlaag, achter `setSky(SkyState)` (ADR 0005). De
@@ -263,9 +292,9 @@ Drie fouten die hier duur waren, staan in de commits en in PR #21 (gemerged als 
 
 ## Checks voor je begint
 
-`npm run check` + `npm run test` moeten groen zijn (47 testbestanden), en
+`npm run check` + `npm run test` moeten groen zijn (48 testbestanden), en
 `node scripts/browser-check.mjs` hoort te eindigen met "ALLE BROWSERCONTROLES OK"
-(156 controles). Draai die controle met een schone `/tmp` en zonder andere
+(168 controles). Draai die controle met een schone `/tmp` en zonder andere
 Chromium: achtergebleven `/tmp/wom-chrome-*`-profielen en een bezette
 poort 9333 laten de controle "Chromium startte niet" melden, wat op een codefout
 lijkt maar het niet is. Hetzelfde geldt voor een machine die krap bij geheugen

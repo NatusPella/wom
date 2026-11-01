@@ -62,7 +62,8 @@ tussen twee tabs van dezelfde browser gaat via dezelfde kamercode
 uitnodigingscode, de host plakt die erin, geeft toestemming en geeft de
 antwoordcode terug. Die codes gaan met de hand (kopiëren/plakken) — er is geen
 signaleringsserver, dus er gaat niets naar buiten. Toetsen: WASD lopen, muis
-kijken, spatie springen, E drinken of bessen eten, R/F grond omhoog/omlaag,
+kijken, spatie springen, E drinken/bessen eten/hout sprokkelen, Q vuur maken,
+R/F grond omhoog/omlaag,
 M geluid aan/uit. Volume en dempen staan ook in het menu en worden onthouden.
 Het startmenu noemt het weer van de wereld die je binnengaat (seizoen, weer en
 temperatuur), en onder **Beeld** zet je de neerslag op vol, minder of uit: dat is
@@ -80,6 +81,8 @@ presentatie, het weer en de kou blijven hetzelfde.
   `.specs-fire/standards/adr/0005-weer-effecten-in-de-renderlaag.md`.
 - **Besluit over gladheid als snelheid in de sim**:
   `.specs-fire/standards/adr/0006-gladheid-is-snelheid-in-de-sim.md`.
+- **Besluit over natheid en vuur als toestand**:
+  `.specs-fire/standards/adr/0007-natheid-en-vuur-als-toestand.md`.
 - **De game**: `epics/04-de-game.md` (survival + utility-AI-natuur).
 - **Uitvoerbare contracten**: `contracts/` (TypeScript; `npm run check` = `tsc --noEmit`).
 - **Epics**: `epics/` — één GitHub-issue-body per epic.
