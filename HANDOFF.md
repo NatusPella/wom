@@ -143,7 +143,8 @@ Wat overblijft is inhoud, geen fundament:
 - **Terrein-look** verder afstemmen (vlakgrootte, helling, kleuren).
 - **Inhoud**: meer soorten, gereedschap, bouwen.
 - **Weer voelen in de besturing**: natte grond, kou en gladheid (#25) zijn er, en
-  natte kleren met een vuur om bij te drogen ook (#27, #28).
+  natte kleren met een vuur om bij te drogen ook (#27, #28), en dat vuur geeft
+  licht (#30).
 
 ### Gladheid (#25)
 
@@ -202,11 +203,39 @@ Vier dingen om niet opnieuw te doen:
   in de branding mocht en een vuur op de oever niet. Nu is de grens
   `heightAt <= WATER_LEVEL`, en `wet_test.ts` zoekt zelf een natte en een droge
   tegel op.
+<<<<<<< HEAD
 - **Een telling of id op één byte zetten zonder grens.** De vuurtelling en het
   vuur-id waren `u8`; met 256 brandende vuren liep de telling om naar 0 en at de
   lezer de vuur-bytes als terrein op. Geen fout, een wereld die verkeerd
   terugkwam - en datzelfde gold voor de save. Sinds v4 zijn het twee bytes, met
   een test die 300 vuren door state én snapshot haalt.
+
+### Licht van het vuur (#30)
+
+Een vuur geeft licht, en dat licht is presentatie: de sim weet al waar het vuur
+staat en hoe lang het nog brandt, dus er komt geen nieuwe toestand en geen nieuwe
+byte bij. `web/fire-light.ts` is de rekenkant (hoe fel, welke vuren, hoeveel
+overdag), `web/render-three.ts` zet de lampen. De afweging staat in ADR 0008.
+
+| wat | waar | hoe het getest is |
+|---|---|---|
+| de felheid | `fireLightFor(remainingMs)`: vol, en de laatste minuut lineair naar 0 | `fire-light_test.ts`: doven is een ramp, geen sprong; een gedoofd vuur geeft 0 |
+| de flikkering | `fireFlicker(seconds)`, twee frequenties die elkaar niet delen | `fire-light_test.ts` meet de band (0,8..1,2) en de browsercontrole ziet twee metingen verschillen |
+| welke vuren | `planFireLights`: dichtstbij eerst, laagste id wint bij gelijke afstand | `fire-light_test.ts`: de tie-break hangt niet van de invoervolgorde af |
+| het daglicht | `fireLightVisibility(daylight)`: 1 's nachts, 0,25 overdag | `fire-light_test.ts`: de zon houdt overdag de scène |
+| de lampen | een vaste pool van `MAX_FIRE_LIGHTS` `PointLight`s, vanaf mount() donker | de browsercontrole: een vuur in de sim is een lamp met helderheid, en `lit <= fires` |
+
+Drie dingen om niet opnieuw te doen:
+
+- **Een lamp per frame aanmaken.** Dat lekt een object per frame en laat de
+  shader opnieuw compileren zodra het aantal lampen verandert. De pool bestaat
+  vanaf `mount()` en blijft donker; een vuur zet hem aan.
+- **Het licht uit de natte-grond- of weerstand halen.** Het vuur staat al in
+  `fireStates`; een tweede bron zou bij een gast kunnen afwijken van wat de host
+  ziet.
+- **Onbeperkt lampen.** Elke lamp kost elke materiaal in de scène. Zes is de
+  grens; het twintigste vuur is nooit het vuur waar je staat.
+
 ### Weer dat je voelt (epic #13)
 
 De effecten leven in de renderlaag, achter `setSky(SkyState)` (ADR 0005). De
@@ -297,9 +326,9 @@ Drie fouten die hier duur waren, staan in de commits en in PR #21 (gemerged als 
 
 ## Checks voor je begint
 
-`npm run check` + `npm run test` moeten groen zijn (48 testbestanden), en
+`npm run check` + `npm run test` moeten groen zijn (49 testbestanden), en
 `node scripts/browser-check.mjs` hoort te eindigen met "ALLE BROWSERCONTROLES OK"
-(168 controles). Draai die controle met een schone `/tmp` en zonder andere
+(172 controles). Draai die controle met een schone `/tmp` en zonder andere
 Chromium: achtergebleven `/tmp/wom-chrome-*`-profielen en een bezette
 poort 9333 laten de controle "Chromium startte niet" melden, wat op een codefout
 lijkt maar het niet is. Hetzelfde geldt voor een machine die krap bij geheugen

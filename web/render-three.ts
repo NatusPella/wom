@@ -10,6 +10,17 @@
 import * as THREE from 'three';
 import type { GeometryData, Renderable, V3 } from '../contracts/world-provider.ts';
 import { Precipitation, type PrecipitationKind } from './precipitation.ts';
+import {
+  FIRE_LIGHT_COLOUR,
+  FIRE_LIGHT_DISTANCE,
+  FIRE_LIGHT_INTENSITY,
+  MAX_FIRE_LIGHTS,
+  fireFlicker,
+  fireLightFor,
+  fireLightVisibility,
+  planFireLights,
+  type FireLightSource,
+} from './fire-light.ts';
 import { groundLook } from './wet-ground.ts';
 
 /** A plain RGB triple (0..1), as the game palette hands them out. */
@@ -43,6 +54,20 @@ export interface RenderBackend {
   setParticleScale(scale: number): void;
   /** How wet the ground is, 0 (dry) .. 1 (soaked); see #16. */
   setWetness(wetness: number): void;
+  /**
+   * Where the burning fires stand, in metres, with their remaining burn time
+   * (#30). Presentation only: the fires themselves are world state, and the
+   * renderer derives lamps from them without sending anything back.
+   */
+  setFires(fires: ReadonlyArray<FireLightSource>): void;
+  /** How many fires currently have a lamp. For a check, not for gameplay. */
+  litFireLights(): number;
+  /**
+   * The brightness of the strongest fire lamp right now, 0 when none burns. The
+   * flicker is the only thing this can prove from outside, so it has to be
+   * readable without a screenshot.
+   */
+  fireLightBrightness(): number;
 }
 
 /**
@@ -193,6 +218,15 @@ export function createRenderBackend(palette: Record<string, Rgb> = {}): RenderBa
   /** Whether the shadow map is on; decided once, from the renderer's GPU name. */
   let shadowsEnabled = false;
   /**
+   * Fires that cast light (#30), in a pool that is reused. A new PointLight per
+   * frame would leak one object per frame and force a shader recompile whenever
+   * the count changes, so lamps are created once and parked at intensity 0.
+   */
+  const fireLamps: THREE.PointLight[] = [];
+  /** The fires as last heard from the world, already in metres. */
+  let fireSources: FireLightSource[] = [];
+  let lastFireLightsAt = 0;
+  /**
    * The last sky handed to setSky, kept so a particle-scale change can be applied
    * without waiting for the weather to change. Without it, turning the rain off
    * would only take effect on the next different sky key - which on a steady
@@ -246,6 +280,36 @@ export function createRenderBackend(palette: Record<string, Rgb> = {}): RenderBa
     isoCamera.position.set(center.x + d, center.y + d, center.z + d);
     isoCamera.lookAt(center.x, center.y, center.z);
     isoCamera.updateProjectionMatrix();
+  }
+
+  /**
+   * Place the fire lamps and set their brightness (#30).
+   *
+   * The plan (which fires, nearest first) comes from `fire-light.ts`, so the
+   * choice is the same on every client and testable without a GPU. Aiming the
+   * plan at the *camera* rather than a fixed point keeps the six lamps with the
+   * player in a world of ninety-six metres.
+   */
+  function applyFireLamps(): void {
+    const anchor = isoActive && isoCamera ? isoCamera : camera;
+    const chosen = planFireLights(fireSources, anchor ? anchor.position : { x: 0, y: 0, z: 0 });
+    const daylight = lastSky ? lastSky.light : 0;
+    const visibility = fireLightVisibility(daylight);
+    const flicker = fireFlicker(performance.now() / 1000);
+    for (let i = 0; i < fireLamps.length; i++) {
+      const lamp = fireLamps[i];
+      const fire = chosen[i];
+      if (!fire) {
+        lamp.visible = false;
+        lamp.intensity = 0;
+        continue;
+      }
+      lamp.position.set(fire.x, fire.y + 0.4, fire.z);
+      // A fire that is out contributes nothing; `planFireLights` already dropped
+      // them, so this is the fade in the last minute.
+      lamp.intensity = FIRE_LIGHT_INTENSITY * fireLightFor(fire.remainingMs) * visibility * flicker;
+      lamp.visible = lamp.intensity > 0.01;
+    }
   }
 
   /**
@@ -353,6 +417,22 @@ export function createRenderBackend(palette: Record<string, Rgb> = {}): RenderBa
       world.add(ambient);
       ambientLight = ambient;
 
+      // Fire lamps exist from the first frame and start dark, so lighting a fire
+      // never recompiles the scene's shaders mid-game (#30). One per allowed
+      // lamp; a fire beyond that only keeps its glowing body.
+      for (let i = 0; i < MAX_FIRE_LIGHTS; i++) {
+        const lamp = new THREE.PointLight(
+          new THREE.Color(FIRE_LIGHT_COLOUR[0], FIRE_LIGHT_COLOUR[1], FIRE_LIGHT_COLOUR[2]).getHex(),
+          0,
+          FIRE_LIGHT_DISTANCE,
+          2,
+        );
+        lamp.visible = false;
+        lamp.castShadow = false;
+        world.add(lamp);
+        fireLamps.push(lamp);
+      }
+
       renderer = webgl;
       scene = world;
       camera = cam;
@@ -406,6 +486,8 @@ export function createRenderBackend(palette: Record<string, Rgb> = {}): RenderBa
       if (ambientLight) ambientLight.intensity = 0.8 * (0.35 + 0.65 * brightness) * gloom;
       scene.background = new THREE.Color(next.sky[0], next.sky[1], next.sky[2]);
       applyWetness(next.wetness);
+      // Daylight changed, so a fire may matter more or less (#30).
+      applyFireLamps();
     },
 
     /**
@@ -420,6 +502,31 @@ export function createRenderBackend(palette: Record<string, Rgb> = {}): RenderBa
 
     setCamera(pos: V3, yaw: number, pitch: number, fov: number = 60): void {
       applyCamera(pos, yaw, pitch, fov);
+    },
+
+    /**
+     * Remember where the fires are and refresh the lamps (#30).
+     *
+     * `render` refreshes them every frame for the flicker; doing it here too
+     * means a fire lit while the page is not drawing (a background tab, a check
+     * that never renders) is already lit on the next frame instead of a frame
+     * late.
+     */
+    setFires(fires: ReadonlyArray<FireLightSource>): void {
+      fireSources = fires.map((fire) => ({ ...fire }));
+      applyFireLamps();
+    },
+
+    litFireLights(): number {
+      let count = 0;
+      for (const lamp of fireLamps) if (lamp.visible && lamp.intensity > 0) count++;
+      return count;
+    },
+
+    fireLightBrightness(): number {
+      let best = 0;
+      for (const lamp of fireLamps) if (lamp.visible && lamp.intensity > best) best = lamp.intensity;
+      return best;
     },
 
     setIsoCamera(center: V3, zoom: number): void {
@@ -502,6 +609,10 @@ export function createRenderBackend(palette: Record<string, Rgb> = {}): RenderBa
       }
 
       this.stepPrecipitation();
+
+      // The fire flicker is a per-frame thing (#30): the positions only change on
+      // a tick, but the brightness has to move while the world stands still.
+      applyFireLamps();
 
       renderer.render(scene, isoActive && isoCamera ? isoCamera : camera);
     },

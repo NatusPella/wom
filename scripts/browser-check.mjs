@@ -725,6 +725,22 @@ async function main() {
     const stillOne = await solo.eval('window.__womStats()');
     check(stillOne.fires.length === 1, `een tweede Q op dezelfde plek maakt geen tweede vuur (${stillOne.fires.length})`);
 
+    // ---- het vuur geeft licht (#30) --------------------------------------
+    // Een vuur dat niet licht in een donkere nacht is een oranje blok. De lampen
+    // worden uit dezelfde `fireStates` gezet die de sim al bezit, dus dit bewijst
+    // de naad: wereld -> renderlaag, zonder nieuwe toestand over de lijn.
+    const lamps = await solo.waitFor('window.__womFireLights().lit >= 1', 5000, 'een brandende vuurlamp');
+    check(lamps, 'een vuur in de sim is licht in de renderlaag');
+    const lampNow = await solo.eval('window.__womFireLights()');
+    check(lampNow.lit <= lampNow.fires, `niet meer lampen dan vuren (${lampNow.lit}/${lampNow.fires})`);
+    // De flikkering moet echt bewegen: twee metingen kort na elkaar verschillen.
+    // Zonder dit zou een lamp met een vaste helderheid er ook door komen.
+    const lampA = await solo.eval('window.__womFireLightBrightness()');
+    await sleep(220);
+    const lampB = await solo.eval('window.__womFireLightBrightness()');
+    check(typeof lampA === 'number' && lampA > 0, `de lamp heeft een helderheid (${lampA})`);
+    check(Math.abs(lampA - lampB) > 1e-6, `en de vlam flikkert (${lampA} -> ${lampB})`);
+
     await solo.eval("localStorage.removeItem('wom-save-v1'); true");
 
     await solo.send('Page.navigate', { url: BASE + '?mode=solo&weer=sneeuw' });

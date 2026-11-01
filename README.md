@@ -83,6 +83,8 @@ presentatie, het weer en de kou blijven hetzelfde.
   `.specs-fire/standards/adr/0006-gladheid-is-snelheid-in-de-sim.md`.
 - **Besluit over natheid en vuur als toestand**:
   `.specs-fire/standards/adr/0007-natheid-en-vuur-als-toestand.md`.
+- **Besluit over het licht van een vuur in de renderlaag**:
+  `.specs-fire/standards/adr/0008-vuurlicht-in-de-renderlaag.md`.
 - **De game**: `epics/04-de-game.md` (survival + utility-AI-natuur).
 - **Uitvoerbare contracten**: `contracts/` (TypeScript; `npm run check` = `tsc --noEmit`).
 - **Epics**: `epics/` — één GitHub-issue-body per epic.

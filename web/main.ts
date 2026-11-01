@@ -455,6 +455,17 @@ async function start(): Promise<void> {
   // read the buffer without a screenshot, and the numbers come from the same
   // object the GPU uploads (see stepPrecipitation).
   (window as any).__womDrawn = () => backend.drawnPrecipitation();
+  /**
+   * Proof that a fire in the sim becomes light on screen (#30): the count of
+   * lamps with a brightness, next to the fires the sim knows. Both come from the
+   * objects that do the work, so a check cannot pass on a stale copy.
+   */
+  (window as any).__womFireLights = () => ({
+    fires: sim.fireStates.length,
+    lit: backend.litFireLights(),
+  });
+  /** The live brightness of the strongest lamp, so a check can see the flicker. */
+  (window as any).__womFireLightBrightness = () => backend.fireLightBrightness();
   (window as any).__womPrecip = () => {
     const b = backend.precipitationSample();
     return { count: backend.drawnPrecipitation(), sample: b };
@@ -549,6 +560,7 @@ async function start(): Promise<void> {
       const eye = eyeNow();
       backend.setCamera(eye, yaw, pitch);
       updateSky();
+      updateFires();
       backend.render(renderables);
       pumpAudio(player, eye);
       updateHud(player);
@@ -691,6 +703,31 @@ async function start(): Promise<void> {
     // Winter nights are the dangerous combination: cold and dark at once.
     const seasonNight = weather.season === Season.WINTER && weather.light < COLD_LIGHT;
     hudWeather.classList.toggle('koud', seasonNight);
+  }
+
+  /**
+   * Tell the renderer where the burning fires are (#30).
+   *
+   * The fires are world state, so this is a read: the sim already knows, a guest
+   * already got them in the snapshot, and nothing here decides anything. The
+   * key keeps the per-frame cost at a comparison on an unchanged world.
+   */
+  let lastFiresKey = '';
+  function updateFires(): void {
+    const fires = sim.fireStates;
+    let key = String(fires.length);
+    for (const fire of fires) key += `|${fire.id}:${fire.x}:${fire.z}:${Math.round(fire.remainingMs / 1000)}`;
+    if (key === lastFiresKey) return;
+    lastFiresKey = key;
+    backend.setFires(
+      fires.map((fire) => ({
+        id: fire.id,
+        x: fire.x / 100,
+        y: sim.heightAt(fire.x / 100, fire.z / 100),
+        z: fire.z / 100,
+        remainingMs: fire.remainingMs,
+      })),
+    );
   }
 
   let lastNav = '';
