@@ -27,7 +27,7 @@ import {
 } from './state.ts';
 import { Reader, Writer } from './codec.ts';
 import { FIXED_DT, STEP_HZ } from './step.ts';
-import { needRates, regrowMultiplier, weatherAt, type WeatherState } from './weather.ts';
+import { needRates, regrowMultiplier, slipperiness, tractionPerSecond, weatherAt, type WeatherState } from './weather.ts';
 
 export { STEP_HZ, FIXED_DT } from './step.ts';
 
@@ -35,7 +35,7 @@ const SLOT_COUNT = 16;
 /** Eye height above the ground, in cm. */
 const EYE_CM = 170;
 /** Walking speed in cm/s (4.6 m/s: brisk, but not a vehicle). */
-const WALK_SPEED = 460;
+export const WALK_SPEED = 460;
 /**
  * Gravity in cm/s². A little over real gravity, which is what makes a jump feel
  * snappy instead of floaty.
@@ -355,6 +355,8 @@ export class TerrainSim implements Sim {
       thirst: 0,
       alive: true,
       onGround: true,
+      vx: 0,
+      vz: 0,
     });
   }
 
@@ -365,14 +367,61 @@ export class TerrainSim implements Sim {
 
     const forward = (frame.buttons & Input.FORWARD ? 1 : 0) - (frame.buttons & Input.BACK ? 1 : 0);
     const strafe = (frame.buttons & Input.RIGHT ? 1 : 0) - (frame.buttons & Input.LEFT ? 1 : 0);
+
+    // Movement is momentum, not teleportation (#25). The keys decide which way
+    // the player *wants* to go and how fast; the ground decides how quickly the
+    // body can change what it is already doing. On dry ground both are
+    // immediate, on wet or frozen ground they are not - and that difference is
+    // the whole feature.
+    //
+    // The ground limits a change of velocity in cm/s per second, not as a
+    // per-step damping factor: friction is a force, and the honest consequence is
+    // that the slide is v²/(2a) - a long walk on ice and a short hop on a wet
+    // pavement, from one number. A damping factor can only express "slows down",
+    // never "slides far".
+    //
+    // It limits *change*, deliberately, and not always-on braking: braking while
+    // the player holds a key would cap his walking speed in the rain, and the
+    // rain is supposed to make him slide, not make him slow.
+    const slip = slipperiness(this.weather);
+    const change = WALK_SPEED * tractionPerSecond(slip) * FIXED_DT;
+
+    let wantX = 0;
+    let wantZ = 0;
     if (forward !== 0 || strafe !== 0) {
       const yaw = player.yaw / 100;
       const sin = Math.sin(yaw);
       const cos = Math.cos(yaw);
-      const perStep = (WALK_SPEED / STEP_HZ) / Math.hypot(forward, strafe);
-      player.x = clampCm(player.x + (-sin * forward + cos * strafe) * perStep, WORLD_SIZE);
-      player.z = clampCm(player.z + (-cos * forward - sin * strafe) * perStep, WORLD_SIZE);
+      const scale = WALK_SPEED / Math.hypot(forward, strafe);
+      wantX = (-sin * forward + cos * strafe) * scale;
+      wantZ = (-cos * forward - sin * strafe) * scale;
     }
+    if (slip < 0.05) {
+      // Dry ground has no gliding phase at all: the player is exactly where the
+      // keys say he is, and he stops in the same step he lets go.
+      player.vx = Math.round(wantX);
+      player.vz = Math.round(wantZ);
+    } else {
+      const dx = wantX - player.vx;
+      const dz = wantZ - player.vz;
+      const gap = Math.hypot(dx, dz);
+      if (gap <= change) {
+        player.vx = Math.round(wantX);
+        player.vz = Math.round(wantZ);
+      } else {
+        player.vx = Math.round(player.vx + (dx / gap) * change);
+        player.vz = Math.round(player.vz + (dz / gap) * change);
+      }
+      // Below walking speed a slide is noise, not motion: drop it so a player
+      // does not drift for a minute and the state stays small.
+      if (Math.abs(player.vx) + Math.abs(player.vz) < 3) {
+        player.vx = 0;
+        player.vz = 0;
+      }
+    }
+
+    player.x = clampCm(player.x + Math.round(player.vx * FIXED_DT), WORLD_SIZE);
+    player.z = clampCm(player.z + Math.round(player.vz * FIXED_DT), WORLD_SIZE);
 
     // Gravity + landing on the terrain surface (positions are in cm, vy in
     // cm/s). vy is a velocity, so it has to be scaled by the fixed step before
@@ -461,6 +510,8 @@ export class TerrainSim implements Sim {
     player.z = Math.round(spot.z * 100);
     player.y = Math.round((this.map.heightAt(spot.x, spot.z) + EYE_CM / 100) * 100);
     player.vy = 0;
+    player.vx = 0;
+    player.vz = 0;
     player.health = HEALTH_MAX;
     player.hunger = 0;
     player.thirst = 0;

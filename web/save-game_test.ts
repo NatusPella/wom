@@ -6,7 +6,8 @@
 
 import { SaveStore, type Migration } from '../engine/save.ts';
 import { FIXED_DT, Input, TerrainSim, encodeInput } from '../game/sim.ts';
-import { SAVE_VERSION, base64ToBytes, bytesToBase64, loadInto, savedTick } from './save-game.ts';
+import { SAVE_VERSION, SAVE_MIGRATIONS, base64ToBytes, bytesToBase64, loadInto, savedTick } from './save-game.ts';
+import { decodeState, stateTick } from '../game/state.ts';
 
 let failures = 0;
 function check(cond: boolean, msg: string) {
@@ -118,6 +119,63 @@ const IDLE = encodeInput({ buttons: 0, yaw: 0, pitch: 0 });
   const v1 = new SaveStore(storage, 'wom-save-v1', 1, migrations);
   const data = v1.load();
   check(data === 'gemigreerd:' + bytesToBase64(new Uint8Array([9, 8, 7])), 'een v0-save migreert naar v1');
+}
+
+// A world saved by the build before #25 is still the player's world afterwards.
+//
+// The state format gained a player velocity, so the bytes changed; the envelope
+// did not. Bumping SAVE_VERSION without a migration would make `SaveStore`
+// return null, and the player would open the game to find his world replaced by
+// a new one - the worst possible way to ship a feature.
+{
+  const storage = memStorage();
+  const old = new SaveStore(storage, 'wom-save-v1', 1);
+  const world = new TerrainSim({ seed: 5150, animals: 0, bushes: 0 });
+  world.ensurePlayer(0);
+  for (let i = 0; i < 600; i++) {
+    world.applyInput(0, IDLE);
+    world.step(FIXED_DT);
+  }
+  // Re-encode as v1: the same world, written by the older build.
+  old.save(bytesToBase64(asV1(world.serialize())));
+
+  const current = new SaveStore(storage, 'wom-save-v1', SAVE_VERSION, SAVE_MIGRATIONS);
+  const restored = new TerrainSim({ seed: 1, animals: 0, bushes: 0 });
+  check(loadInto(restored, current), 'een v1-save van de vorige build wordt geladen');
+  check(stateTick(asV1(world.serialize())) === stateTick(restored.serialize()),
+    'op dezelfde tick (' + stateTick(asV1(world.serialize())) + ' vs ' + stateTick(restored.serialize()) + ')');
+  const player = restored.playerAt(0)!;
+  check(player.vx === 0 && player.vz === 0, 'met een stilstaande speler, dus geen sprong');
+  check(player.health === world.playerAt(0)!.health, 'en dezelfde toestand als waar hij hem verliet');
+}
+
+/**
+ * The bytes of the same world in the v1 layout (no player velocity). Local to
+ * this test: the game itself never writes v1 any more.
+ */
+function asV1(bytes: Uint8Array): Uint8Array {
+  const decoded = decodeState(bytes)!;
+  const { state, heights } = decoded;
+  const out: number[] = [];
+  const u8 = (v: number): void => void out.push(v & 0xff);
+  const u16 = (v: number): void => { u8(v); u8(v >> 8); };
+  const u32 = (v: number): void => { u16(v); u16(v >>> 16); };
+  const i16 = (v: number): void => u16(v & 0xffff);
+  u8(1);
+  u32(state.seed);
+  u32(state.tick);
+  u32(state.rngState);
+  u16(heights.length);
+  for (const b of heights) u8(b);
+  u8(state.players.length);
+  for (const p of state.players) {
+    u8(p.slot); i16(p.x); i16(p.z); i16(p.y); i16(p.vy); i16(p.yaw); i16(p.pitch);
+    u8(p.health); u16(p.hunger); u16(p.thirst);
+    u8((p.alive ? 1 : 0) | (p.onGround ? 2 : 0));
+  }
+  u8(state.animals.length);
+  u8(state.bushes.length);
+  return new Uint8Array(out);
 }
 
 // savedTick: the menu has to name the right moment before any Sim exists (#19).

@@ -14,14 +14,21 @@ import type { Sim } from '../contracts/sim.ts';
 import { decodeState } from '../game/state.ts';
 
 /** Bumped whenever the meaning of a serialized Sim changes. */
-export const SAVE_VERSION = 1;
+export const SAVE_VERSION = 2;
 
 /**
- * Upgrades for saves written by older builds. Empty at version 1: there is
- * nothing older yet. The shape of each entry is `{ [fromVersion]: Migration }`,
- * i.e. the entry under key `0` turns a v0 save into a v1 save.
+ * Upgrades for saves written by older builds. The shape of each entry is
+ * `{ [fromVersion]: Migration }`, i.e. the entry under key `0` turns a v0 save
+ * into a v1 save.
+ *
+ * v1 -> v2 (#25): the state format itself gained a player velocity, and
+ * `decodeState` reads both versions, so the bytes need no rewriting. The
+ * envelope still has to move forward, or `SaveStore` treats a readable world as
+ * a broken save and the player gets a new world instead of his own.
  */
-export const SAVE_MIGRATIONS: Record<number, Migration> = {};
+export const SAVE_MIGRATIONS: Record<number, Migration> = {
+  1: (data) => data,
+};
 
 /** base64 for a byte array, in chunks (String.fromCharCode(...bytes) overflows the argument limit). */
 export function bytesToBase64(bytes: Uint8Array): string {

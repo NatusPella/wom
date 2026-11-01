@@ -12,7 +12,13 @@
 import { Reader, Writer } from './codec.ts';
 import type { TerrainDelta, TerrainNode } from './terrain-delta.ts';
 
-export const STATE_VERSION = 1;
+export const STATE_VERSION = 2;
+/**
+ * Version 1 had no horizontal velocity (#25). A v1 save is still readable: the
+ * two new fields start at rest, so an older world continues exactly where it
+ * was instead of vanishing from the menu.
+ */
+const STATE_VERSION_MIN = 1;
 
 /** Needs run 0 (sated) .. NEED_MAX (desperate). */
 export const NEED_MAX = 1000;
@@ -35,6 +41,13 @@ export interface PlayerState {
   thirst: number;
   alive: boolean;
   onGround: boolean;
+  /**
+   * Horizontal velocity in cm/s. Momentum, not a position: on a wet day the
+   * player keeps going for a moment after he lets go, and a guest has to be
+   * able to see that, so it is state that travels (#25).
+   */
+  vx: number;
+  vz: number;
 }
 
 export interface AnimalState {
@@ -108,12 +121,13 @@ export function encodeSnapshot(snap: Snapshot): Uint8Array {
 export function decodeSnapshot(bytes: Uint8Array): Snapshot | null {
   try {
     const r = new Reader(bytes);
-    if (r.u8() !== STATE_VERSION) return null;
+    const version = r.u8();
+    if (version < STATE_VERSION_MIN || version > STATE_VERSION) return null;
     const tick = r.u32();
 
     const players: PlayerState[] = [];
     const playerCount = r.u8();
-    for (let i = 0; i < playerCount; i++) players.push(readPlayer(r));
+    for (let i = 0; i < playerCount; i++) players.push(readPlayer(r, version));
 
     const animals: AnimalState[] = [];
     const animalCount = r.u8();
@@ -134,6 +148,18 @@ export function decodeSnapshot(bytes: Uint8Array): Snapshot | null {
 }
 
 // ---- serialize (full world) ------------------------------------------------
+
+export function stateTick(bytes: Uint8Array): number | null {
+  try {
+    const r = new Reader(bytes);
+    const version = r.u8();
+    if (version < STATE_VERSION_MIN || version > STATE_VERSION) return null;
+    r.u32();
+    return r.u32();
+  } catch {
+    return null;
+  }
+}
 
 export function encodeState(state: WorldState, heights: Uint8Array): Uint8Array {
   const w = new Writer(heights.length + 512);
@@ -160,7 +186,8 @@ export function encodeState(state: WorldState, heights: Uint8Array): Uint8Array 
 export function decodeState(bytes: Uint8Array): { state: WorldState; heights: Uint8Array } | null {
   try {
     const r = new Reader(bytes);
-    if (r.u8() !== STATE_VERSION) return null;
+    const version = r.u8();
+    if (version < STATE_VERSION_MIN || version > STATE_VERSION) return null;
     const seed = r.u32();
     const tick = r.u32();
     const rngState = r.u32();
@@ -170,7 +197,7 @@ export function decodeState(bytes: Uint8Array): { state: WorldState; heights: Ui
 
     const players: PlayerState[] = [];
     const playerCount = r.u8();
-    for (let i = 0; i < playerCount; i++) players.push(readPlayer(r));
+    for (let i = 0; i < playerCount; i++) players.push(readPlayer(r, version));
 
     const animals: AnimalState[] = [];
     const animalCount = r.u8();
@@ -200,9 +227,12 @@ function writePlayer(w: Writer, p: PlayerState): void {
   w.u16(p.hunger);
   w.u16(p.thirst);
   w.u8((p.alive ? 1 : 0) | (p.onGround ? 2 : 0));
+  // v2: the momentum that makes a wet day feel wet (#25).
+  w.i16(clampInt(p.vx, -32768, 32767));
+  w.i16(clampInt(p.vz, -32768, 32767));
 }
 
-function readPlayer(r: Reader): PlayerState {
+function readPlayer(r: Reader, version: number): PlayerState {
   const slot = r.u8();
   const x = r.i16();
   const z = r.i16();
@@ -214,10 +244,15 @@ function readPlayer(r: Reader): PlayerState {
   const hunger = r.u16();
   const thirst = r.u16();
   const flags = r.u8();
+  // A v1 save stops here for this player: it starts at rest, which is right for
+  // a world that was saved before anyone was sliding.
+  const vx = version >= 2 ? r.i16() : 0;
+  const vz = version >= 2 ? r.i16() : 0;
   return {
     slot, x, z, y, vy, yaw, pitch, health, hunger, thirst,
     alive: (flags & 1) !== 0,
     onGround: (flags & 2) !== 0,
+    vx, vz,
   };
 }
 

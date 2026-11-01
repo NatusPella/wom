@@ -38,7 +38,7 @@ import {
   PARTICLE_LEVELS, loadParticles, particleScale, saveParticles, type ParticleLevel,
 } from './particles-setting.ts';
 import { GameWorld } from '../game/world-game.ts';
-import { COLD_LIGHT, Season, WeatherKind, describeWeather, needExplanation, precipitationOf, type WeatherState } from '../game/weather.ts';
+import { COLD_LIGHT, Season, WeatherKind, describeWeather, needExplanation, precipitationOf, slipExplanation, slipperiness, type WeatherState } from '../game/weather.ts';
 import { describeSupply } from './nav.ts';
 import { FIXED_DT, Input, TerrainSim, encodeInput } from '../game/sim.ts';
 import type { PlayerState } from '../game/state.ts';
@@ -433,6 +433,11 @@ async function start(): Promise<void> {
         sunColour: appliedLook.colour,
         sunStrength: appliedLook.strength,
         sky: appliedLook.sky,
+        // The two lines the HUD shows about the weather (#18/#25), read from the
+        // same functions that produce them so a check can prove the player is
+        // told *why* the ground is slipping under him.
+        why: [needExplanation(sim.weather), slipExplanation(sim.weather)].filter(Boolean).join(' - '),
+        slip: Number(slipperiness(sim.weather).toFixed(3)),
       },
     };
   };
@@ -652,10 +657,11 @@ async function start(): Promise<void> {
     if (hudWeather.textContent !== line) hudWeather.textContent = line;
     // Why a need is moving faster, in the player's words (#18). The reason sits
     // next to the weather line rather than in the bars: a bar that is empty
-    // faster without saying why feels like an arbitrary punishment.
-    const why = needExplanation(weather);
-    const whyLine = why ?? '';
-    if (hudWhy.textContent !== whyLine) hudWhy.textContent = whyLine;
+    // faster without saying why feels like an arbitrary punishment. The ground
+    // slipping away (#25) goes on the same line, because it is the same kind of
+    // message - "this is why the world feels different right now".
+    const why = [needExplanation(weather), slipExplanation(weather)].filter(Boolean).join(' - ');
+    if (hudWhy.textContent !== why) hudWhy.textContent = why;
     // Winter nights are the dangerous combination: cold and dark at once.
     const seasonNight = weather.season === Season.WINTER && weather.light < COLD_LIGHT;
     hudWeather.classList.toggle('koud', seasonNight);

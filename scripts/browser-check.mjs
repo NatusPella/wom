@@ -15,6 +15,7 @@
 
 import { spawn } from 'node:child_process';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { readFileSync } from 'node:fs';
 
 // 127.0.0.1 rather than localhost: on a machine where localhost resolves to ::1
 // first, the static server (bound to IPv4) accepts the connection and never
@@ -193,10 +194,11 @@ async function hold(cdp, key, code, keyCode, ms) {
 async function makeWinterSave() {
   const { TerrainSim, FIXED_DT } = await import('../game/sim.ts');
   const { isCold } = await import('../game/weather.ts');
+  const { SAVE_VERSION } = await import('../web/save-game.ts');
   const sim = new TerrainSim({ seed: 1337 });
   while (!isCold(sim.weather)) sim.step(FIXED_DT);
   const bytes = sim.serialize();
-  return { version: 1, data: Buffer.from(bytes).toString('base64') };
+  return { version: SAVE_VERSION, data: Buffer.from(bytes).toString('base64') };
 }
 
 async function main() {
@@ -384,13 +386,43 @@ async function main() {
     await sleep(11000);
     const savedPos = await solo.eval('window.__womStats().player');
     const saveEnvelope = await solo.eval("(() => { try { return JSON.parse(localStorage.getItem('wom-save-v1')).version; } catch { return null; } })()");
-    check(saveEnvelope === 1, `de save heeft een versie (${saveEnvelope})`);
+    // Read the expected version from the source instead of repeating it: a
+    // hardcoded number here means every format bump fails a check that has
+    // nothing to do with the feature.
+    const saveVersion = Number(/export const SAVE_VERSION = (\d+)/.exec(
+      readFileSync(new URL('../web/save-game.ts', import.meta.url), 'utf8'))?.[1]);
+    check(saveEnvelope === saveVersion, `de save heeft versie ${saveVersion} (${saveEnvelope})`);
 
     await solo.send('Page.reload');
     await solo.waitFor("!!window.__womStats && window.__womStats().mode === 'solo'", 25000, 'de herlaadde pagina');
     const reloaded = await solo.eval('window.__womStats()');
     const drift = Math.hypot(reloaded.player.x - savedPos.x, reloaded.player.z - savedPos.z);
     check(drift < 1, `de wereld overleeft een herlaad: de speler staat ${drift.toFixed(2)} m van waar hij was`);
+
+    // ---- waarom de grond onder je wegschuift (#25) ------------------------
+    // The HUD line and the movement are driven by the same pure function, so the
+    // player can never be told "nat" while he walks as if it were dry. Read the
+    // text the player actually sees, not a copy of it.
+    const hudWhy = await solo.eval("document.getElementById('why').textContent");
+    const weatherNow = (await solo.eval('window.__womStats()')).weather;
+    check(hudWhy === weatherNow.why,
+      `de HUD zegt wat de wereld doet (${JSON.stringify(hudWhy)} vs ${JSON.stringify(weatherNow.why)})`);
+
+    // Momentum end to end: hold W, let go, and see whether the body carries on.
+    // On dry ground it must stop at once; on a wet or frozen day it must drift,
+    // because that is the whole point of the feature.
+    const slipNow = weatherNow.slip;
+    await hold(solo, 'w', 'KeyW', 87, 900);
+    const beforeRelease = await solo.eval('window.__womStats().player');
+    await sleep(400);
+    const afterRelease = await solo.eval('window.__womStats().player');
+    const carried = Math.hypot(afterRelease.x - beforeRelease.x, afterRelease.z - beforeRelease.z);
+    if (slipNow >= 0.25) {
+      check(carried > 0.05, `op gladde grond glijdt de speler door na loslaten (${carried.toFixed(2)} m bij gladheid ${slipNow})`);
+    } else {
+      check(carried < 0.05, `op droge grond staat hij meteen stil (${carried.toFixed(2)} m bij gladheid ${slipNow})`);
+      check(!/glijdt door/.test(hudWhy), `en dan belooft de HUD ook geen gladheid (${JSON.stringify(hudWhy)})`);
+    }
     // The player set the volume to 35% before the reload; a setting that resets
     // on every load is not a setting.
     const reloadedAudio = await solo.eval('window.__womAudio');
@@ -740,6 +772,20 @@ async function main() {
       'en noemt beide kanten, in gewone taal');
     check(coldHud.cold === true, 'de weermarkering staat op koud');
     check(coldHud.tick >= 129600, `de wereld is echt hervat op de bewaarde tick (${coldHud.tick})`);
+
+    // ---- glibberen op een gladde dag, end-to-end (#25) -------------------
+    // De winterwereld is de gladste wereld die het weer echt maakt. Dezelfde
+    // beweging als in de droge tak hierboven, maar nu moet de speler juist
+    // doorschuiven, en de HUD moet zeggen waarom.
+    const iceHud = await solo.eval('window.__womStats().weather');
+    check(iceHud.slip >= 0.25, `een winterwereld is glad (${iceHud.slip})`);
+    check(/glijdt door/.test(iceHud.why), `de HUD waarschuwt ervoor (${JSON.stringify(iceHud.why)})`);
+    await hold(solo, 'w', 'KeyW', 87, 1200);
+    const iceBefore = await solo.eval('window.__womStats().player');
+    await sleep(400);
+    const iceAfter = await solo.eval('window.__womStats().player');
+    const iceCarried = Math.hypot(iceAfter.x - iceBefore.x, iceAfter.z - iceBefore.z);
+    check(iceCarried > 0.1, `en de speler glijdt echt door na loslaten (${iceCarried.toFixed(2)} m)`);
 
     // Opruimen: de rest van de run hoort niet in een winterwereld te zitten.
     await solo.eval("localStorage.removeItem('wom-save-v1'); true");
