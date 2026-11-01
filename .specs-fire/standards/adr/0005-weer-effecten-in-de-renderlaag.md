@@ -49,6 +49,8 @@ export interface SkyState {
   sunDirection: { x: number; y: number; z: number };
   /** Kleur van het zonlicht op dit uur. */
   sunColour: [number, number, number];
+  /** 0..1, hoe sterk de zonnelamp staat; nul in de nacht (#22). */
+  sunStrength: number;
 }
 ```
 
@@ -64,6 +66,14 @@ uit `game/sun.ts`, een pure functie van het weer dat de sim al afleidde. De
 renderer rekent niets uit en kent geen seizoen, geen uur en geen `WeatherKind`;
 hij plaatst de lamp waar de wereld zegt en kopieert de kleur. Dat is dezelfde
 grens als bij de deeltjes, maar nu ook voor licht.
+
+Ook de *sterkte* van de lamp komt van de wereld (#22). De renderer leidde die
+eerst zelf af uit `light`, en dat ging mis: `light` heeft een bodem van 0.2 zodat
+de nacht leesbaar blijft, dus de lamp stond op 62% op het moment dat de
+zonsrichting van west naar oost klapte. Nu zegt `sunStrength` het, en is de lamp
+uit voordat de richting die sprong maakt. De les is dezelfde als bij `wet`: een
+waarde die de renderer zelf uit een andere waarde raadt, gaat vroeg of laat iets
+anders beweren dan de wereld.
 
 De renderer houdt zijn eigen deeltjesbuffer bij, advecteert die met een vaste
 snelheid en laat hem met de camera meebewegen. De posities zijn *niet*

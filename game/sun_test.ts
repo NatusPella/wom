@@ -13,6 +13,7 @@ import {
   skyLookAt,
   sunDirection,
   sunHeight,
+  sunStrength,
   sunlightColour,
   warmth,
 } from './sun.ts';
@@ -71,11 +72,79 @@ function near(a: number, b: number, eps: number): boolean {
     check(d.y >= MIN_LIGHT_HEIGHT - 1e-12,
       `het licht komt nooit van onderen of te laag (${f}, y=${d.y.toFixed(4)})`);
   }
-  // At noon the light comes from straight above; near the horizon it still comes
+  // At noon the light comes from straight above; while the sun is up it comes
   // from the east or the west, so the shadows keep swinging instead of sticking.
   check(lightDirection(0.5).x > -0.05 && lightDirection(0.5).x < 0.05, 'om 12:00 staat het licht boven');
-  check(lightDirection(0.1).x > 0.5, 'rond zonsopkomst komt het licht uit het oosten');
-  check(lightDirection(0.9).x < -0.5, 'en rond zonsondergang uit het westen');
+  check(lightDirection(0.3).x > 0.5, `in de ochtend komt het licht uit het oosten (${lightDirection(0.3).x.toFixed(2)})`);
+  check(lightDirection(0.7).x < -0.5, `in de middag uit het westen (${lightDirection(0.7).x.toFixed(2)})`);
+  // Well after sunset it lifts towards straight above instead of lying flat on
+  // the ground, and the lamp is off by then, so nobody sees which side it is on.
+  const deepNight = lightDirection(0.1);
+  check(deepNight.y > 0.8, `in de nacht staat de lamp vrijwel recht boven (${deepNight.y.toFixed(2)})`);
+  check(sunStrength(0.1) === 0, 'en is hij uit, dus die richting doet er niet toe');
+}
+
+// ---- the light does not jump: no 180-degree flip at midnight --------------
+{
+  // Range and unit length are not enough: the first version had both and still
+  // flipped from west to east in a single tick at midnight, because the floor
+  // on the elevation takes over where the sun goes straight down and then the
+  // sign of x alone decides the side. The lamp was still at 62% there, so the
+  // shadows visibly snapped. Continuity is a separate property; test it.
+  let previous = lightDirection(0);
+  let worst = 1;
+  let worstAt = 0;
+  for (let minute = 1; minute <= 1440; minute++) {
+    const next = lightDirection((minute / 1440) % 1);
+    const dot = previous.x * next.x + previous.y * next.y + previous.z * next.z;
+    if (dot < worst) { worst = dot; worstAt = minute; }
+    previous = next;
+  }
+  check(worst > 0.9,
+    `de lichtrichting draait nergens in een sprong (kleinste dot ${worst.toFixed(4)} om minuut ${worstAt})`);
+
+  // The same around midnight tick by tick, which is where it broke.
+  const before = lightDirection((9599 % 9600) / 9600);
+  const after = lightDirection(0);
+  check(before.x * after.x + before.y * after.y + before.z * after.z > 0.9,
+    `over de dagwissel blijft de kant dezelfde (${before.x.toFixed(3)} -> ${after.x.toFixed(3)})`);
+}
+
+// ---- the sun's own strength fades out at night ----------------------------
+{
+  // The renderer used to guess this from the sky's brightness, which has a floor
+  // of 0.2 at night: a lamp left at 62% while its direction flipped is exactly
+  // what made the jump visible. The world says how strong the sun is; the
+  // renderer copies it (ADR 0005).
+  const night = skyLookAt(weatherAt(1337, 0));
+  const noon = skyLookAt({ ...weatherAt(1337, 9600 / 2), dayFraction: 0.5 });
+  check(night.strength < 0.02, `om middernacht is de zon vrijwel uit (${night.strength.toFixed(4)})`);
+  check(noon.strength > 0.9, `om 12:00 staat hij vol aan (${noon.strength.toFixed(4)})`);
+
+  // Continuous over the whole day, so dimming can never pop either. The day here
+  // is 160 seconds, so dawn is genuinely quick: a minute is a big slice. What
+  // matters is that the *sun-light* product - strength times direction, the
+  // thing the lamp actually does - stays continuous, and that no step is a jump
+  // of the size the flip was before (0.62 out of 1).
+  let previous = skyLookAt(weatherAt(1337, 0)).strength;
+  let worst = 0;
+  for (let minute = 1; minute <= 1440; minute++) {
+    const next = skyLookAt(weatherAt(1337, minute * 60)).strength;
+    worst = Math.max(worst, Math.abs(next - previous));
+    previous = next;
+  }
+  check(worst < 0.1, `de sterkte van de zon springt nergens (grootste stap ${worst.toFixed(4)})`);
+
+  // Tick by tick, which is what the player actually sees.
+  let tickBefore = skyLookAt(weatherAt(1337, 0));
+  let worstTick = 0;
+  for (let tick = 1; tick < 9600; tick += 1) {
+    const now = skyLookAt(weatherAt(1337, tick));
+    const lit = (s: typeof now): number => s.strength;
+    worstTick = Math.max(worstTick, Math.abs(lit(now) - lit(tickBefore)));
+    tickBefore = now;
+  }
+  check(worstTick < 0.005, `per tick is de stap onzichtbaar klein (${worstTick.toFixed(5)})`);
 }
 
 // ---- warmth: orange at the horizon, white at noon -------------------------

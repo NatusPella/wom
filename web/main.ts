@@ -431,6 +431,7 @@ async function start(): Promise<void> {
         wetness: Number(wetGround.wetness.toFixed(3)),
         sunDirection: appliedLook.direction,
         sunColour: appliedLook.colour,
+        sunStrength: appliedLook.strength,
         sky: appliedLook.sky,
       },
     };
@@ -644,6 +645,7 @@ async function start(): Promise<void> {
         sky: look.sky,
         sunDirection: look.direction,
         sunColour: look.colour,
+        sunStrength: look.strength,
       });
     }
     const line = describeWeather(weather);

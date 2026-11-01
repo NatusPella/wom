@@ -27,6 +27,11 @@ export interface SkyLook {
   colour: Rgb;
   /** 0 loud storm .. 1 clear: how much of the sun's light gets through. */
   clarity: number;
+  /**
+   * 0..1, how strong the sun lamp is. Zero by night, so the moment the lifted
+   * direction turns from west to east is not lit at all.
+   */
+  strength: number;
 }
 
 // Palette. The night is a deep blue rather than black so the world stays
@@ -93,17 +98,45 @@ export function sunDirection(dayFraction: number): SunDirection {
  * unit length by construction and `y >= MIN_LIGHT_HEIGHT` holds exactly.
  *
  * The azimuth is kept, so the shadows still swing east to west.
+ *
+ * Under the horizon the elevation keeps rising towards straight up, and it does
+ * so *smoothly*: at midnight the sun is directly below the ground, so the
+ * horizontal part is zero and the sign of x alone would decide whether the light
+ * comes from the west or the east. A hard floor made that a 180-degree flip in
+ * one tick - twice a day, with the lamp still at 62%. Now the horizontal part
+ * shrinks to nothing exactly where the flip happens, so the direction turns
+ * instead of snapping, and `sunStrength` is zero by then.
  */
 export const MIN_LIGHT_HEIGHT = 0.08;
 
 export function lightDirection(dayFraction: number): SunDirection {
   const d = sunDirection(dayFraction);
-  const height = Math.max(d.y, MIN_LIGHT_HEIGHT);
+  const floor = Math.max(d.y, MIN_LIGHT_HEIGHT);
+  // 0 above the horizon, 1 with the sun at its lowest: the lift eases in.
+  const below = clamp01(-d.y);
+  const height = floor + (1 - floor) * smoothstep(below);
   // sin(elevation) split over x and z in the sun's own horizontal direction.
   const flat = Math.sqrt(Math.max(0, 1 - height * height));
   const horizontal = Math.hypot(d.x, d.z);
   if (horizontal === 0) return { x: 0, y: 1, z: 0 };
   return { x: (d.x / horizontal) * flat, y: height, z: (d.z / horizontal) * flat };
+}
+
+/**
+ * How strong the sun lamp is, 0..1. Daylight profile is unchanged; what is new
+ * is that it reaches zero before midnight, so the point where the direction
+ * turns from west to east is a point where nothing is lit from that side.
+ *
+ * This used to be guessed by the renderer from the sky's brightness, which has a
+ * floor of 0.2 so the night stays readable - hence a lamp at 62% exactly when
+ * its direction flipped (ADR 0005: the world says it, the renderer copies it).
+ */
+export function sunStrength(dayFraction: number): number {
+  const h = sunHeight(dayFraction);
+  const daylight = 0.4 + 0.6 * clamp01(h);
+  // Fade out over the first stretch below the horizon; the flip is at h = -1.
+  const night = smoothstep(clamp01((h + 0.3) / 0.3));
+  return daylight * night;
 }
 
 /** 0 at noon .. 1 with the sun on the horizon: how warm the light looks. */
@@ -171,5 +204,6 @@ export function skyLookAt(weather: WeatherState): SkyLook {
     direction: lightDirection(weather.dayFraction),
     colour: sunlightColour(weather.dayFraction, clarity),
     clarity,
+    strength: sunStrength(weather.dayFraction),
   };
 }

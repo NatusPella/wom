@@ -567,11 +567,23 @@ async function main() {
     // functie ook echt oplevert (geen tweede formule in de renderer), en de
     // functie moet de zon van oost naar west laten gaan.
     const sunMove = await solo.eval(`(async () => {
-      const { lightDirection, sunDirection, MIN_LIGHT_HEIGHT } = await import('/game/sun.js');
+      const { lightDirection, sunDirection, MIN_LIGHT_HEIGHT, sunStrength } = await import('/game/sun.js');
+      // Dense enough to hit the curve: a coarse grid misses it by up to 7e-3
+      // now that the lift is smooth instead of a flat plateau.
       let matches = false;
-      for (let i = 0; i <= 400; i++) {
-        const d = lightDirection(i / 400);
+      for (let i = 0; i <= 4000; i++) {
+        const d = lightDirection(i / 4000);
         if (Math.abs(d.x - ${sun.x}) < 1e-3 && Math.abs(d.y - ${sun.y}) < 1e-3) { matches = true; break; }
+      }
+      // The lamp must be off where the direction turns, otherwise the turn is a
+      // visible snap (#22). Walk every minute and keep the worst turn and the
+      // strength at midnight.
+      let worstDot = 1;
+      let dayStart = lightDirection(0);
+      for (let m = 1; m <= 1440; m++) {
+        const next = lightDirection((m / 1440) % 1);
+        worstDot = Math.min(worstDot, dayStart.x * next.x + dayStart.y * next.y + dayStart.z * next.z);
+        dayStart = next;
       }
       return {
         matches,
@@ -579,6 +591,9 @@ async function main() {
         east: sunDirection(0.25).x,
         west: sunDirection(0.75).x,
         floor: MIN_LIGHT_HEIGHT,
+        worstDot,
+        nightStrength: sunStrength(0),
+        noonStrength: sunStrength(0.5),
       };
     })()`);
     check(sunMove.matches,
@@ -587,6 +602,13 @@ async function main() {
     check(sunMove.east > 0.5 && sunMove.west < -0.5,
       `de zon draait van oost (${sunMove.east.toFixed(2)}) naar west (${sunMove.west.toFixed(2)})`);
     check(sunMove.floor > 0, `en het licht heeft een bodem boven de horizon (${sunMove.floor})`);
+    // #22: geen sprong om middernacht, en de lamp is daar uit.
+    check(sunMove.worstDot > 0.9,
+      `de zonsrichting klapt nergens om (kleinste dot ${sunMove.worstDot.toFixed(4)})`);
+    check(sunMove.nightStrength < 0.02,
+      `om middernacht staat de zonnelamp uit (${sunMove.nightStrength.toFixed(4)})`);
+    check(sunMove.noonStrength > 0.9,
+      `en om 12:00 vol aan (${sunMove.noonStrength.toFixed(4)})`);
 
     await solo.send('Page.navigate', { url: BASE + '?mode=solo&weer=geen' });
     await solo.waitFor("!!window.__womStats && window.__womStats().mode === 'solo'", 25000, 'de droge pagina');
@@ -797,30 +819,41 @@ async function main() {
     check(guestSky.weather.kind === hostSky.weather.kind,
       `en heeft hetzelfde weer (${guestSky.weather.kind} / ${hostSky.weather.kind})`);
 
-    let closest = { dTick: Infinity, host: hostSky, guest: guestSky };
-    for (let i = 0; i < 15 && Math.abs(closest.dTick) > 3; i++) {
-      await foreground(host);
-      const h = await host.eval('window.__womStats()');
-      await foreground(guest);
-      const g = await guest.eval('window.__womStats()');
-      if (Math.abs(h.tick - g.tick) < Math.abs(closest.dTick)) closest = { dTick: h.tick - g.tick, host: h, guest: g };
+    // De hemel is een pure functie van (seed, tick) en gaat dus nooit over de
+    // lijn. Dat is een bewering over *afleiding*, niet over gelijklopen: twee
+    // tabs lopen tientallen ticks uiteen en de zon beweegt per tick. Wat je hier
+    // moet bewijzen is dat elke tab de hemel uit zijn eigen tick uitrekent.
+    //
+    // De vorige versie probeerde de klokken gelijk te zetten en vergeleek dan de
+    // hemel. Dat meet de klok: het verschil tussen twee CDP-reads was groter dan
+    // de drempel, dus de check viel om op ~80 ms leestijd (#23). En hij zei niets
+    // over de afleiding - een gast die een vaste hemel had, kwam er ook door.
+    const derivedIn = async (page) => page.eval(`(async () => {
+      const { skyLookAt } = await import('/game/sun.js');
+      const { weatherAt } = await import('/game/weather.js');
+      // Eén snapshot van de stats, niet twee: tussen twee reads loopt de tick.
+      const stats = window.__womStats();
+      const look = skyLookAt(weatherAt(stats.seed, stats.tick));
+      return { look, shown: stats.weather, tick: stats.tick, seed: stats.seed };
+    })()`);
+
+    for (const [name, page] of [['host', host], ['gast', guest]]) {
+      const d = await derivedIn(page);
+      check(nearVec(d.shown.sunDirection, d.look.direction, 1e-6),
+        `${name} leidt de zonsrichting af uit zijn eigen tick (${d.tick})`);
+      check(nearVec(d.shown.sky, d.look.sky, 1e-6),
+        `en de hemelkleur, zonder dat er iets over de lijn ging`);
+      check(Math.abs(d.shown.sunStrength - d.look.strength) < 1e-6,
+        `en de sterkte van de zon (${d.shown.sunStrength?.toFixed(3)})`);
     }
-    check(Math.abs(closest.dTick) <= 3,
-      `de klokken van host en gast komen bij elkaar in de buurt (${closest.dTick} ticks)`);
-    const hostLook = closest.host.weather;
-    const guestLook = closest.guest.weather;
-    check(nearVec(guestLook.sunDirection, hostLook.sunDirection, 0.02),
-      `de gast leidt dezelfde zonsrichting af (${JSON.stringify(guestLook.sunDirection)} / ${JSON.stringify(hostLook.sunDirection)})`);
-    check(nearVec(guestLook.sky, hostLook.sky, 0.02),
-      `en dezelfde hemelkleur, zonder dat er iets over de lijn ging (${JSON.stringify(guestLook.sky)})`);
     // En de grens: natheid is presentatie met een eigen klok. Een gast die later
     // binnenkomt begint droog en ziet de bui boven zich - dat mag verschillen,
     // want het is geen spelregel. Beide waarden moeten dus geldig zijn, niet
     // gelijk.
-    check(typeof guestLook.wetness === 'number' && guestLook.wetness >= 0 && guestLook.wetness <= 1,
-      `de natheid van de gast is een geldige waarde (${guestLook.wetness})`);
-    check(typeof hostLook.wetness === 'number' && hostLook.wetness >= 0 && hostLook.wetness <= 1,
-      `en die van de host ook (${hostLook.wetness})`);
+    check(typeof guestSky.weather.wetness === 'number' && guestSky.weather.wetness >= 0 && guestSky.weather.wetness <= 1,
+      `de natheid van de gast is een geldige waarde (${guestSky.weather.wetness})`);
+    check(typeof hostSky.weather.wetness === 'number' && hostSky.weather.wetness >= 0 && hostSky.weather.wetness <= 1,
+      `en die van de host ook (${hostSky.weather.wetness})`);
 
     // The guest's input must land on the host. The real proof is the host's copy
     // of the GUEST's body moving, not just the host's own tick advancing.

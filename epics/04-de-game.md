@@ -47,9 +47,11 @@ onderdeel waar de wereld zich later mee onderscheidt van een generieke voxel-dem
 
 ## Buiten scope
 
-- Weer en seizoenen als *zichtbaar* effect: het model bestaat (`game/weather.ts`,
-  regen, kou, seizoenen) en de HUD toont het, maar er zijn nog geen deeltjes of
-  natte oppervlakken. Zie epic #5.
+- ~~Weer en seizoenen als *zichtbaar* effect: er zijn nog geen deeltjes of
+  natte oppervlakken~~ - **inmiddels gebouwd** in epic #13 "Weer dat je voelt":
+  regen en sneeuw als deeltjes (#15), natte grond die opdroogt (#16) en een
+  bewegende zon (#17). De zon en het licht staan in de render-laag, niet in de
+  sim (ADR 0005).
 - Mensen als NPC's; de natuur is dierlijk.
 - Tekst- en voicechat (later, opt-in, volgens de constitution).
 - ~~Echte P2P over het internet~~ — **inmiddels gebouwd** als issue #8:
