@@ -756,6 +756,61 @@ async function main() {
     check(guestStats.renderables > 0, `de gast rendert de wereld (${guestStats.renderables} objecten)`);
     check(guestStats.player !== null, 'de gast heeft een eigen speler');
 
+    // ---- wat ziet een gast van het weer (epic #13, ADR 0005) -------------
+    // De hemel, de zon en de natte grond worden per client afgeleid uit (seed,
+    // tick); er gaat geen druppel over de lijn. Dat is alleen waar als de gast
+    // hetzelfde uitrekent, dus dat wordt hier vergeleken in plaats van beloofd.
+    //
+    // De gast wacht niet op de tick van de host: twee tabs lopen tientallen ticks
+    // uit elkaar en de zon beweegt per tick. Een strakke vergelijking zou dan de
+    // klok meten in plaats van de wereld. Daarom wordt er gewacht tot de klokken
+    // bij elkaar in de buurt zijn en pas dan vergeleken; lukt dat niet, dan faalt
+    // de check met de gemeten afstand erbij in plaats van met een vaag getal.
+    const hostSky = await host.eval('window.__womStats()');
+    const guestSky = await guest.eval('window.__womStats()');
+    // Kleuren komen als array, de zonsrichting als {x,y,z}; allebei in dezelfde
+    // helper, want "ongeveer gelijk" hoort op één plek te staan.
+    const nearVec = (a, b, eps) => {
+      if (Array.isArray(a) && Array.isArray(b)) {
+        return a.length === b.length && a.every((v, i) => Math.abs(v - b[i]) <= eps);
+      }
+      if (a && b && typeof a === 'object' && typeof b === 'object') {
+        return ['x', 'y', 'z'].every((k) => Math.abs(a[k] - b[k]) <= eps);
+      }
+      return false;
+    };
+    // Seizoen en weer hangen van de tick af, maar veranderen traag: die mogen
+    // altijd vergeleken worden. De zon niet.
+    check(guestSky.weather.season === hostSky.weather.season,
+      `de gast zit in hetzelfde seizoen (${guestSky.weather.season} / ${hostSky.weather.season})`);
+    check(guestSky.weather.kind === hostSky.weather.kind,
+      `en heeft hetzelfde weer (${guestSky.weather.kind} / ${hostSky.weather.kind})`);
+
+    let closest = { dTick: Infinity, host: hostSky, guest: guestSky };
+    for (let i = 0; i < 15 && Math.abs(closest.dTick) > 3; i++) {
+      await foreground(host);
+      const h = await host.eval('window.__womStats()');
+      await foreground(guest);
+      const g = await guest.eval('window.__womStats()');
+      if (Math.abs(h.tick - g.tick) < Math.abs(closest.dTick)) closest = { dTick: h.tick - g.tick, host: h, guest: g };
+    }
+    check(Math.abs(closest.dTick) <= 3,
+      `de klokken van host en gast komen bij elkaar in de buurt (${closest.dTick} ticks)`);
+    const hostLook = closest.host.weather;
+    const guestLook = closest.guest.weather;
+    check(nearVec(guestLook.sunDirection, hostLook.sunDirection, 0.02),
+      `de gast leidt dezelfde zonsrichting af (${JSON.stringify(guestLook.sunDirection)} / ${JSON.stringify(hostLook.sunDirection)})`);
+    check(nearVec(guestLook.sky, hostLook.sky, 0.02),
+      `en dezelfde hemelkleur, zonder dat er iets over de lijn ging (${JSON.stringify(guestLook.sky)})`);
+    // En de grens: natheid is presentatie met een eigen klok. Een gast die later
+    // binnenkomt begint droog en ziet de bui boven zich - dat mag verschillen,
+    // want het is geen spelregel. Beide waarden moeten dus geldig zijn, niet
+    // gelijk.
+    check(typeof guestLook.wetness === 'number' && guestLook.wetness >= 0 && guestLook.wetness <= 1,
+      `de natheid van de gast is een geldige waarde (${guestLook.wetness})`);
+    check(typeof hostLook.wetness === 'number' && hostLook.wetness >= 0 && hostLook.wetness <= 1,
+      `en die van de host ook (${hostLook.wetness})`);
+
     // The guest's input must land on the host. The real proof is the host's copy
     // of the GUEST's body moving, not just the host's own tick advancing.
     const guestSlotOf = (stats) => stats.slots.find((s) => s.slot !== 0);
