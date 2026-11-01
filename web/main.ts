@@ -32,7 +32,7 @@ import { createAudioSink, type AudioSink } from './audio-web.ts';
 import type { Storage } from '../engine/save.ts';
 import { loadAudio, saveAudio } from './audio-settings.ts';
 import { GameWorld } from '../game/world-game.ts';
-import { Season, WeatherKind, describeWeather, precipitationOf } from '../game/weather.ts';
+import { COLD_LIGHT, Season, WeatherKind, describeWeather, needExplanation, precipitationOf } from '../game/weather.ts';
 import { describeSupply } from './nav.ts';
 import { FIXED_DT, Input, TerrainSim, encodeInput } from '../game/sim.ts';
 import type { PlayerState } from '../game/state.ts';
@@ -58,6 +58,7 @@ const hudHunger = document.getElementById('hunger') as HTMLElement;
 const hudThirst = document.getElementById('thirst') as HTMLElement;
 const hudStatus = document.getElementById('status') as HTMLElement;
 const hudWeather = document.getElementById('weather') as HTMLElement;
+const hudWhy = document.getElementById('why') as HTMLElement;
 const hudDeaths = document.getElementById('deaths') as HTMLElement;
 const meterHealth = document.getElementById('health-meter') as HTMLElement;
 const meterHunger = document.getElementById('hunger-meter') as HTMLElement;
@@ -477,8 +478,14 @@ async function start(): Promise<void> {
     }
     const line = describeWeather(weather);
     if (hudWeather.textContent !== line) hudWeather.textContent = line;
+    // Why a need is moving faster, in the player's words (#18). The reason sits
+    // next to the weather line rather than in the bars: a bar that is empty
+    // faster without saying why feels like an arbitrary punishment.
+    const why = needExplanation(weather);
+    const whyLine = why ?? '';
+    if (hudWhy.textContent !== whyLine) hudWhy.textContent = whyLine;
     // Winter nights are the dangerous combination: cold and dark at once.
-    const seasonNight = weather.season === Season.WINTER && weather.light < 0.45;
+    const seasonNight = weather.season === Season.WINTER && weather.light < COLD_LIGHT;
     hudWeather.classList.toggle('koud', seasonNight);
   }
 
