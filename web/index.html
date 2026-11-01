@@ -13,6 +13,7 @@
     #hud { position: fixed; left: 12px; bottom: 12px; display: grid; gap: 4px; width: 208px; }
     #weather { font: 12px/1.3 system-ui, sans-serif; color: #e8eef5; text-shadow: 0 1px 3px #000a; letter-spacing: .02em; }
     #weather.koud { color: #9fd0ff; }
+    #why { font: 12px/1.3 system-ui, sans-serif; color: #cfe0f0; text-shadow: 0 1px 3px #000a; min-height: 1em; }
     #deaths { font: 12px/1.3 system-ui, sans-serif; color: #ffb4a8; text-shadow: 0 1px 3px #000a; min-height: 1em; }
     #nav { font: 12px/1.3 system-ui, sans-serif; color: #cfe9c0; text-shadow: 0 1px 3px #000a; min-height: 1em; }
     .bar { position: relative; height: 18px; border-radius: 4px; background: rgba(0,0,0,.35);
@@ -41,11 +42,11 @@
     html.cb-tritanopia #hunger-fill { background: #cc79a7; }
     html.cb-tritanopia #thirst-fill { background: #009e73; }
     /* Subtitle scale from the a11y config (sub-75 .. sub-200). */
-    html.sub-75 #weather, html.sub-75 #nav, html.sub-75 #deaths { font-size: 10px; }
-    html.sub-125 #weather, html.sub-125 #nav, html.sub-125 #deaths { font-size: 15px; }
-    html.sub-150 #weather, html.sub-150 #nav, html.sub-150 #deaths { font-size: 18px; }
-    html.sub-175 #weather, html.sub-175 #nav, html.sub-175 #deaths { font-size: 21px; }
-    html.sub-200 #weather, html.sub-200 #nav, html.sub-200 #deaths { font-size: 24px; }
+    html.sub-75 #weather, html.sub-75 #why, html.sub-75 #nav, html.sub-75 #deaths { font-size: 10px; }
+    html.sub-125 #weather, html.sub-125 #why, html.sub-125 #nav, html.sub-125 #deaths { font-size: 15px; }
+    html.sub-150 #weather, html.sub-150 #why, html.sub-150 #nav, html.sub-150 #deaths { font-size: 18px; }
+    html.sub-175 #weather, html.sub-175 #why, html.sub-175 #nav, html.sub-175 #deaths { font-size: 21px; }
+    html.sub-200 #weather, html.sub-200 #why, html.sub-200 #nav, html.sub-200 #deaths { font-size: 24px; }
     /* Visible focus target for keyboard players. */
     button:focus-visible, input:focus-visible { outline: 3px solid #ffd166; outline-offset: 2px; }
     /* Screen readers get the HUD as text; the bars are decoration. */
@@ -80,6 +81,15 @@
     .bind-row button { min-width: 96px; min-height: 32px; font-size: 12px; }
     .bind-row button.listening { background: #ffd166; }
     .hint-small { font-size: 12px; color: #456; margin: 4px 0 8px; }
+    /* The menu's sky (#19): a slightly larger line, since it is the first thing
+       that tells a guest what they are walking into. */
+    #menu-weather { display: grid; gap: 2px; padding: 8px 10px; border-radius: 6px;
+                    background: #eef3f8; box-shadow: inset 0 0 0 1px #cbd8e6; }
+    /* `display: grid` above beats the browser's own [hidden] rule, so the block
+       would show its empty paragraphs before the menu painted anything. */
+    #menu-weather[hidden] { display: none; }
+    .menu-weather-line { margin: 0; font-size: 14px; font-weight: 600; color: #234; }
+    #menu-weather .hint-small { margin: 2px 0 0; }
     .error { color: #a11; font-size: 13px; }
     #p2p textarea { width: 100%; box-sizing: border-box; font-family: ui-monospace, monospace;
                     font-size: 11px; word-break: break-all; }
@@ -133,6 +143,7 @@
     <div class="bar" role="meter" aria-label="Honger" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="hunger-meter"><div class="fill" id="hunger-fill"></div><div class="label" aria-hidden="true"><span>Honger</span><span id="hunger">0%</span></div></div>
     <div class="bar" role="meter" aria-label="Dorst" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="thirst-meter"><div class="fill" id="thirst-fill"></div><div class="label" aria-hidden="true"><span>Dorst</span><span id="thirst">0%</span></div></div>
     <div id="weather">lente · helder · 20°</div>
+    <div id="why" role="status"></div>
     <div id="deaths" role="status"></div>
     <div id="nav"></div>
   </div>
@@ -140,6 +151,11 @@
   <div id="menu">
     <div class="panel">
       <h1>World of Macedonia</h1>
+      <div id="menu-weather" hidden>
+        <p id="menu-weather-line" class="menu-weather-line"></p>
+        <p id="menu-weather-note" class="hint-small"></p>
+        <p id="menu-weather-why" class="hint-small"></p>
+      </div>
       <p>Een survival-sandbox op een geterravormd eiland. Houd dorst en honger in de gaten en kijk uit voor de dieren.</p>
       <div class="row">
         <button class="primary" id="start-solo">Alleen spelen</button>
@@ -186,6 +202,21 @@
           </div>
         </div>
         <div id="p2p-error" class="error" hidden></div>
+      </details>
+      <div class="sep"></div>
+      <details id="beeld-settings">
+        <summary>Beeld</summary>
+        <p class="hint-small">Regen en sneeuw zijn deeltjes die elke frame opnieuw getekend worden. Op een zwakke
+        machine kun je ze minder maken of uitzetten; het weer zelf blijft hetzelfde, je voelt de kou nog
+        steeds.</p>
+        <div class="row">
+          <label for="particles">Neerslag</label>
+          <select id="particles">
+            <option value="vol">vol</option>
+            <option value="minder">minder</option>
+            <option value="uit">uit (meest vloeiend)</option>
+          </select>
+        </div>
       </details>
       <div class="sep"></div>
       <details id="audio-settings">

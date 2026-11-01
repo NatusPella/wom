@@ -168,12 +168,42 @@ export function weatherAt(seed: number, tick: number): WeatherState {
   };
 }
 
+/** Below this much light a winter day counts as cold for the body. */
+export const COLD_LIGHT = 0.45;
+
+/**
+ * Does the player feel the cold? Winter plus little light: a bright winter noon
+ * is cold outside but not cold *to the body*, and it is the dark hours that
+ * change what the player needs.
+ */
+export function isCold(w: WeatherState): boolean {
+  return w.season === Season.WINTER && w.light < COLD_LIGHT;
+}
+
 export interface NeedRates {
   /** Multiplier on how fast thirst builds (1 = normal). */
   thirst: number;
   /** Multiplier on how fast hunger builds (1 = normal). */
   hunger: number;
 }
+
+/**
+ * Bounds on a need's multiplier, in two stages.
+ *
+ * The weather's own temperature term is clamped to the *neutral* band first, and
+ * the cold factor is applied to that. Without the two stages a winter night sits
+ * on the floor already, and the cold would have nowhere left to show up (#18):
+ * the numbers would say "cold" while the rate stayed identical. The final band
+ * is wider so the cold factor stays visible instead of being clamped away.
+ */
+export const THIRST_RATE_MIN = 0.3;
+export const THIRST_RATE_MAX = 2.2;
+export const HUNGER_RATE_MIN = 0.6;
+export const HUNGER_RATE_MAX = 2;
+const THIRST_NEUTRAL_MIN = 0.45;
+const THIRST_NEUTRAL_MAX = 2.2;
+const HUNGER_NEUTRAL_MIN = 0.6;
+const HUNGER_NEUTRAL_MAX = 1.8;
 
 /**
  * How the weather changes the player's needs. Warm and dry costs water; rain
@@ -192,9 +222,21 @@ export function needRates(w: WeatherState): NeedRates {
   if (w.temperature < 10) hunger += (10 - w.temperature) * 0.035;
   if (w.temperature > 26) hunger -= 0.1;
 
+  thirst = Math.min(THIRST_NEUTRAL_MAX, Math.max(THIRST_NEUTRAL_MIN, thirst));
+  hunger = Math.min(HUNGER_NEUTRAL_MAX, Math.max(HUNGER_NEUTRAL_MIN, hunger));
+
+  // The dark winter hours cost body heat on top of the temperature itself: the
+  // player burns more and drinks less. A separate factor rather than a colder
+  // "temperature", because it is a different effect and has to stay testable
+  // on its own.
+  if (isCold(w)) {
+    thirst *= 0.85;
+    hunger *= 1.25;
+  }
+
   return {
-    thirst: Math.min(2.2, Math.max(0.4, thirst)),
-    hunger: Math.min(1.8, Math.max(0.6, hunger)),
+    thirst: Math.min(THIRST_RATE_MAX, Math.max(THIRST_RATE_MIN, thirst)),
+    hunger: Math.min(HUNGER_RATE_MAX, Math.max(HUNGER_RATE_MIN, hunger)),
   };
 }
 
@@ -210,8 +252,52 @@ export function regrowMultiplier(w: WeatherState): number {
   return Math.min(2.2, Math.max(0.15, speed));
 }
 
+/**
+ * What falls from the sky, for a renderer that has to draw it.
+ *
+ * Kept here next to the weather itself so the HUD and the particles can never
+ * disagree: winter falls as snow, everything else as rain. The intensity is the
+ * weather's own, so a drizzle and a downpour are the same kind with a different
+ * number — one thing to tell a renderer, not two lists of effects.
+ *
+ * Presentation only (ADR 0005): no game rule reads this and nothing about it is
+ * saved or sent. It is a pure function of the weather, which is a pure function
+ * of (seed, tick), so host and guest always agree for free.
+ */
+export interface PrecipitationKind {
+  kind: 'geen' | 'regen' | 'sneeuw';
+  intensity: number;
+}
+
+export function precipitationOf(w: WeatherState): PrecipitationKind {
+  const wet = w.kind === WeatherKind.RAIN || w.kind === WeatherKind.STORM;
+  if (!wet) return { kind: 'geen', intensity: 0 };
+  const kind = w.season === Season.WINTER ? 'sneeuw' : 'regen';
+  // A storm is a downpour even at low storm intensity; rain scales from drizzle.
+  const floor = w.kind === WeatherKind.STORM ? 0.55 : 0.2;
+  return { kind, intensity: floor + (1 - floor) * w.intensity };
+}
+
 /** A one-line Dutch summary, for the HUD. */
 export function describeWeather(w: WeatherState): string {
   const degrees = Math.round(w.temperature);
   return `${SEASON_NAMES[w.season]} · ${WEATHER_NAMES[w.kind]} · ${degrees}°`;
+}
+
+/**
+ * Why a need moves faster (or slower) than normal, in the player's words.
+ *
+ * The HUD shows this instead of a multiplier: "kou: je eet sneller" tells the
+ * player what to do, "honger ×1.25" does not. Derived from the same rates the
+ * sim uses, so the text can never contradict the numbers. One reason at a time,
+ * the strongest first - a HUD that always lists three lines gets skipped.
+ */
+export function needExplanation(w: WeatherState): string | null {
+  const rates = needRates(w);
+  const wet = w.kind === WeatherKind.RAIN || w.kind === WeatherKind.STORM;
+  if (isCold(w)) return 'kou: je eet sneller en drinkt langzamer';
+  if (rates.thirst > 1.05) return 'hitte: je drinkt sneller';
+  if (rates.hunger > 1.05) return 'kou: je eet sneller';
+  if (wet && rates.thirst < 0.95) return 'regen: je drinkt langzamer';
+  return null;
 }

@@ -2,7 +2,9 @@
 // berries it grows, and the fact that it costs zero bytes on the wire.
 // Run: node game/sim-weather_test.ts
 import { FIXED_DT, Input, STEP_HZ, TerrainSim, encodeInput } from './sim.ts';
-import { DAY_TICKS, SEASON_TICKS, Season, WeatherKind, weatherAt } from './weather.ts';
+import {
+  DAY_TICKS, SEASON_TICKS, Season, WeatherKind, isCold, needExplanation, weatherAt,
+} from './weather.ts';
 
 let failures = 0;
 function check(cond: boolean, msg: string) {
@@ -184,6 +186,80 @@ function thirstGain(sim: TerrainSim, steps: number): number {
     if (!player.alive) died = true;
   }
   check(died, 'ook in de zomer overlijdt een speler die nooit drinkt');
+}
+
+// ---- kou die je voelt (#18) ----------------------------------------------
+
+/** The first tick in a season whose light is what `want` asks for. */
+function coldTickOf(seed: number, season: Season, cold: boolean): number {
+  for (let tick = SEASON_TICKS * season + 41; tick < SEASON_TICKS * (season + 1); tick += 17) {
+    if (isCold(weatherAt(seed, tick)) === cold) return tick;
+  }
+  return -1;
+}
+
+/**
+ * How many times each need rose over `steps` identical inputs, starting from a
+ * clean player. Both sims get the same seed and the same input bytes; only the
+ * moment in the year differs, so any difference in the counts comes from the
+ * cold rule. Counted rather than summed: the need is reset every step so the
+ * maximum never hides a faster rate behind a ceiling.
+ */
+function needTicks(seed: number, startTick: number, steps: number): { thirst: number; hunger: number } {
+  const sim = new TerrainSim({ seed, animals: 0, bushes: 0 });
+  advance(sim, startTick);
+  const player = sim.playerAt(1)!;
+  let thirst = 0;
+  let hunger = 0;
+  for (let i = 0; i < steps; i++) {
+    player.thirst = 0;
+    player.hunger = 0;
+    sim.applyInput(1, NEUTRAL);
+    sim.step(FIXED_DT);
+    thirst += player.thirst;
+    hunger += player.hunger;
+  }
+  return { thirst, hunger };
+}
+
+// Determinism first: the same seed and input give the same needs, cold or not.
+{
+  const seed = 606;
+  const cold = coldTickOf(seed, Season.WINTER, true);
+  const warm = coldTickOf(seed, Season.WINTER, false);
+  check(cold > 0 && warm > 0, `een koud en een warm wintermoment gevonden (${cold}/${warm})`);
+
+  if (cold > 0 && warm > 0) {
+    const a = needTicks(seed, cold, 300);
+    const b = needTicks(seed, cold, 300);
+    check(a.thirst === b.thirst && a.hunger === b.hunger,
+      `zelfde seed + invoer geeft dezelfde behoeftes in de kou (${a.thirst}/${a.hunger})`);
+
+    const c = needTicks(seed, warm, 300);
+    const d = needTicks(seed, warm, 300);
+    check(c.thirst === d.thirst && c.hunger === d.hunger,
+      `en dat geldt ook zonder winterkou (${c.thirst}/${c.hunger})`);
+
+    // And the cold itself is visible in the sim, not just in the pure module:
+    // thirst slower, hunger faster, measured on the world the player is in.
+    check(a.thirst < c.thirst, `kou laat de dorst langzamer lopen (${a.thirst} vs ${c.thirst})`);
+    check(a.hunger > c.hunger, `en de honger sneller (${a.hunger} vs ${c.hunger})`);
+  }
+}
+
+// A save plus a guest: the cold follows the restored tick, so both feel it.
+{
+  const seed = 707;
+  const cold = coldTickOf(seed, Season.WINTER, true);
+  if (cold > 0) {
+    const host = new TerrainSim({ seed, animals: 0, bushes: 0 });
+    advance(host, cold);
+    const guest = new TerrainSim({ seed: 1, animals: 0, bushes: 0 });
+    guest.deserialize(host.serialize());
+    check(JSON.stringify(guest.weather) === JSON.stringify(host.weather), 'de gast staat in dezelfde kou');
+    check(needExplanation(guest.weather) === needExplanation(host.weather),
+      'en leest dezelfde uitleg in de HUD');
+  }
 }
 
 if (failures > 0) {

@@ -64,6 +64,9 @@ antwoordcode terug. Die codes gaan met de hand (kopiëren/plakken) — er is gee
 signaleringsserver, dus er gaat niets naar buiten. Toetsen: WASD lopen, muis
 kijken, spatie springen, E drinken of bessen eten, R/F grond omhoog/omlaag,
 M geluid aan/uit. Volume en dempen staan ook in het menu en worden onthouden.
+Het startmenu noemt het weer van de wereld die je binnengaat (seizoen, weer en
+temperatuur), en onder **Beeld** zet je de neerslag op vol, minder of uit: dat is
+presentatie, het weer en de kou blijven hetzelfde.
 
 ## Waar het staat
 

@@ -13,7 +13,7 @@ import { WorldHost } from '../engine/host.ts';
 import { InputState } from '../engine/input.ts';
 import { SaveStore } from '../engine/save.ts';
 import { a11yFromPreferences, applyA11y, devReadout, wantsDevOverlay } from './devtools.ts';
-import { hasFlag } from '../engine/devflags.ts';
+import { getFlag, hasFlag } from '../engine/devflags.ts';
 import { ChannelTransport, HANDSHAKE_TIMEOUT_MS, MIN_ROOM_LENGTH, hostFromOffer, makeGuestOffer, withTimeout } from '../net/webrtc.ts';
 import type { RtcPeer } from '../net/webrtc.ts';
 import type { Transport } from '../contracts/transport.ts';
@@ -24,15 +24,21 @@ import {
   TOUCH_BUTTONS, applyStick, loadBindings, pollGamepad, rebindKey, releaseTouch, saveBindings,
   stickVector,
 } from './input-sources.ts';
-import { SAVE_MIGRATIONS, SAVE_VERSION, browserStorage, bytesToBase64, loadInto } from './save-game.ts';
+import { SAVE_MIGRATIONS, SAVE_VERSION, browserStorage, bytesToBase64, loadInto, savedTick } from './save-game.ts';
 import { createRenderBackend } from './render-three.ts';
 import { AudioMixer } from '../engine/audio.ts';
 import { CueWatcher } from '../game/cues.ts';
 import { createAudioSink, type AudioSink } from './audio-web.ts';
 import type { Storage } from '../engine/save.ts';
 import { loadAudio, saveAudio } from './audio-settings.ts';
+import { GUEST_WEATHER_NOTE, ownerSky, liveSky, type MenuSky } from './menu-weather.ts';
+import { WetGround } from './wet-ground.ts';
+import { skyLookAt } from '../game/sun.ts';
+import {
+  PARTICLE_LEVELS, loadParticles, particleScale, saveParticles, type ParticleLevel,
+} from './particles-setting.ts';
 import { GameWorld } from '../game/world-game.ts';
-import { Season, WeatherKind, describeWeather } from '../game/weather.ts';
+import { COLD_LIGHT, Season, WeatherKind, describeWeather, needExplanation, precipitationOf, type WeatherState } from '../game/weather.ts';
 import { describeSupply } from './nav.ts';
 import { FIXED_DT, Input, TerrainSim, encodeInput } from '../game/sim.ts';
 import type { PlayerState } from '../game/state.ts';
@@ -58,6 +64,7 @@ const hudHunger = document.getElementById('hunger') as HTMLElement;
 const hudThirst = document.getElementById('thirst') as HTMLElement;
 const hudStatus = document.getElementById('status') as HTMLElement;
 const hudWeather = document.getElementById('weather') as HTMLElement;
+const hudWhy = document.getElementById('why') as HTMLElement;
 const hudDeaths = document.getElementById('deaths') as HTMLElement;
 const meterHealth = document.getElementById('health-meter') as HTMLElement;
 const meterHunger = document.getElementById('hunger-meter') as HTMLElement;
@@ -91,7 +98,108 @@ function readParams(): { mode: Mode; room: string; p2p: boolean } {
   return { mode: 'menu', room, p2p };
 }
 
+/**
+ * Repaints the menu's sky for a world that is already running (#19). Set by
+ * start() once a sim exists; null in the menu-only modes, where the menu was
+ * painted on the saved tick and Escape cannot open it over a live world.
+ */
+let refreshMenuSky: (() => void) | null = null;
+
+/** The sim the menu is covering, if any: a guest's copy is the host's world. */
+let liveSim: { weather: WeatherState } | null = null;
+
+/**
+ * Show which world the player is about to enter, in the menu (#19).
+ *
+ * The line comes from menu-weather.ts, which uses the HUD's own functions on the
+ * saved tick; this function only puts it on screen.
+ */
+function paintMenuWeather(saves: SaveStore): void {
+  const tick = savedTick(saves);
+  paintSky(ownerSky(SEED, tick ?? 0, tick !== null ? 'save' : 'nieuw'));
+}
+
+/**
+ * The menu over a world that is already running (Escape). The weather comes from
+ * that sim, not from the save and not from this page's seed: a guest sees the
+ * host's sky, which is the only one it is actually standing in (#19).
+ */
+function paintLiveWeather(): void {
+  if (!liveSim) return;
+  paintSky(liveSky(liveSim.weather));
+}
+
+/** Put one sky on the menu, hiding whatever the previous one left behind. */
+function paintSky(sky: MenuSky): void {
+  const box = document.getElementById('menu-weather');
+  const lineEl = document.getElementById('menu-weather-line');
+  const whyEl = document.getElementById('menu-weather-why');
+  const noteEl = document.getElementById('menu-weather-note');
+  if (!box || !lineEl || !whyEl || !noteEl) return;
+
+  lineEl.textContent = sky.line;
+  lineEl.hidden = false;
+  // The same explanation the HUD shows (#18), on its own line: repeating it under
+  // a line that already contains it would read as a stutter.
+  whyEl.textContent = sky.why ?? '';
+  whyEl.hidden = sky.why === null;
+  noteEl.textContent = sky.note;
+  box.hidden = false;
+  box.dataset.source = sky.source;
+  (window as any).__womMenuWeather = { line: sky.line, why: sky.why, source: sky.source };
+}
+
+/**
+ * The menu over a guest's session: the world, and with it the weather, belongs to
+ * the host. Say that instead of naming a season from the guest's own save, which
+ * is a different world (#19).
+ */
+function paintGuestWeather(): void {
+  const box = document.getElementById('menu-weather');
+  const lineEl = document.getElementById('menu-weather-line');
+  const whyEl = document.getElementById('menu-weather-why');
+  const noteEl = document.getElementById('menu-weather-note');
+  if (!box || !lineEl || !whyEl || !noteEl) return;
+  lineEl.hidden = true;
+  whyEl.hidden = true;
+  noteEl.textContent = GUEST_WEATHER_NOTE;
+  box.hidden = false;
+  box.dataset.source = 'gast';
+  (window as any).__womMenuWeather = { line: null, why: null, source: 'gast' };
+}
+
+/**
+ * The menu's particle select (#20). Returns nothing useful: the caller owns the
+ * current level, because it also has to reach the renderer once that exists.
+ * A player who picks a level in the menu before starting gets it applied when the
+ * page starts the session; a player who opens the menu with Escape gets it applied
+ * live, through `onChange`.
+ */
+function wireParticleSelect(storage: Storage, initial: ParticleLevel, onChange: (level: ParticleLevel) => void): void {
+  const select = document.getElementById('particles') as HTMLSelectElement | null;
+  if (!select) return;
+  let current = initial;
+  select.value = current;
+  select.addEventListener('change', () => {
+    const picked = select.value;
+    if (!(PARTICLE_LEVELS as readonly string[]).includes(picked)) {
+      // A value the renderer does not know must never reach the maths.
+      select.value = current;
+      return;
+    }
+    current = picked as ParticleLevel;
+    saveParticles(storage, current);
+    onChange(current);
+  });
+}
+
 async function start(): Promise<void> {
+  // A save is a versioned envelope, not raw bytes: without a version there is no
+  // way to ever change the state format without losing every existing world. The
+  // key is unchanged so the saves written by the previous raw-btoa scheme are
+  // found and discarded as unreadable instead of breaking the start-up.
+  const saves = new SaveStore(browserStorage(), 'wom-save-v1', SAVE_VERSION, SAVE_MIGRATIONS);
+
   const config = readParams();
   // Set before anything else so the current mode is always observable, also
   // while the page is still loading (used by scripts/browser-check.mjs).
@@ -99,11 +207,18 @@ async function start(): Promise<void> {
   if (config.mode === 'menu') {
     menu.hidden = false;
     hudStatus.textContent = 'Kies een modus.';
+    paintMenuWeather(saves);
+    // Nothing renders yet, so the choice only has to be remembered; the next
+    // start reads it back. Wiring it here still matters: otherwise picking a
+    // level before playing would silently do nothing at all.
+    wireParticleSelect(browserStorage(), loadParticles(browserStorage()), () => {});
     return;
   }
   if (config.mode === 'join' && !config.room) {
     menu.hidden = false;
     hudStatus.textContent = 'Vul een kamercode in om mee te doen.';
+    paintMenuWeather(saves);
+    wireParticleSelect(browserStorage(), loadParticles(browserStorage()), () => {});
     return;
   }
 
@@ -111,15 +226,18 @@ async function start(): Promise<void> {
   backend.mount(canvas);
   backend.resize(window.innerWidth, window.innerHeight);
 
+  // Precipitation budget (#20). Applied before the first frame, so a machine that
+  // cannot afford the rain never draws one full storm just to find out. The level
+  // is a property of this machine and this player; it is never saved into the
+  // world and never sent to anybody.
+  const particleStorage = browserStorage();
+  let particleLevel = loadParticles(particleStorage);
+  backend.setParticleScale(particleScale(particleLevel));
+
   // Solo and host own the sim; a guest starts from a copy and receives the real
   // world from the host before it renders anything.
   const sim = new TerrainSim({ seed: SEED });
 
-  // A save is a versioned envelope, not raw bytes: without a version there is no
-  // way to ever change the state format without losing every existing world. The
-  // key is unchanged so the saves written by the previous raw-btoa scheme are
-  // found and discarded as unreadable instead of breaking the start-up.
-  const saves = new SaveStore(browserStorage(), 'wom-save-v1', SAVE_VERSION, SAVE_MIGRATIONS);
   // Bindings are per player and persisted, so a rebinding survives a reload.
   const input = new InputState(loadBindings(browserStorage()));
 
@@ -183,8 +301,18 @@ async function start(): Promise<void> {
     hudStatus.textContent = 'Solo';
   }
   menu.hidden = true;
+  // Escape brings the menu back over the running world; the sky there has to be
+  // the live one, so the menu and the HUD keep saying the same thing (#19).
+  liveSim = sim;
+  refreshMenuSky = paintLiveWeather;
   wireEscape();
   wireAudio(mixer, sink, audioStorage);
+  // The menu comes back on Escape, so a change there has to reach the renderer
+  // that is already running (#20) - not only after a reload.
+  wireParticleSelect(particleStorage, particleLevel, (level) => {
+    particleLevel = level;
+    backend.setParticleScale(particleScale(level));
+  });
 
   // Only the owner of the world restores it: a guest's world belongs to the host.
   if (!guestSession) {
@@ -290,8 +418,38 @@ async function start(): Promise<void> {
       player: player
         ? { x: player.x / 100, y: player.y / 100, z: player.z / 100, health: player.health, hunger: player.hunger, thirst: player.thirst, alive: player.alive }
         : null,
+      // What the sky is doing, so a check can prove the weather is visible and
+      // that it is derived (not a second source of truth).
+      weather: {
+        kind: sim.weather.kind,
+        season: sim.weather.season,
+        precipitation: appliedSky.precipitation,
+        intensity: appliedSky.intensity,
+        // Proof for #16 and #17: the wetness the ground material actually has,
+        // and the sun the renderer was told to place. Both come from the values
+        // pushed to the backend, not recomputed a second way.
+        wetness: Number(wetGround.wetness.toFixed(3)),
+        sunDirection: appliedLook.direction,
+        sunColour: appliedLook.colour,
+        sky: appliedLook.sky,
+      },
     };
   };
+
+  // Proof that the weather effects are *drawn* and that they move: a check can
+  // read the buffer without a screenshot, and the numbers come from the same
+  // object the GPU uploads (see stepPrecipitation).
+  (window as any).__womDrawn = () => backend.drawnPrecipitation();
+  (window as any).__womPrecip = () => {
+    const b = backend.precipitationSample();
+    return { count: backend.drawnPrecipitation(), sample: b };
+  };
+  // The quality knob (#20): what it is set to, and what it costs the renderer.
+  (window as any).__womParticles = () => ({
+    level: particleLevel,
+    scale: particleScale(particleLevel),
+    drawn: backend.drawnPrecipitation(),
+  });
 
   const readout = devReadout(location.search);
   let devEl: HTMLElement | null = null;
@@ -353,6 +511,7 @@ async function start(): Promise<void> {
       if (guestSession && guestSession.status === 'kicked' && !kickedTold) {
         kickedTold = true;
         hudStatus.textContent = kickedNotice();
+        paintGuestWeather();
         menu.hidden = false;
         // The world is the host's; continuing to walk in a copy of it after being
         // removed would look like the removal did not work.
@@ -382,6 +541,9 @@ async function start(): Promise<void> {
           frameMs: now - lastFrameStart,
           seed: SEED,
           slot: localSlot,
+          // Only asked for when a readout exists: drawnPrecipitation() is cheap,
+          // but the whole point is not to spend a frame on weather (#20).
+          particles: backend.drawnPrecipitation(),
         });
         lastFrameStart = now;
         // Every frame writes would thrash the DOM for nothing.
@@ -414,7 +576,34 @@ async function start(): Promise<void> {
     return Math.round(pitch * 100);
   }
 
+  function pinnedPrecipitation(): { kind: 'geen' | 'regen' | 'sneeuw'; intensity: number } | null {
+    const want = getFlag('weer', location.search);
+    if (want === 'regen') return { kind: 'regen', intensity: 0.9 };
+    if (want === 'sneeuw') return { kind: 'sneeuw', intensity: 0.8 };
+    if (want === 'storm') return { kind: 'regen', intensity: 1 };
+    if (want === 'geen') return { kind: 'geen', intensity: 0 };
+    return null;
+  }
+
   let lastSky = '';
+  // The last sky handed to the renderer. Kept so the debug hook can report what
+  // is actually on screen instead of recomputing it a second way.
+  let appliedSky = { precipitation: 'geen' as 'geen' | 'regen' | 'sneeuw', intensity: 0 };
+  // The sky look last handed to the renderer, so the debug hook reports what is
+  // on screen instead of computing a second one that might drift.
+  let appliedLook = skyLookAt(sim.weather);
+  // Wetness is the one weather effect with a memory: it lags the sky by a few
+  // seconds in both directions, so a passing shower leaves a wet ground (#16).
+  const wetGround = new WetGround();
+  // Wall-clock delta for the wetness clock. `lastFrameStart` is only advanced
+  // when a dev readout exists, so it cannot be reused here.
+  let lastSkyAt = 0;
+  function frameDt(): number {
+    const now = performance.now();
+    const dt = lastSkyAt === 0 ? 0 : (now - lastSkyAt) / 1000;
+    lastSkyAt = now;
+    return dt;
+  }
   /** The sky follows the sim's weather: light level plus a wet/gloomy tint. */
   function updateSky(): void {
     const weather = sim.weather;
@@ -425,15 +614,48 @@ async function start(): Promise<void> {
         : weather.kind === WeatherKind.CLOUDY
           ? 0.4 * weather.intensity
           : 0;
-    const key = `${weather.light.toFixed(2)}|${gloom.toFixed(2)}`;
+    // `?weer=regen|sneeuw|geen|storm` pins the *sky only*, for looking at the
+    // effects or for a browser check that cannot wait for a rainy day. It never
+    // touches the sim: the weather the player feels stays derived from
+    // (seed, tick), which is exactly the claim ADR 0005 makes.
+    const pinned = pinnedPrecipitation();
+    const falling = pinned ?? precipitationOf(weather);
+    // Sun and sky colour are the world's business (ADR 0005): `skyLookAt` is a
+    // pure function of the weather the sim already derived, and the renderer
+    // copies its numbers. A pinned precipitation kind must not change the sky
+    // colour - that would make a dev flag look like different weather.
+    const look = skyLookAt(weather);
+    appliedLook = look;
+    wetGround.step(frameDt(), falling.kind !== 'geen', falling.intensity);
+    // Intensity is rounded into the key: a storm that ticks up by 0.001 does not
+    // need a new particle budget, and rebuilding the sky every frame would make
+    // this a hot path for nothing. Wetness is rounded too, but finely: it is the
+    // one value that changes while the weather stands still.
+    const key = `${weather.light.toFixed(2)}|${gloom.toFixed(2)}|${falling.kind}|${falling.intensity.toFixed(2)}|${wetGround.wetness.toFixed(2)}`;
     if (key !== lastSky) {
       lastSky = key;
-      backend.setSky({ light: weather.light, gloom, wet: weather.kind === WeatherKind.RAIN || weather.kind === WeatherKind.STORM });
+      appliedSky = { precipitation: falling.kind, intensity: Number(falling.intensity.toFixed(2)) };
+      backend.setSky({
+        light: weather.light,
+        gloom,
+        wetness: wetGround.wetness,
+        precipitation: falling.kind,
+        intensity: falling.intensity,
+        sky: look.sky,
+        sunDirection: look.direction,
+        sunColour: look.colour,
+      });
     }
     const line = describeWeather(weather);
     if (hudWeather.textContent !== line) hudWeather.textContent = line;
+    // Why a need is moving faster, in the player's words (#18). The reason sits
+    // next to the weather line rather than in the bars: a bar that is empty
+    // faster without saying why feels like an arbitrary punishment.
+    const why = needExplanation(weather);
+    const whyLine = why ?? '';
+    if (hudWhy.textContent !== whyLine) hudWhy.textContent = whyLine;
     // Winter nights are the dangerous combination: cold and dark at once.
-    const seasonNight = weather.season === Season.WINTER && weather.light < 0.45;
+    const seasonNight = weather.season === Season.WINTER && weather.light < COLD_LIGHT;
     hudWeather.classList.toggle('koud', seasonNight);
   }
 
@@ -1221,6 +1443,10 @@ function wireEscape(): void {
     const open = !document.getElementById('menu')?.hidden;
     if (open) { location.search = ''; return; }
     menu.hidden = false;
+    // The menu previews the sky "now" when a world is already running (#19):
+    // showing the save on disk would name a different moment than the one the
+    // player just left.
+    refreshMenuSky?.();
     (window as any).__womMenu = 'open';
   });
 }

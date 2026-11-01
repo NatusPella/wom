@@ -3,7 +3,15 @@
 > Voor de volgende agent/sessie. Lees ook `AGENTS.md` (constitution) en
 > `.specs-fire/standards/system-architecture.md` (de naad).
 
-## Wat er staat (alles op `main`, gepusht)
+## Wat er staat
+
+> **Let op de basis.** `main` is nog de fundering (PR #10 brengt de game). De
+> game, de netwerk-laag en epic #13 staan op `epic-4-de-game`; deze tak
+> (`w13-kou-menu-kwaliteit`) is 9 commits daarboven en staat als PR #21 klaar om
+> in `epic-4-de-game` te landen. Wie hierna verder werkt: vertak van
+> `epic-4-de-game`, niet van `main`, anders bouw je op een wereld zonder spel.
+
+Alles hieronder is gepusht en getest.
 
 - **Fundering**: naad-contracten (`contracts/`), specs (`.specs-fire/standards/`),
   ADR 0001 + 0002, `AGENTS.md`, `README.md`.
@@ -124,9 +132,59 @@ fundament zelf, en zijn pas bij het nalezen van de acceptatiecriteria gevonden:
 
 Wat overblijft is inhoud, geen fundament:
 
-- **Zichtbare weer-effecten**: regen/deeltjes en kou zijn nu alleen HUD + tint.
 - **Terrein-look** verder afstemmen (vlakgrootte, helling, kleuren).
 - **Inhoud**: meer soorten, gereedschap, bouwen.
+- **Weer voelen in de besturing**: natte grond en kou zijn er, maar gladheid,
+  natte kleren of een vuur om bij te drogen nog niet. Dat is de logische volgende
+  stap binnen "weer dat je voelt"; het raakt de sim, dus het krijgt een
+  determinisme-test en een regel over Samen spelen.
+
+### Weer dat je voelt (epic #13)
+
+De effecten leven in de renderlaag, achter `setSky(SkyState)` (ADR 0005). De
+wereld levert de getallen, de renderer tekent ze:
+
+| wat | waar | hoe het getest is |
+|---|---|---|
+| regen en sneeuw | `web/precipitation.ts` | `precipitation_test.ts`: recycling, camera-volgen, en een import-grens die `game/` verbiedt |
+| natte grond (#16) | `web/wet-ground.ts` + Phong-terrein | `wet-ground_test.ts`: nat in ~1 s, droog in ~6 s, en droog is pixelgelijk aan het oude Lambert |
+| zon en hemelkleur (#17) | `game/sun.ts` (puur) | `sun_test.ts`: de zon draait oost → west, de kleur blijft in bereik, weer maakt de hemel nooit lichter |
+| kou in de sim (#18) | `game/weather.ts` + HUD | `weather_test.ts` (determinisme) |
+| menu (#19) en kwaliteitsknop (#20) | `web/menu-weather.ts`, `web/particles-setting.ts` | eigen tests + browsercontrole |
+
+Twee dingen om niet opnieuw te doen:
+
+- **`wet` als vlag.** Een vlag kan niet drogen, dus de grond sprong en regen was
+  alleen in de lucht te zien. `wetness` is een waarde met een geheugen; hij wordt
+  nooit opgeslagen of verzonden, want het is presentatie.
+- **Een vaste zon.** `sun.position.set(60, 100, 40)` naast de dagelijkse
+  `dayFraction` betekende dat de schaduwen stil stonden terwijl de HUD een uur
+  noemde. De richting komt nu uit `game/sun.ts`, genormaliseerd, zodat de hoek
+  met het uur meebeweegt.
+
+Schaduwen staan alleen aan op een echte GPU: `render-three.ts` leest de
+renderer-naam en laat `shadowMap` uit op SwiftShader/llvmpipe, want daar kost een
+schaduwmap meer dan hij oplevert. Dat is geen kwaliteitsknop voor de speler maar
+een noodrem, en de browsercontrole draait dus zonder schaduwen.
+
+**Samen spelen.** De regel die AGENTS.md eist, als test in
+`game/weather-multiplayer_test.ts`: hemel, zon en seizoen zijn van de wereld en
+worden per client uit `(seed, tick)` afgeleid, dus een gast ziet exact hetzelfde
+zonder dat er iets over de lijn gaat (240 stappen lang bit-identiek, en een
+andere seed geeft een andere hemel). Natte grond is presentatie met een eigen
+klok: een gast die later binnenkomt begint droog en ziet de bui boven zich. Dat
+mag verschillen en wordt dus niet vergeleken. In de browser vergelijkt
+`browser-check.mjs` host en gast in twee tabs, en wacht tot hun klokken binnen 3
+ticks liggen - anders meet je het verschil in tick en niet het weer.
+
+Drie fouten die hier duur waren, staan in de commits en in PR #21:
+
+- `lightDirection` klemde y en normaliseerde daarna, dus y zakte onder zijn eigen
+  bodem en de renderer klemde nog eens. De hoogte wordt nu direct gezet.
+- `setSky` bewaarde het object van de caller; `setWetness` schreef er later in.
+  Kopiëren, niet aliassen, over een ruggrens.
+- De zonscontrole was een tautologie (`y >= 0.08` is sinds de klem altijd waar).
+  Nu matcht hij de live richting tegen de pure functie.
 
 ## Lessen die geld kosten om opnieuw te leren
 
@@ -166,9 +224,9 @@ Wat overblijft is inhoud, geen fundament:
 
 ## Checks voor je begint
 
-`npm run check` + `npm run test` moeten groen zijn (39 testbestanden), en
+`npm run check` + `npm run test` moeten groen zijn (43 testbestanden), en
 `node scripts/browser-check.mjs` hoort te eindigen met "ALLE BROWSERCONTROLES OK"
-(87 controles). Draai die controle met een schone `/tmp` en zonder andere
+(128 controles). Draai die controle met een schone `/tmp` en zonder andere
 Chromium: achtergebleven `/tmp/wom-chrome-*`-profielen en een bezette
 poort 9333 laten de controle "Chromium startte niet" melden, wat op een codefout
 lijkt maar het niet is. Hetzelfde geldt voor een machine die krap bij geheugen

@@ -6,7 +6,7 @@
 
 import { SaveStore, type Migration } from '../engine/save.ts';
 import { FIXED_DT, Input, TerrainSim, encodeInput } from '../game/sim.ts';
-import { SAVE_VERSION, base64ToBytes, bytesToBase64, loadInto } from './save-game.ts';
+import { SAVE_VERSION, base64ToBytes, bytesToBase64, loadInto, savedTick } from './save-game.ts';
 
 let failures = 0;
 function check(cond: boolean, msg: string) {
@@ -118,6 +118,33 @@ const IDLE = encodeInput({ buttons: 0, yaw: 0, pitch: 0 });
   const v1 = new SaveStore(storage, 'wom-save-v1', 1, migrations);
   const data = v1.load();
   check(data === 'gemigreerd:' + bytesToBase64(new Uint8Array([9, 8, 7])), 'een v0-save migreert naar v1');
+}
+
+// savedTick: the menu has to name the right moment before any Sim exists (#19).
+{
+  const storage = memStorage();
+  const saves = new SaveStore(storage, 'wom-save-v1', SAVE_VERSION);
+  check(savedTick(saves) === null, 'zonder save weet het menu niets, en dat is "nieuwe wereld"');
+
+  const world = new TerrainSim({ seed: 31, animals: 0, bushes: 0 });
+  for (let i = 0; i < 900; i++) {
+    world.applyInput(0, IDLE);
+    world.step(FIXED_DT);
+  }
+  saves.save(bytesToBase64(world.serialize()));
+
+  const tick = savedTick(saves);
+  check(tick === world.tick, `savedTick leest de tick van de bewaarde wereld (${tick} vs ${world.tick})`);
+
+  // And it is the same tick the load path restores, so the menu cannot promise a
+  // different moment than the one the player enters.
+  const restored = new TerrainSim({ seed: 1, animals: 0, bushes: 0 });
+  check(loadInto(restored, saves) === true, 'de save laadt');
+  check(restored.tick === tick, 'en de geladen wereld staat op de tick die het menu toonde');
+
+  // Garbage in the storage is "no save", not a crash on the start screen.
+  storage.set('wom-save-v1', bytesToBase64(new Uint8Array([1, 2, 3])));
+  check(savedTick(saves) === null, 'onleesbare bytes geven null in plaats van een fout');
 }
 
 if (failures > 0) {

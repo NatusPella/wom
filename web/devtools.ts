@@ -30,6 +30,11 @@ export interface DevStats {
   frameMs: number;
   seed: number;
   slot: number;
+  /**
+   * Precipitation particles drawn this frame (#20). Optional: only the game knows
+   * it, and `?perf` uses it to show what the quality knob actually saved.
+   */
+  particles?: number;
 }
 
 /**
@@ -52,8 +57,12 @@ export function devReadout(search: string): DevReadout | null {
       // about ten frames, which is the window in which a hitch matters.
       smoothed = smoothed * 0.9 + stats.frameMs * 0.1;
       const fps = smoothed > 0 ? Math.round(1000 / smoothed) : 0;
+      // The particle count belongs on the perf line only: it is the number that
+      // moves when the quality knob does, so it is what makes the difference
+      // visible instead of a feeling (#20).
+      const particles = stats.particles === undefined ? '' : ` · ${stats.particles} deeltjes`;
       return showPerf
-        ? `fps ${fps} · ${smoothed.toFixed(1)} ms · tick ${stats.tick} · ${stats.renderables} obj`
+        ? `fps ${fps} · ${smoothed.toFixed(1)} ms · tick ${stats.tick} · ${stats.renderables} obj${particles}`
         : `tick ${stats.tick} · frame ${stats.frames} · ${stats.renderables} obj · fps ${fps} · seed ${stats.seed} · slot ${stats.slot}`;
     },
   };
