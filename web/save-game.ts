@@ -11,6 +11,7 @@
 
 import { SaveStore, type Migration, type Storage } from '../engine/save.ts';
 import type { Sim } from '../contracts/sim.ts';
+import { decodeState } from '../game/state.ts';
 
 /** Bumped whenever the meaning of a serialized Sim changes. */
 export const SAVE_VERSION = 1;
@@ -59,6 +60,26 @@ export function loadInto(sim: Sim, saves: SaveStore): boolean {
   if (bytes.length === 0) return false;
   sim.deserialize(bytes);
   return true;
+}
+
+/**
+ * The tick of the stored world, without building a Sim. The start menu needs to
+ * know which moment to preview before any world exists (#19), and reading the
+ * tick out of the same bytes the load path uses is the only way to keep the
+ * promise "this is the world you are about to enter" honest.
+ *
+ * Returns null when there is no usable save, which the caller treats the same as
+ * "new world" - exactly what the load path will do a moment later.
+ */
+export function savedTick(saves: SaveStore): number | null {
+  const stored = saves.load();
+  if (typeof stored !== 'string' || stored.length === 0) return null;
+  try {
+    const decoded = decodeState(base64ToBytes(stored));
+    return decoded ? decoded.state.tick : null;
+  } catch {
+    return null;
+  }
 }
 
 /** localStorage as an engine Storage. Falls back to memory when storage is blocked. */
