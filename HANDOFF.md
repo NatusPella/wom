@@ -134,10 +134,36 @@ Wat overblijft is inhoud, geen fundament:
 
 - **Terrein-look** verder afstemmen (vlakgrootte, helling, kleuren).
 - **Inhoud**: meer soorten, gereedschap, bouwen.
-- **Weer voelen in de besturing**: natte grond en kou zijn er, maar gladheid,
-  natte kleren of een vuur om bij te drogen nog niet. Dat is de logische volgende
-  stap binnen "weer dat je voelt"; het raakt de sim, dus het krijgt een
-  determinisme-test en een regel over Samen spelen.
+- **Weer voelen in de besturing**: natte grond en kou zijn er, en gladheid ook
+  (issue #25). Wat nog niet bestaat: natte kleren en een vuur om bij te drogen.
+
+### Gladheid (#25)
+
+Op natte of bevroren grond is de besturing niet meer onmiddellijk: de speler
+houdt zijn snelheid even vast. Snelheid is daarom **toestand** (`PlayerState.vx`
+en `vz`), geen renderertruc, want een gast moet dezelfde glijbaan zien als de
+host. De volledige afweging staat in ADR 0006.
+
+| wat | waar | hoe het getest is |
+|---|---|---|
+| de regel | `game/weather.ts`: `slipperiness(w)` en `tractionPerSecond(slip)` | `slip_test.ts`: 30 controles |
+| de beweging | `game/sim.ts`: `stepPlayer` begrenst de *verandering* van snelheid | `slip_test.ts` meet de remweg: 128 cm op regen, 367 cm op een natte winterdag, 0 op droog |
+| de uitleg | `slipExplanation(w)` + HUD-regel `#why` | `slip_test.ts` en de browsercontrole lezen dezelfde functie als de sim gebruikt |
+| de bytevorm | `STATE_VERSION = 2`, `SAVE_VERSION = 2` | `save-game_test.ts` laadt een echte v1-save; `slip_test.ts` leest een met de hand geschreven v1 |
+
+Drie dingen om niet opnieuw te doen:
+
+- **Demping per stap in plaats van wrijving.** Een factor `v *= k` kan alleen
+  "hij remt" uitdrukken; de remweg is dan een meetkundige reeks en blijft altijd
+  kort. Mijn eerste poging gaf 7 cm op een winterdag - onvoelbaar. Met een
+  vertraging in cm/s² is de remweg `v²/(2a)`, en één constante geeft zowel een
+  korte hop als een lange glijbaan.
+- **Altijd remmen in plaats van de verandering begrenzen.** Dan loopt de speler
+  in de regen langzamer (ik mat 367 in plaats van 460 cm/s). Regen hoort hem
+  glibberig te maken, niet traag.
+- **De gladheid uit de natte-grond-renderer halen.** Die droogt op de klok van de
+  renderer, dus twee clients zouden anders glijden. De gladheid komt uit
+  `(seed, tick)`, net als het weer zelf.
 
 ### Weer dat je voelt (epic #13)
 
@@ -224,9 +250,9 @@ Drie fouten die hier duur waren, staan in de commits en in PR #21 (gemerged als 
 
 ## Checks voor je begint
 
-`npm run check` + `npm run test` moeten groen zijn (43 testbestanden), en
+`npm run check` + `npm run test` moeten groen zijn (47 testbestanden), en
 `node scripts/browser-check.mjs` hoort te eindigen met "ALLE BROWSERCONTROLES OK"
-(128 controles). Draai die controle met een schone `/tmp` en zonder andere
+(156 controles). Draai die controle met een schone `/tmp` en zonder andere
 Chromium: achtergebleven `/tmp/wom-chrome-*`-profielen en een bezette
 poort 9333 laten de controle "Chromium startte niet" melden, wat op een codefout
 lijkt maar het niet is. Hetzelfde geldt voor een machine die krap bij geheugen
