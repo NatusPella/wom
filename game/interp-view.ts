@@ -26,6 +26,8 @@ export interface ViewPlayer {
   hunger: number;
   thirst: number;
   alive: boolean;
+  /** 0..WET_MAX; a guest draws another player's wet clothes too (#27). */
+  wetness: number;
 }
 
 export interface ViewAnimal {
@@ -70,6 +72,10 @@ function blendPlayer(a: PlayerState, b: PlayerState, t: number): ViewPlayer {
     hunger: b.hunger,
     thirst: b.thirst,
     alive: b.alive,
+    // Wetness jumps rather than blends: it is a slow state (seconds), so a
+    // straight copy cannot flicker, and blending it would invent a value the sim
+    // never produced.
+    wetness: b.wetness,
   };
 }
 
@@ -121,7 +127,7 @@ function buildFrame(a: Snapshot, b: Snapshot, t: number): ViewFrame {
 }
 
 function toViewPlayer(p: PlayerState): ViewPlayer {
-  return { slot: p.slot, x: p.x, z: p.z, y: p.y, yaw: p.yaw, pitch: p.pitch, health: p.health, hunger: p.hunger, thirst: p.thirst, alive: p.alive };
+  return { slot: p.slot, x: p.x, z: p.z, y: p.y, yaw: p.yaw, pitch: p.pitch, health: p.health, hunger: p.hunger, thirst: p.thirst, alive: p.alive, wetness: p.wetness };
 }
 
 function toViewAnimal(a: AnimalState): ViewAnimal {

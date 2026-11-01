@@ -14,7 +14,7 @@ import type { Sim } from '../contracts/sim.ts';
 import { decodeState } from '../game/state.ts';
 
 /** Bumped whenever the meaning of a serialized Sim changes. */
-export const SAVE_VERSION = 2;
+export const SAVE_VERSION = 3;
 
 /**
  * Upgrades for saves written by older builds. The shape of each entry is
@@ -25,9 +25,14 @@ export const SAVE_VERSION = 2;
  * `decodeState` reads both versions, so the bytes need no rewriting. The
  * envelope still has to move forward, or `SaveStore` treats a readable world as
  * a broken save and the player gets a new world instead of his own.
+ *
+ * v2 -> v3 (#27, #28): the same story for wet clothes and fires. The state
+ * reader fills the new fields with "dry, no wood, no fires", which is the truth
+ * for a world saved before they existed.
  */
 export const SAVE_MIGRATIONS: Record<number, Migration> = {
   1: (data) => data,
+  2: (data) => data,
 };
 
 /** base64 for a byte array, in chunks (String.fromCharCode(...bytes) overflows the argument limit). */

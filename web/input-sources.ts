@@ -33,6 +33,7 @@ export const PAD_BUTTONS = {
   use: 2, // X / square
   raise: 3, // Y / triangle
   lower: 1, // B / circle
+  fire: 4, // LB: a shoulder button, so it is never next to "use" by accident
 } as const;
 
 /** Which action an axis direction drives. Axis 0 = left stick X, 1 = left stick Y. */
@@ -108,13 +109,13 @@ export function applyStick(input: InputState, v: { x: number; y: number }): void
 
 /** Release every touch key. Called when the finger lifts. */
 export function releaseTouch(input: InputState): void {
-  for (const action of ['left', 'right', 'forward', 'back', 'jump', 'use', 'raise', 'lower']) {
+  for (const action of ['left', 'right', 'forward', 'back', 'jump', 'use', 'fire', 'raise', 'lower']) {
     input.setKey(`touch:${action}`, false);
   }
 }
 
 /** The touch action buttons, as `[action, synthetic key suffix]`. */
-export const TOUCH_BUTTONS = ['jump', 'use', 'raise', 'lower'] as const;
+export const TOUCH_BUTTONS = ['jump', 'use', 'fire', 'raise', 'lower'] as const;
 
 // ---- rebinding ------------------------------------------------------------
 
@@ -134,6 +135,9 @@ export function defaultBindings(): Bindings {
     use: ['e', 'E', 'pad:use', 'touch:use'],
     raise: ['r', 'R', 'pad:raise', 'touch:raise'],
     lower: ['f', 'F', 'pad:lower', 'touch:lower'],
+    // #28: light a fire from carried wood. Q is free (R/F already own the ground
+    // tools) and sits next to E, the button it belongs to in spirit.
+    fire: ['q', 'Q', 'pad:fire', 'touch:fire'],
   };
 }
 

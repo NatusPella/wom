@@ -16,9 +16,10 @@ import type {
   V3,
   WorldProvider,
 } from '../contracts/world-provider.ts';
-import type { AnimalState, BushState, PlayerState } from './state.ts';
+import type { AnimalState, BushState, FireState, PlayerState } from './state.ts';
 import { LatestWins, type TerrainMesher } from './terrain-mesh.ts';
 import type { TerrainSim } from './sim.ts';
+import { WET_MAX } from './weather.ts';
 import { InterpolatedView, type ViewAnimal, type ViewBush, type ViewPlayer } from './interp-view.ts';
 import {
   TERRAIN_SAMPLES,
@@ -33,6 +34,11 @@ const WATER_ID = 1;
 const BUSH_BASE_ID = 100;
 const ANIMAL_BASE_ID = 500;
 const PLAYER_BASE_ID = 1000;
+/**
+ * Fires get their own group above the players (#28). A fire id is a byte in the
+ * save, so a base of 2000 keeps the groups apart without ever colliding.
+ */
+const FIRE_BASE_ID = 2000;
 
 /** A capsule-ish body: a box is enough for the low-poly look and cheap. */
 function buildBox(width: number, height: number, depth: number, colour: [number, number, number]): GeometryData {
@@ -126,6 +132,44 @@ const ANIMAL_COLORS: Record<number, [number, number, number]> = {
 const BUSH_COLOR: [number, number, number] = [0.20, 0.42, 0.24];
 const BUSH_BERRY_COLOR: [number, number, number] = [0.55, 0.13, 0.20];
 const PLAYER_COLOR: [number, number, number] = [0.24, 0.36, 0.58];
+/** #28: what a fire looks like. Colour only - the shape is the same box. */
+const FIRE_COLOR: [number, number, number] = [0.95, 0.55, 0.16];
+/** #27: soaked clothes read as darker and colder than a dry jacket. */
+const PLAYER_WET_COLOR: [number, number, number] = [0.16, 0.24, 0.39];
+
+/**
+ * The colour of a player's clothes at a given wetness (#27).
+ *
+ * A pure function of the sim value, in the same spirit as `groundLook`: `0`
+ * returns the palette's dry colour *exactly*, so a dry player is unchanged, and
+ * the shift is monotone towards a darker blue-grey so it can never flicker as
+ * the player dries. Kept here rather than in the renderer because it is the
+ * world's body that changes, and because a check can prove it without a GPU.
+ */
+export function playerLook(wetness: number, max = WET_MAX): [number, number, number] {
+  const t = Math.max(0, Math.min(1, wetness / max));
+  return [
+    PLAYER_COLOR[0] + (PLAYER_WET_COLOR[0] - PLAYER_COLOR[0]) * t,
+    PLAYER_COLOR[1] + (PLAYER_WET_COLOR[1] - PLAYER_COLOR[1]) * t,
+    PLAYER_COLOR[2] + (PLAYER_WET_COLOR[2] - PLAYER_COLOR[2]) * t,
+  ];
+}
+
+/**
+ * How many shades of wet a body has. The renderer caches one material per key,
+ * so a per-frame colour would mean a new material per frame; three buckets give
+ * a visibly gradual soak with four materials in total, and a bucket only changes
+ * when the player crosses it.
+ */
+const WET_SHADES = 3;
+
+/** The material key for a body: dry, dead, or one of the wet shades (#27). */
+export function playerMaterialKey(alive: boolean, wetness: number): string {
+  if (!alive) return 'player-dead';
+  if (wetness <= 0) return 'player';
+  const shade = Math.min(WET_SHADES, Math.ceil((wetness / WET_MAX) * WET_SHADES));
+  return `player-wet-${shade}`;
+}
 
 export interface GameWorldOptions {
   /** Player slot the local camera controls; that body is hidden. */
@@ -164,6 +208,7 @@ export class GameWorld implements WorldProvider {
   private bushGeometry: GeometryData;
   private bushBareGeometry: GeometryData;
   private playerGeometry: GeometryData;
+  private fireGeometry: GeometryData;
 
   constructor(sim: TerrainSim, options: GameWorldOptions = {}) {
     this.sim = sim;
@@ -178,6 +223,8 @@ export class GameWorld implements WorldProvider {
     this.bushGeometry = buildBox(1.1, 1.0, 1.1, [1, 1, 1]);
     this.bushBareGeometry = buildBox(0.7, 0.6, 0.7, [0.28, 0.30, 0.22]);
     this.playerGeometry = buildBox(0.6, 1.8, 0.6, [1, 1, 1]);
+    // A low, wide pyramid of sticks: clearly not a player, clearly a fire.
+    this.fireGeometry = buildBox(0.8, 0.5, 0.8, [1, 1, 1]);
 
     this.rebuild();
   }
@@ -312,7 +359,24 @@ export class GameWorld implements WorldProvider {
         items.push(this.playerRenderable(player));
       }
     }
+    // Fires are the same on host and guest: they are a world object, not an
+    // interpolation target, and a guest must see exactly the fire the host lit
+    // (#28). No blending, so a fire never appears a frame late.
+    for (const fire of this.sim.fireStates) items.push(this.fireRenderable(fire));
     this.items = items;
+  }
+
+  private fireRenderable(fire: FireState): Renderable {
+    const x = fire.x / 100;
+    const z = fire.z / 100;
+    const y = this.sim.heightAt(x, z);
+    return {
+      id: FIRE_BASE_ID + fire.id,
+      lod: 0,
+      geometry: this.fireGeometry,
+      materialKey: 'fire',
+      matrix: transformAt(x, y, z, 0),
+    };
   }
 
   private bushRenderable(bush: BushState | ViewBush): Renderable {
@@ -351,14 +415,14 @@ export class GameWorld implements WorldProvider {
       id: PLAYER_BASE_ID + player.slot,
       lod: 0,
       geometry: this.playerGeometry,
-      materialKey: player.alive ? 'player' : 'player-dead',
+      materialKey: playerMaterialKey(player.alive, player.wetness),
       matrix: transformAt(x, y, z, player.yaw / 100),
     };
   }
 
   /** Colours the backend uses for the material keys above. */
   static palette(): Record<string, [number, number, number]> {
-    return {
+    const palette: Record<string, [number, number, number]> = {
       bush: BUSH_COLOR,
       'bush-bare': [0.30, 0.26, 0.18],
       'animal-0': ANIMAL_COLORS[0],
@@ -366,7 +430,14 @@ export class GameWorld implements WorldProvider {
       'animal-2': ANIMAL_COLORS[2],
       player: PLAYER_COLOR,
       'player-dead': [0.35, 0.20, 0.20],
+      fire: FIRE_COLOR,
     };
+    // The wet shades come from the same function the renderable asks, so a key
+    // can never exist without a colour (#27).
+    for (let shade = 1; shade <= WET_SHADES; shade++) {
+      palette[`player-wet-${shade}`] = playerLook((shade / WET_SHADES) * WET_MAX);
+    }
+    return palette;
   }
 }
 

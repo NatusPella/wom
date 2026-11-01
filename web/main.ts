@@ -59,6 +59,8 @@ const canvas = document.getElementById('view') as HTMLCanvasElement;
 const hudHealthFill = document.getElementById('health-fill') as HTMLElement;
 const hudHungerFill = document.getElementById('hunger-fill') as HTMLElement;
 const hudThirstFill = document.getElementById('thirst-fill') as HTMLElement;
+const hudWetFill = document.getElementById('wet-fill') as HTMLElement;
+const hudWet = document.getElementById('wet') as HTMLElement;
 const hudHealth = document.getElementById('health') as HTMLElement;
 const hudHunger = document.getElementById('hunger') as HTMLElement;
 const hudThirst = document.getElementById('thirst') as HTMLElement;
@@ -69,6 +71,7 @@ const hudDeaths = document.getElementById('deaths') as HTMLElement;
 const meterHealth = document.getElementById('health-meter') as HTMLElement;
 const meterHunger = document.getElementById('hunger-meter') as HTMLElement;
 const meterThirst = document.getElementById('thirst-meter') as HTMLElement;
+const meterWet = document.getElementById('wet-meter') as HTMLElement;
 const hudNav = document.getElementById('nav') as HTMLElement;
 const menu = document.getElementById('menu') as HTMLElement;
 const roomInput = document.getElementById('room') as HTMLInputElement;
@@ -416,8 +419,14 @@ async function start(): Promise<void> {
         slot: p.slot, x: p.x / 100, z: p.z / 100, health: p.health, alive: p.alive,
       })),
       player: player
-        ? { x: player.x / 100, y: player.y / 100, z: player.z / 100, health: player.health, hunger: player.hunger, thirst: player.thirst, alive: player.alive }
+        ? { x: player.x / 100, y: player.y / 100, z: player.z / 100, health: player.health, hunger: player.hunger, thirst: player.thirst, alive: player.alive, wetness: player.wetness, wood: player.wood }
         : null,
+      // Fires and the wet-clothes line (#27, #28): read from the sim, so a check
+      // proves what the player actually feels, not a copy the HUD made up.
+      fires: sim.fireStates.map((f) => ({ id: f.id, x: f.x / 100, z: f.z / 100, remainingMs: f.remainingMs })),
+      // Proof that the fire reached the drawing and not only the sim (#28).
+      drawnFires: world.renderables().filter((r) => r.materialKey === 'fire').length,
+      status: player ? sim.statusLine(player.slot) : '',
       // What the sky is doing, so a check can prove the weather is visible and
       // that it is derived (not a second source of truth).
       weather: {
@@ -582,6 +591,9 @@ async function start(): Promise<void> {
     if (input.isDown('use')) b |= Input.USE;
     if (input.isDown('raise')) b |= Input.RAISE;
     if (input.isDown('lower')) b |= Input.LOWER;
+    // #28: the ninth bit does not fit in this byte; the frame carries it in a
+    // trailing byte (see encodeInput in game/sim.ts).
+    if (input.isDown('fire')) b |= Input.FIRE;
     return b;
   }
 
@@ -669,8 +681,12 @@ async function start(): Promise<void> {
     // next to the weather line rather than in the bars: a bar that is empty
     // faster without saying why feels like an arbitrary punishment. The ground
     // slipping away (#25) goes on the same line, because it is the same kind of
-    // message - "this is why the world feels different right now".
-    const why = [needExplanation(weather), slipExplanation(weather)].filter(Boolean).join(' - ');
+    // message - "this is why the world feels different right now". Wet clothes
+    // and fires (#27, #28) join them: the sim owns that sentence because it needs
+    // the weather, the fires and the player at once.
+    const why = [needExplanation(weather), slipExplanation(weather), sim.statusLine(localSlot)]
+      .filter(Boolean)
+      .join(' - ');
     if (hudWhy.textContent !== why) hudWhy.textContent = why;
     // Winter nights are the dangerous combination: cold and dark at once.
     const seasonNight = weather.season === Season.WINTER && weather.light < COLD_LIGHT;
@@ -698,23 +714,29 @@ async function start(): Promise<void> {
 
   let lastDeaths = 0;
   let lastHud = '';
-  function updateHud(player: { health: number; hunger: number; thirst: number; alive: boolean } | undefined): void {
+  function updateHud(player: { health: number; hunger: number; thirst: number; wetness: number; alive: boolean } | undefined): void {
     if (!player) return;
     const thirstPct = Math.round((1 - player.thirst / 1000) * 100);
     const hungerPct = Math.round((1 - player.hunger / 1000) * 100);
-    const key = `${player.health}|${hungerPct}|${thirstPct}|${player.alive}`;
+    // Wetness runs 0 (dry) .. 1000 (soaked), and unlike the needs it is *good*
+    // at 0, so the bar grows as the player gets wetter (#27).
+    const wetPct = Math.round((player.wetness / 1000) * 100);
+    const key = `${player.health}|${hungerPct}|${thirstPct}|${wetPct}|${player.alive}`;
     if (key === lastHud) return;
     lastHud = key;
     hudHealthFill.style.width = `${player.health}%`;
     hudHungerFill.style.width = `${hungerPct}%`;
     hudThirstFill.style.width = `${thirstPct}%`;
+    hudWetFill.style.width = `${wetPct}%`;
     hudHealth.textContent = `${player.health}`;
     hudHunger.textContent = `${hungerPct}%`;
     hudThirst.textContent = `${thirstPct}%`;
+    hudWet.textContent = `${wetPct}%`;
     // The bars are visual only; a screen reader reads these values instead.
     meterHealth.setAttribute('aria-valuenow', String(player.health));
     meterHunger.setAttribute('aria-valuenow', String(hungerPct));
     meterThirst.setAttribute('aria-valuenow', String(thirstPct));
+    meterWet.setAttribute('aria-valuenow', String(wetPct));
     if (!player.alive) hudStatus.textContent = 'Je bent bezweken — druk op spatie om opnieuw te beginnen.';
     const deaths = sim.deathsOf(localSlot);
     if (deaths !== lastDeaths) {
@@ -1183,7 +1205,7 @@ function wireTouch(input: InputState, enabled: boolean): () => void {
   for (const action of TOUCH_BUTTONS) {
     const el = document.createElement('button');
     el.className = `touch-btn touch-${action}`;
-    el.textContent = { jump: 'Spring', use: 'Gebruik', raise: 'Omhoog', lower: 'Omlaag' }[action];
+    el.textContent = { jump: 'Spring', use: 'Gebruik', raise: 'Omhoog', lower: 'Omlaag', fire: 'Vuur' }[action];
     el.addEventListener('pointerdown', (event) => {
       event.preventDefault();
       input.setKey(`touch:${action}`, true);
@@ -1258,6 +1280,7 @@ function firstGamepad(): Gamepad | null {
 const ACTION_LABELS: Record<string, string> = {
   forward: 'Vooruit', back: 'Achteruit', left: 'Links', right: 'Rechts',
   jump: 'Springen', use: 'Gebruiken', raise: 'Grond omhoog', lower: 'Grond omlaag',
+  fire: 'Vuur maken',
 };
 
 function keyLabel(key: string): string {

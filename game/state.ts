@@ -12,11 +12,16 @@
 import { Reader, Writer } from './codec.ts';
 import type { TerrainDelta, TerrainNode } from './terrain-delta.ts';
 
-export const STATE_VERSION = 2;
+export const STATE_VERSION = 3;
 /**
- * Version 1 had no horizontal velocity (#25). A v1 save is still readable: the
- * two new fields start at rest, so an older world continues exactly where it
- * was instead of vanishing from the menu.
+ * Older formats stay readable. A save is a player's world; adding a field must
+ * never make it vanish from the menu.
+ *
+ *  - v1 had no horizontal velocity (#25).
+ *  - v2 had no wet clothes and no fires (#27, #28).
+ *
+ * The reader is therefore "present since vN" per field, not one branch per
+ * version: a fourth field later only touches its own line.
  */
 const STATE_VERSION_MIN = 1;
 
@@ -48,6 +53,14 @@ export interface PlayerState {
    */
   vx: number;
   vz: number;
+  /**
+   * Wet clothes, 0 (bone dry) .. WET_MAX (soaked through). State, not a local
+   * effect: a guest has to be as wet as the host says he is, or the same rain
+   * would make him drier (#27).
+   */
+  wetness: number;
+  /** Bundled wood, 0 .. WOOD_MAX; a fire costs FIRE_WOOD_COST (#28). */
+  wood: number;
 }
 
 export interface AnimalState {
@@ -79,12 +92,25 @@ export interface BushState {
   regrowMs: number;
 }
 
+/**
+ * A fire in the world (#28). It stands somewhere and burns for a while, so it is
+ * state that travels and is saved; what it looks like is the renderer's problem.
+ */
+export interface FireState {
+  id: number;
+  x: number;
+  z: number;
+  /** Milliseconds of burn left; 0 means out and the sim drops it. */
+  remainingMs: number;
+}
+
 export interface WorldState {
   seed: number;
   tick: number;
   players: PlayerState[];
   animals: AnimalState[];
   bushes: BushState[];
+  fires: FireState[];
   /** The PRNG cursor, so a deserialized world continues identically. */
   rngState: number;
 }
@@ -97,6 +123,7 @@ export interface Snapshot {
   players: PlayerState[];
   animals: AnimalState[];
   bushes: BushState[];
+  fires: FireState[];
   terrain: TerrainDelta;
 }
 
@@ -113,6 +140,9 @@ export function encodeSnapshot(snap: Snapshot): Uint8Array {
 
   w.u8(snap.bushes.length);
   for (const b of snap.bushes) writeBush(w, b);
+
+  w.u8(snap.fires.length);
+  for (const f of snap.fires) writeFire(w, f);
 
   writeTerrainDelta(w, snap.terrain);
   return w.finish();
@@ -137,9 +167,15 @@ export function decodeSnapshot(bytes: Uint8Array): Snapshot | null {
     const bushCount = r.u8();
     for (let i = 0; i < bushCount; i++) bushes.push(readBush(r));
 
+    const fires: FireState[] = [];
+    if (version >= 3) {
+      const fireCount = r.u8();
+      for (let i = 0; i < fireCount; i++) fires.push(readFire(r));
+    }
+
     const terrain = readTerrainDelta(r);
     if (terrain === null) return null;
-    return { tick, players, animals, bushes, terrain };
+    return { tick, players, animals, bushes, fires, terrain };
   } catch {
     // A truncated or corrupt snapshot must never break the frame loop: the
     // guest simply waits for the next one (20 Hz stream, best-effort).
@@ -180,6 +216,9 @@ export function encodeState(state: WorldState, heights: Uint8Array): Uint8Array 
   w.u8(state.bushes.length);
   for (const b of state.bushes) writeBush(w, b);
 
+  w.u8(state.fires.length);
+  for (const f of state.fires) writeFire(w, f);
+
   return w.finish();
 }
 
@@ -207,7 +246,13 @@ export function decodeState(bytes: Uint8Array): { state: WorldState; heights: Ui
     const bushCount = r.u8();
     for (let i = 0; i < bushCount; i++) bushes.push(readBush(r));
 
-    return { state: { seed, tick, players, animals, bushes, rngState }, heights };
+    const fires: FireState[] = [];
+    if (version >= 3) {
+      const fireCount = r.u8();
+      for (let i = 0; i < fireCount; i++) fires.push(readFire(r));
+    }
+
+    return { state: { seed, tick, players, animals, bushes, fires, rngState }, heights };
   } catch {
     return null;
   }
@@ -230,6 +275,9 @@ function writePlayer(w: Writer, p: PlayerState): void {
   // v2: the momentum that makes a wet day feel wet (#25).
   w.i16(clampInt(p.vx, -32768, 32767));
   w.i16(clampInt(p.vz, -32768, 32767));
+  // v3: wet clothes and carried wood (#27, #28).
+  w.u16(clampInt(p.wetness, 0, 0xffff));
+  w.u8(clampInt(p.wood, 0, 0xff));
 }
 
 function readPlayer(r: Reader, version: number): PlayerState {
@@ -248,11 +296,13 @@ function readPlayer(r: Reader, version: number): PlayerState {
   // a world that was saved before anyone was sliding.
   const vx = version >= 2 ? r.i16() : 0;
   const vz = version >= 2 ? r.i16() : 0;
+  const wetness = version >= 3 ? r.u16() : 0;
+  const wood = version >= 3 ? r.u8() : 0;
   return {
     slot, x, z, y, vy, yaw, pitch, health, hunger, thirst,
     alive: (flags & 1) !== 0,
     onGround: (flags & 2) !== 0,
-    vx, vz,
+    vx, vz, wetness, wood,
   };
 }
 
@@ -300,6 +350,21 @@ function writeBush(w: Writer, b: BushState): void {
 
 function readBush(r: Reader): BushState {
   return { id: r.u8(), x: r.i16(), z: r.i16(), berries: r.u8(), regrowMs: r.u16() };
+}
+
+/**
+ * A fire id is one byte, like a bush's. `remainingMs` is five minutes at most,
+ * which is 300 000: fits u32, and the u16 clamp would silently shorten a fire.
+ */
+function writeFire(w: Writer, f: FireState): void {
+  w.u8(f.id);
+  w.i16(f.x);
+  w.i16(f.z);
+  w.u32(clampInt(f.remainingMs, 0, 0xffffffff));
+}
+
+function readFire(r: Reader): FireState {
+  return { id: r.u8(), x: r.i16(), z: r.i16(), remainingMs: r.u32() };
 }
 
 function writeTerrainDelta(w: Writer, delta: TerrainDelta): void {

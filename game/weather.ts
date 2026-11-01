@@ -208,8 +208,13 @@ const HUNGER_NEUTRAL_MAX = 1.8;
 /**
  * How the weather changes the player's needs. Warm and dry costs water; rain
  * gives some back; cold costs energy, which shows up as hunger.
+ *
+ * `wetness` is optional and defaults to dry: wet clothes make the same cold
+ * worse (#27) without changing anything for a player who is not wet, and a
+ * caller that does not track wetness (an old test, an animal) keeps the old
+ * numbers exactly.
  */
-export function needRates(w: WeatherState): NeedRates {
+export function needRates(w: WeatherState, wetness = 0): NeedRates {
   let thirst = 1;
   // Above ~18 degrees every degree costs more water, below it saves some.
   thirst += (w.temperature - 18) * 0.035;
@@ -232,6 +237,9 @@ export function needRates(w: WeatherState): NeedRates {
   if (isCold(w)) {
     thirst *= 0.85;
     hunger *= 1.25;
+    // Wet clothes and cold: the same cold, worse. Applied after the cold factor
+    // so it stacks on top instead of replacing it (#27).
+    hunger *= chillFactor(w, wetness);
   }
 
   return {
@@ -250,6 +258,88 @@ export function regrowMultiplier(w: WeatherState): number {
   if (w.season === Season.SPRING) speed *= 1.3;
   if (w.season === Season.AUTUMN) speed *= 0.8;
   return Math.min(2.2, Math.max(0.15, speed));
+}
+
+/**
+ * How hard it is raining, 0 (dry) .. 1 (a downpour).
+ *
+ * One function, used by the wetness rule AND by the precipitation the renderer
+ * draws. A storm is a downpour even at low storm intensity; rain scales from a
+ * drizzle. Two copies of this floor would sooner or later disagree, and then
+ * the player would get soaked in weather that looks dry.
+ */
+export function rainIntensity(w: WeatherState): number {
+  if (w.kind === WeatherKind.STORM) return 0.55 + 0.45 * w.intensity;
+  if (w.kind === WeatherKind.RAIN) return 0.2 + 0.8 * w.intensity;
+  return 0;
+}
+
+// ---- nat worden en weer droog (#27) ----------------------------------------
+
+/** Wet clothes run 0 (bone dry) .. WET_MAX (soaked through), in milli-units. */
+export const WET_MAX = 1000;
+/** Above this the player notices, and the HUD speaks up. */
+export const WET_NOTICEABLE = 250;
+
+/**
+ * Steps per milli-unit of wetness gained in the open air, or null when nothing
+ * falls.
+ *
+ * Integers on purpose: the stored value must stay exact, or a deserialized
+ * world drifts away from the one that saved it. The rule is therefore expressed
+ * as "one unit every N steps" rather than a rate per second, and the test
+ * measures the resulting soak time in the sim instead of trusting a constant.
+ * A downpour soaks the player in about half a minute, a drizzle in a few
+ * minutes, which is the difference a player is meant to feel.
+ */
+export function soakSteps(w: WeatherState): number | null {
+  const intensity = rainIntensity(w);
+  if (intensity <= 0) return null;
+  return Math.max(1, Math.round(1 / intensity));
+}
+
+/**
+ * Steps per milli-unit of wetness lost when nothing is falling on the player.
+ *
+ * Cold air holds moisture, so drying is slow in winter and quicker in a summer
+ * sun; that is also what makes a wet winter the dangerous combination rather
+ * than just an inconvenience.
+ */
+export function drySteps(w: WeatherState): number {
+  const factor = w.season === Season.WINTER ? 2.2
+    : w.season === Season.AUTUMN ? 1.4
+      : w.season === Season.SUMMER ? 0.7
+        : 1;
+  return Math.max(1, Math.round(2.5 * factor));
+}
+
+/**
+ * How much wet clothes make the cold bite, 1 (dry, or not cold) .. 1.5.
+ *
+ * A separate multiplier rather than a colder "temperature", for the same reason
+ * `isCold` is separate from the temperature itself: it is a different effect
+ * and has to stay testable on its own.
+ */
+export function chillFactor(w: WeatherState, wetness: number): number {
+  if (!isCold(w)) return 1;
+  const soaked = Math.min(1, Math.max(0, wetness / WET_MAX));
+  return 1 + 0.5 * soaked;
+}
+
+/**
+ * What the wet clothes are doing to the player, in his words.
+ *
+ * `nearFire` comes from the world (game/fire.ts), not from the weather: a fire
+ * is a thing standing somewhere, not a property of the sky. It is passed in
+ * rather than looked up so this stays pure and the HUD and the sim still read
+ * one function.
+ */
+export function wetExplanation(w: WeatherState, wetness: number, nearFire: boolean): string | null {
+  if (wetness < WET_NOTICEABLE) return null;
+  if (nearFire) return 'vuur: je kleren drogen';
+  if (isCold(w) && wetness >= WET_MAX / 2) return 'nat en koud: je kleren koelen je af';
+  if (w.kind === WeatherKind.STORM) return 'nat: je kleren zijn doorweekt';
+  return 'nat: je kleren zijn nat';
 }
 
 /**
@@ -316,12 +406,12 @@ export interface PrecipitationKind {
 }
 
 export function precipitationOf(w: WeatherState): PrecipitationKind {
-  const wet = w.kind === WeatherKind.RAIN || w.kind === WeatherKind.STORM;
-  if (!wet) return { kind: 'geen', intensity: 0 };
+  const intensity = rainIntensity(w);
+  if (intensity <= 0) return { kind: 'geen', intensity: 0 };
+  // Snow is rain with a different shape: it soaks the player just the same, and
+  // the wetness rule reads the same number, so the two can never disagree.
   const kind = w.season === Season.WINTER ? 'sneeuw' : 'regen';
-  // A storm is a downpour even at low storm intensity; rain scales from drizzle.
-  const floor = w.kind === WeatherKind.STORM ? 0.55 : 0.2;
-  return { kind, intensity: floor + (1 - floor) * w.intensity };
+  return { kind, intensity };
 }
 
 /** A one-line Dutch summary, for the HUD. */
