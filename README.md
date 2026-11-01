@@ -48,11 +48,46 @@ We werken met **specsmd en de FIRE-methode: bord eerst**. Elk werk hoort bij een
 GitHub-issue; één work item = één run = één branch/worktree. De spec-bestanden
 zijn het *hoe*, de GitHub-issues het *wat*.
 
+## Spelen
+
+```bash
+npm install
+npm run build:web
+node scripts/serve.mjs   # http://localhost:8123
+```
+
+Het startmenu biedt **Alleen spelen**, **Host** en **Meedoen**. Samen spelen
+tussen twee tabs van dezelfde browser gaat via dezelfde kamercode
+(BroadcastChannel). Over het netwerk speel je met `?p2p`: de gast maakt een
+uitnodigingscode, de host plakt die erin, geeft toestemming en geeft de
+antwoordcode terug. Die codes gaan met de hand (kopiëren/plakken) — er is geen
+signaleringsserver, dus er gaat niets naar buiten. Toetsen: WASD lopen, muis
+kijken, spatie springen, E drinken of bessen eten, R/F grond omhoog/omlaag,
+M geluid aan/uit. Volume en dempen staan ook in het menu en worden onthouden.
+Het startmenu noemt het weer van de wereld die je binnengaat (seizoen, weer en
+temperatuur), en onder **Beeld** zet je de neerslag op vol, minder of uit: dat is
+presentatie, het weer en de kou blijven hetzelfde.
+
 ## Waar het staat
 
 - **Constitution / werkwijze**: `AGENTS.md` (wint bij twijfel boven alle specs).
 - **Naad-spec**: `.specs-fire/standards/system-architecture.md`.
 - **Besluit over de grens runtime vs wereld**:
   `.specs-fire/standards/adr/0001-de-naad-runtime-vs-wereld.md`.
+- **Besluit over delta-snapshots**: `.specs-fire/standards/adr/0002-snapshots-als-delta.md`.
+- **Besluit over `ensurePlayer`**: `.specs-fire/standards/adr/0004-ensure-player-in-de-naad.md`.
+- **De game**: `epics/04-de-game.md` (survival + utility-AI-natuur).
 - **Uitvoerbare contracten**: `contracts/` (TypeScript; `npm run check` = `tsc --noEmit`).
 - **Epics**: `epics/` — één GitHub-issue-body per epic.
+- **Planning en wat er nog open is**: `HANDOFF.md`.
+
+## Spelen en naspelen
+
+```bash
+node scripts/serve.mjs            # http://localhost:8123
+node scripts/browser-check.mjs    # speelt het spel echt na in Chromium
+```
+
+De browsercontrole is de enige die "het werkt" mag zeggen: ze kiest het menu,
+loopt, springt, terraformt, leest de HUD, en draait daarna host + gast in twee
+tabs om te bewijzen dat de invoer van de gast het lichaam op de host beweegt.

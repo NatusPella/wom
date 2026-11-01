@@ -1,0 +1,783 @@
+// TerrainSim: the game world as a deterministic Sim. It owns the heightmap, the
+// players, the berry bushes and the animals, and it advances them in a fixed
+// step. Headless by contract: no THREE, no DOM, no clock, no Math.random — the
+// same seed and the same input bytes always produce the same state, which is
+// what makes Samen spelen work (the host runs it, guests receive its bytes).
+//
+// All state is stored in integer units (centimetres, milli-needs,
+// centiradians) so that serialize -> deserialize is bit-identical and a
+// reconnecting guest continues exactly where the host is.
+
+import type { Sim } from '../contracts/sim.ts';
+import { Heightmap, TERRAIN_SAMPLES, WATER_LEVEL, WORLD_SIZE } from './terrain-data.ts';
+import { TerrainTracker } from './terrain-delta.ts';
+import { AnimalAction, SPECIES, decideAction, type Needs, type Perception, type Species } from './nature.ts';
+import {
+  HEALTH_MAX,
+  NEED_MAX,
+  decodeSnapshot,
+  decodeState,
+  encodeSnapshot,
+  encodeState,
+  type AnimalState,
+  type BushState,
+  type PlayerState,
+  type Snapshot,
+  type WorldState,
+} from './state.ts';
+import { Reader, Writer } from './codec.ts';
+import { FIXED_DT, STEP_HZ } from './step.ts';
+import { needRates, regrowMultiplier, weatherAt, type WeatherState } from './weather.ts';
+
+export { STEP_HZ, FIXED_DT } from './step.ts';
+
+const SLOT_COUNT = 16;
+/** Eye height above the ground, in cm. */
+const EYE_CM = 170;
+/** Walking speed in cm/s (4.6 m/s: brisk, but not a vehicle). */
+const WALK_SPEED = 460;
+/**
+ * Gravity in cm/s². A little over real gravity, which is what makes a jump feel
+ * snappy instead of floaty.
+ */
+const GRAVITY = 1800;
+/** Jump velocity in cm/s: an apex of v²/(2g) = 0.77 m in about 0.6 s. */
+const JUMP_VELOCITY = 520;
+// Needs rise in whole milli-need ticks: one point every N steps keeps the
+// integers exact (deterministic) without needing a float accumulator.
+// At 30 steps/s: thirst empties in 5.5 min (1000 * 11 / 30 / 60), hunger in
+// 7.8 min. Long enough to explore, short enough that water is a real concern.
+const THIRST_EVERY_STEPS = 11;
+const HUNGER_EVERY_STEPS = 14;
+/** Thirst/hunger restored per step while drinking / eating, in milli-need. */
+const DRINK_STEP = 20;
+const EAT_STEP = 17;
+// Starving costs one health point every N steps (~1.2/s): about a minute and a
+// half to react once a need bottoms out, not an instant death.
+const STARVE_EVERY_STEPS = 25;
+/** Reach (cm) within which a bush can be eaten from. */
+const REACH = 220;
+/** Berries per bush and their regrow interval in ms. */
+const BUSH_CAPACITY = 3;
+const BUSH_REGROW_MS = 2000;
+
+export const Input = {
+  FORWARD: 1,
+  BACK: 2,
+  LEFT: 4,
+  RIGHT: 8,
+  JUMP: 16,
+  USE: 32,
+  RAISE: 64,
+  LOWER: 128,
+} as const;
+
+/** One decoded input frame: the buttons plus the view direction. */
+/** A nearby resource, as the HUD needs it: how far and in which direction. */
+export interface Supply {
+  /** Distance in metres. */
+  distance: number;
+  /** Direction in radians, world space (atan2(dz, dx)); 0 = +x. */
+  bearing: number;
+}
+
+export interface InputFrame {
+  buttons: number;
+  yaw: number;
+  pitch: number;
+}
+
+export function encodeInput(frame: InputFrame): Uint8Array {
+  const w = new Writer(6);
+  w.u8(frame.buttons);
+  w.i16(frame.yaw);
+  w.i16(frame.pitch);
+  return w.finish();
+}
+
+export function decodeInput(bytes: Uint8Array): InputFrame | null {
+  try {
+    const r = new Reader(bytes);
+    return { buttons: r.u8(), yaw: r.i16(), pitch: r.i16() };
+  } catch {
+    return null;
+  }
+}
+
+/** Deterministic xorshift32; the cursor is part of the save. */
+function nextRandom(state: number): { value: number; state: number } {
+  let s = state >>> 0 || 1;
+  s ^= s << 13; s >>>= 0;
+  s ^= s >>> 17;
+  s ^= s << 5; s >>>= 0;
+  return { value: s / 4294967296, state: s };
+}
+
+const SPECIES_ORDER = Object.keys(SPECIES);
+
+export interface SimConfig {
+  seed: number;
+  /** Number of animals to spawn. */
+  animals?: number;
+  /** Number of berry bushes to spawn. */
+  bushes?: number;
+}
+
+export class TerrainSim implements Sim {
+  seed: number;
+  readonly map: Heightmap;
+
+  private tickCount = 0;
+  private rngState: number;
+  private players = new Map<number, PlayerState>();
+  private animals: AnimalState[] = [];
+  private bushes: BushState[] = [];
+  private tracker = new TerrainTracker();
+  /** Pending local inputs per slot, applied on the next step. */
+  private pending = new Map<number, InputFrame>();
+  /** Cached flooded nodes; the terrain is static unless terraformed. */
+  private waterNodes: { x: number; z: number }[] | null = null;
+  /** Weather is derived from (seed, tick); cached once per tick for the step. */
+  private weatherCache: { tick: number; state: WeatherState } | null = null;
+  /** Deaths per slot this session, so the HUD can report them. */
+  private deaths = new Map<number, number>();
+
+  constructor(config: SimConfig) {
+    this.seed = config.seed >>> 0;
+    this.map = new Heightmap(this.seed);
+    this.rngState = (this.seed ^ 0x9e3779b9) >>> 0 || 1;
+    this.spawnBushes(config.bushes ?? 14);
+    this.spawnAnimals(config.animals ?? 12);
+  }
+
+  // ---- Sim -----------------------------------------------------------------
+
+  applyInput(slot: number, input: Uint8Array): void {
+    if (slot < 0 || slot >= SLOT_COUNT) return;
+    const frame = decodeInput(input);
+    if (frame) this.pending.set(slot, frame);
+  }
+
+  step(dt: number): void {
+    // The sim is a fixed-step machine: a different dt is snapped to the fixed
+    // step, so a guest and the host can never integrate at different rates.
+    void dt;
+    this.tickCount++;
+
+    for (const [slot, frame] of this.pending) {
+      const player = this.players.get(slot);
+      if (player) {
+        this.stepPlayer(player, frame);
+        this.stepSurvival(player, frame);
+      } else {
+        // Input for an unknown slot means a player joined: create it so a guest
+        // that lands on a slot exists before it even presses a key.
+        this.spawnPlayer(slot);
+      }
+    }
+    // A player that sent no input still starves and recovers. A player that DID
+    // send input was already stepped above: running survival twice in one tick
+    // would double every need rate for whoever is actually playing.
+    const stepped = new Set(this.pending.keys());
+    this.pending.clear();
+    for (const player of this.players.values()) {
+      if (stepped.has(player.slot)) continue;
+      this.stepSurvival(player, null);
+    }
+
+    this.stepAnimals();
+    this.stepBushes();
+  }
+
+  snapshot(): Uint8Array {
+    const snap: Snapshot = {
+      tick: this.tickCount,
+      players: this.playerList(),
+      animals: this.animals,
+      bushes: this.bushes,
+      terrain: this.tracker.drain(),
+    };
+    return encodeSnapshot(snap);
+  }
+
+  serialize(): Uint8Array {
+    const state: WorldState = {
+      seed: this.seed,
+      tick: this.tickCount,
+      players: this.playerList(),
+      animals: this.animals,
+      bushes: this.bushes,
+      rngState: this.rngState,
+    };
+    const heights = new Uint8Array(this.map.heights.length);
+    for (let i = 0; i < heights.length; i++) heights[i] = this.map.heights[i];
+    return encodeState(state, heights);
+  }
+
+  deserialize(bytes: Uint8Array): void {
+    const decoded = decodeState(bytes);
+    if (!decoded) return;
+    const { state, heights } = decoded;
+    this.seed = state.seed;
+    this.tickCount = state.tick;
+    this.rngState = state.rngState;
+    if (heights.length === this.map.heights.length) {
+      for (let i = 0; i < heights.length; i++) this.map.heights[i] = heights[i];
+      this.waterNodes = null;
+    }
+    this.players = new Map(state.players.map((p) => [p.slot, p]));
+    this.animals = state.animals.map(restoreAnimal);
+    this.bushes = state.bushes;
+    this.pending.clear();
+    this.weatherCache = null;
+    // A joining guest already has the full state, so only real edits travel as
+    // deltas from here on.
+    this.tracker = new TerrainTracker();
+  }
+
+  /** Guest-side: apply one snapshot delta (entities plus changed terrain nodes). */
+  applySnapshot(bytes: Uint8Array): void {
+    const snap = decodeSnapshot(bytes);
+    if (!snap) return;
+    this.tickCount = snap.tick;
+    this.weatherCache = null;
+    this.players = new Map(snap.players.map((p) => [p.slot, p]));
+    this.animals = snap.animals.map(restoreAnimal);
+    this.bushes = snap.bushes;
+    if (snap.terrain.nodes.length > 0) {
+      for (const node of snap.terrain.nodes) {
+        const index = node.iz * TERRAIN_SAMPLES + node.ix;
+        if (index >= 0 && index < this.map.heights.length) this.map.heights[index] = node.height;
+      }
+      this.waterNodes = null;
+    }
+  }
+
+  // ---- queries used by the renderer and the tests --------------------------
+
+  /** Players ordered by slot, so state and wire output are reproducible. */
+  playerList(): PlayerState[] {
+    return [...this.players.values()].sort((a, b) => a.slot - b.slot);
+  }
+
+  get animalStates(): ReadonlyArray<AnimalState> {
+    return this.animals;
+  }
+
+  get bushStates(): ReadonlyArray<BushState> {
+    return this.bushes;
+  }
+
+  get tick(): number {
+    return this.tickCount;
+  }
+
+  playerAt(slot: number): PlayerState | undefined {
+    return this.players.get(slot);
+  }
+
+  deathsOf(slot: number): number {
+    return this.deaths.get(slot) ?? 0;
+  }
+
+  /**
+   * What the HUD needs to point the player at something useful: the nearest
+   * drinkable water and the nearest bush that still has berries, both as a
+   * world-space direction and a distance in metres. Without this a player who is
+   * getting thirsty has no way to know which way to walk — the world looks the
+   * same in every direction.
+   */
+  nearestSupplies(slot: number): { water: Supply | null; food: Supply | null } {
+    const player = this.players.get(slot);
+    if (!player) return { water: null, food: null };
+    const x = player.x / 100;
+    const z = player.z / 100;
+
+    const water = this.nearestWater(x, z);
+    const bush = this.nearestBush(x, z);
+
+    return {
+      water: water ? { distance: Math.hypot(water.x - x, water.z - z), bearing: Math.atan2(water.z - z, water.x - x) } : null,
+      food: bush
+        ? { distance: Math.hypot(bush.x / 100 - x, bush.z / 100 - z), bearing: Math.atan2(bush.z / 100 - z, bush.x / 100 - x) }
+        : null,
+    };
+  }
+
+  heightAt(x: number, z: number): number {
+    return this.map.heightAt(x, z);
+  }
+
+  /** Terraform around a world position; marks the changed nodes for the delta. */
+  terraform(x: number, z: number, radius: number, delta: number): boolean {
+    const before = this.map.heights.slice();
+    const changed = this.map.terraform(x, z, radius, delta);
+    if (!changed) return false;
+    for (let i = 0; i < this.map.heights.length; i++) {
+      if (this.map.heights[i] === before[i]) continue;
+      const ix = i % TERRAIN_SAMPLES;
+      const iz = (i - ix) / TERRAIN_SAMPLES;
+      this.tracker.mark(ix, iz, this.map.heights[i], TERRAIN_SAMPLES);
+    }
+    this.waterNodes = null;
+    return true;
+  }
+
+  // ---- players -------------------------------------------------------------
+
+  /**
+   * Create a player for `slot` if there is none. The host calls this when a
+   * guest joins, so the guest's body exists from the first snapshot instead of
+   * only appearing once the guest happens to send input.
+   */
+  ensurePlayer(slot: number): void {
+    if (!this.players.has(slot)) this.spawnPlayer(slot);
+  }
+
+  /** Drop a body nobody drives any more (a guest the host removed). */
+  removePlayer(slot: number): void {
+    this.players.delete(slot);
+    this.pending.delete(slot);
+  }
+
+  private spawnPlayer(slot: number): void {
+    const spot = this.findLand(0.15 + slot * 0.05);
+    this.players.set(slot, {
+      slot,
+      x: Math.round(spot.x * 100),
+      z: Math.round(spot.z * 100),
+      y: Math.round((this.map.heightAt(spot.x, spot.z) + EYE_CM / 100) * 100),
+      vy: 0,
+      yaw: 0,
+      pitch: 0,
+      health: HEALTH_MAX,
+      hunger: 0,
+      thirst: 0,
+      alive: true,
+      onGround: true,
+    });
+  }
+
+  private stepPlayer(player: PlayerState, frame: InputFrame): void {
+    if (!player.alive) return;
+    player.yaw = frame.yaw;
+    player.pitch = frame.pitch;
+
+    const forward = (frame.buttons & Input.FORWARD ? 1 : 0) - (frame.buttons & Input.BACK ? 1 : 0);
+    const strafe = (frame.buttons & Input.RIGHT ? 1 : 0) - (frame.buttons & Input.LEFT ? 1 : 0);
+    if (forward !== 0 || strafe !== 0) {
+      const yaw = player.yaw / 100;
+      const sin = Math.sin(yaw);
+      const cos = Math.cos(yaw);
+      const perStep = (WALK_SPEED / STEP_HZ) / Math.hypot(forward, strafe);
+      player.x = clampCm(player.x + (-sin * forward + cos * strafe) * perStep, WORLD_SIZE);
+      player.z = clampCm(player.z + (-cos * forward - sin * strafe) * perStep, WORLD_SIZE);
+    }
+
+    // Gravity + landing on the terrain surface (positions are in cm, vy in
+    // cm/s). vy is a velocity, so it has to be scaled by the fixed step before
+    // it is added to a position; adding it raw made a jump 80 m high.
+    const ground = (this.map.heightAt(player.x / 100, player.z / 100) + EYE_CM / 100) * 100;
+    if (!player.onGround) player.vy -= Math.round(GRAVITY * FIXED_DT);
+    player.y += Math.round(player.vy * FIXED_DT);
+    if (player.y <= ground) {
+      player.y = Math.round(ground);
+      player.vy = 0;
+      player.onGround = true;
+    } else {
+      player.onGround = false;
+    }
+    if (player.onGround && (frame.buttons & Input.JUMP) !== 0) {
+      player.vy = JUMP_VELOCITY;
+      player.onGround = false;
+    }
+
+    const px = player.x / 100;
+    const pz = player.z / 100;
+    if ((frame.buttons & Input.RAISE) !== 0) this.terraform(px, pz, 3, 1);
+    if ((frame.buttons & Input.LOWER) !== 0) this.terraform(px, pz, 3, -1);
+  }
+
+  private stepSurvival(player: PlayerState, frame: InputFrame | null): void {
+    if (!player.alive) {
+      // Death is a setback, not the end of the session: a dead player who jumps
+      // comes back on a fresh spot with the needs cleared. Jump is reused on
+      // purpose — a dead player cannot jump anyway, so this costs no new input
+      // bit and no byte on the wire. The host owns it, so a guest asks and waits.
+      if (frame !== null && (frame.buttons & Input.JUMP) !== 0) this.respawn(player);
+      return;
+    }
+
+    // Weather scales the *interval*, not the amount: one whole milli-need per
+    // period keeps the stored state an exact integer, so a deserialized world
+    // continues identically without carrying fractional state around.
+    const rates = needRates(this.weather);
+    if (this.tickCount % scaledEvery(THIRST_EVERY_STEPS, rates.thirst) === 0) {
+      player.thirst = Math.min(NEED_MAX, player.thirst + 1);
+    }
+    if (this.tickCount % scaledEvery(HUNGER_EVERY_STEPS, rates.hunger) === 0) {
+      player.hunger = Math.min(NEED_MAX, player.hunger + 1);
+    }
+
+    const x = player.x / 100;
+    const z = player.z / 100;
+    if (frame !== null && (frame.buttons & Input.USE) !== 0) {
+      // Drinking works in the shallows; otherwise USE eats the nearest bush.
+      const atWater = !this.map.isUnderWater(x, z) && this.map.heightAt(x, z) <= WATER_LEVEL + 0.3;
+      if (atWater) player.thirst = Math.max(0, player.thirst - DRINK_STEP);
+      else this.eatNearby(player, x, z);
+    }
+
+    const starving = player.thirst >= NEED_MAX || player.hunger >= NEED_MAX;
+    if (starving) {
+      if (this.tickCount % STARVE_EVERY_STEPS === 0) {
+        player.health = Math.max(0, player.health - 1);
+      }
+      if (player.health === 0) {
+        player.alive = false;
+        this.deaths.set(player.slot, (this.deaths.get(player.slot) ?? 0) + 1);
+      }
+    } else if (player.thirst < NEED_MAX / 2 && player.hunger < NEED_MAX / 2) {
+      if (this.tickCount % STEP_HZ === 0) player.health = Math.min(HEALTH_MAX, player.health + 1);
+    }
+  }
+
+  /** The weather right now; recomputed at most once per tick. */
+  get weather(): WeatherState {
+    if (this.weatherCache && this.weatherCache.tick === this.tickCount) return this.weatherCache.state;
+    const state = weatherAt(this.seed, this.tickCount);
+    this.weatherCache = { tick: this.tickCount, state };
+    return state;
+  }
+
+  /**
+   * Bring a dead player back. The spawn point is derived from the slot and the
+   * current tick, so it is deterministic and never lands on the same spot as
+   * the last life.
+   */
+  private respawn(player: PlayerState): void {
+    const spot = this.findLand(0.15 + player.slot * 0.05 + ((this.tickCount % 97) / 97) * 0.1);
+    player.x = Math.round(spot.x * 100);
+    player.z = Math.round(spot.z * 100);
+    player.y = Math.round((this.map.heightAt(spot.x, spot.z) + EYE_CM / 100) * 100);
+    player.vy = 0;
+    player.health = HEALTH_MAX;
+    player.hunger = 0;
+    player.thirst = 0;
+    player.alive = true;
+    player.onGround = true;
+    this.deaths.delete(player.slot);
+  }
+
+  private eatNearby(player: PlayerState, x: number, z: number): void {
+    let best: BushState | null = null;
+    let bestDistance = Infinity;
+    for (const bush of this.bushes) {
+      if (bush.berries <= 0) continue;
+      const distance = Math.hypot(bush.x / 100 - x, bush.z / 100 - z) * 100;
+      if (distance <= REACH && distance < bestDistance) {
+        best = bush;
+        bestDistance = distance;
+      }
+    }
+    if (!best) return;
+    player.hunger = Math.max(0, player.hunger - EAT_STEP);
+    if (this.tickCount % STEP_HZ === 0) best.berries = Math.max(0, best.berries - 1);
+  }
+
+  // ---- animals -------------------------------------------------------------
+
+  private stepAnimals(): void {
+    const stepMs = Math.round(1000 / STEP_HZ);
+    for (const animal of this.animals) {
+      const species = speciesOf(animal);
+      const needs: Needs = {
+        thirst: animal.thirst / NEED_MAX,
+        hunger: animal.hunger / NEED_MAX,
+        energy: animal.energy / NEED_MAX,
+      };
+      const x = animal.x / 100;
+      const z = animal.z / 100;
+      const threat = this.nearestPlayer(x, z);
+      const threatDistance = threat ? Math.hypot(threat.x - x, threat.z - z) : Infinity;
+      const perception = this.perceive(x, z, threatDistance, species);
+
+      animal.actionMs += stepMs;
+      animal.decideMs -= stepMs;
+      // Re-decide on the species interval, or when a wander has dragged on.
+      const wandering = animal.action === AnimalAction.WANDER && animal.actionMs > 4000;
+      if (animal.decideMs <= 0 || wandering) {
+        const decision = decideAction(needs, perception, species);
+        animal.action = decision.action;
+        animal.actionMs = 0;
+        animal.decideMs = Math.round(species.decisionInterval * 1000);
+        animal.targetX = 0;
+        animal.targetZ = 0;
+      }
+
+      let speed = species.walkSpeed;
+      let dirX = 0;
+      let dirZ = 0;
+
+      switch (animal.action) {
+        case AnimalAction.DRINK: {
+          const water = this.nearestWater(x, z);
+          if (!water || needs.thirst < 0.05) {
+            animal.action = AnimalAction.WANDER;
+            break;
+          }
+          const d = Math.hypot(water.x - x, water.z - z);
+          if (d < 1.5) {
+            animal.thirst = Math.max(0, animal.thirst - NEED_MAX * 0.3);
+            speed = 0;
+          } else {
+            dirX = (water.x - x) / d;
+            dirZ = (water.z - z) / d;
+          }
+          break;
+        }
+        case AnimalAction.GRAZE: {
+          const bush = this.nearestBush(x, z);
+          if (!bush || needs.hunger < 0.05) {
+            animal.action = AnimalAction.WANDER;
+            break;
+          }
+          const d = Math.hypot(bush.x / 100 - x, bush.z / 100 - z);
+          if (d < 1.5) {
+            animal.hunger = Math.max(0, animal.hunger - NEED_MAX * 0.25);
+            if (this.tickCount % STEP_HZ === 0 && bush.berries > 0) bush.berries -= 1;
+            speed = 0;
+          } else {
+            dirX = (bush.x / 100 - x) / d;
+            dirZ = (bush.z / 100 - z) / d;
+          }
+          break;
+        }
+        case AnimalAction.FLEE: {
+          if (!threat) {
+            animal.action = AnimalAction.WANDER;
+            break;
+          }
+          const d = Math.hypot(threat.x - x, threat.z - z) || 1;
+          dirX = (x - threat.x) / d;
+          dirZ = (z - threat.z) / d;
+          speed = species.fleeSpeed;
+          break;
+        }
+        case AnimalAction.REST: {
+          animal.energy = Math.min(NEED_MAX, animal.energy + species.restRate * NEED_MAX);
+          speed = 0;
+          break;
+        }
+        default: {
+          if (animal.targetX === 0 && animal.targetZ === 0) {
+            const spot = this.randomSpot(x, z, 10);
+            animal.targetX = Math.round(spot.x * 100);
+            animal.targetZ = Math.round(spot.z * 100);
+          }
+          const tx = animal.targetX / 100;
+          const tz = animal.targetZ / 100;
+          const d = Math.hypot(tx - x, tz - z);
+          if (d < 0.8) {
+            animal.targetX = 0;
+            animal.targetZ = 0;
+            speed = 0;
+          } else {
+            dirX = (tx - x) / d;
+            dirZ = (tz - z) / d;
+          }
+          break;
+        }
+      }
+
+      if (speed > 0) {
+        const perStep = speed / STEP_HZ;
+        animal.x = clampCm(animal.x + dirX * perStep * 100, WORLD_SIZE);
+        animal.z = clampCm(animal.z + dirZ * perStep * 100, WORLD_SIZE);
+        animal.yaw = Math.round(Math.atan2(-dirX, -dirZ) * 100);
+        animal.energy = Math.max(0, animal.energy - species.walkCost * NEED_MAX);
+      }
+
+      // Needs always drift up, even while the animal is busy acting on them.
+      const rates = needRates(this.weather);
+      animal.thirst = Math.min(NEED_MAX, animal.thirst + species.thirstRate * NEED_MAX * rates.thirst);
+      animal.hunger = Math.min(NEED_MAX, animal.hunger + species.hungerRate * NEED_MAX * rates.hunger);
+    }
+  }
+
+  private perceive(x: number, z: number, threatDistance: number, species: Species): Perception {
+    const water = this.nearestWater(x, z);
+    const bush = this.nearestBush(x, z);
+    return {
+      waterDistance: water ? Math.hypot(water.x - x, water.z - z) : Infinity,
+      foodDistance: bush ? Math.hypot(bush.x / 100 - x, bush.z / 100 - z) : Infinity,
+      threatDistance: threatDistance <= species.alertRange ? threatDistance : Infinity,
+    };
+  }
+
+  /** The closest bush that still carries berries, or null when all are bare. */
+  private nearestBush(x: number, z: number): BushState | null {
+    let best: BushState | null = null;
+    let bestDistance = Infinity;
+    for (const bush of this.bushes) {
+      if (bush.berries <= 0) continue;
+      const d = Math.hypot(bush.x / 100 - x, bush.z / 100 - z);
+      if (d < bestDistance) {
+        bestDistance = d;
+        best = bush;
+      }
+    }
+    return best;
+  }
+
+  /** The closest flooded node; water is static, so the list is cached. */
+  private nearestWater(x: number, z: number): { x: number; z: number } | null {
+    if (!this.waterNodes) {
+      const nodes: { x: number; z: number }[] = [];
+      for (let iz = 0; iz < WORLD_SIZE; iz += 2) {
+        for (let ix = 0; ix < WORLD_SIZE; ix += 2) {
+          if (this.map.isUnderWater(ix, iz)) nodes.push({ x: ix, z: iz });
+        }
+      }
+      this.waterNodes = nodes;
+    }
+    let best: { x: number; z: number } | null = null;
+    let bestDistance = Infinity;
+    for (const node of this.waterNodes) {
+      const d = Math.hypot(node.x - x, node.z - z);
+      if (d < bestDistance) {
+        bestDistance = d;
+        best = node;
+      }
+    }
+    return best;
+  }
+
+
+  private nearestPlayer(x: number, z: number): { x: number; z: number } | null {
+    let best: { x: number; z: number } | null = null;
+    let bestDistance = Infinity;
+    for (const player of this.players.values()) {
+      if (!player.alive) continue;
+      const d = Math.hypot(player.x / 100 - x, player.z / 100 - z);
+      if (d < bestDistance) {
+        bestDistance = d;
+        best = { x: player.x / 100, z: player.z / 100 };
+      }
+    }
+    return best;
+  }
+
+  private stepBushes(): void {
+    // Wet weather and spring speed growth up; winter nearly stops it. The
+    // counter stays an integer by adding a rounded step instead of a float.
+    const speed = regrowMultiplier(this.weather);
+    const stepMs = Math.max(1, Math.round((1000 / STEP_HZ) * speed));
+    for (const bush of this.bushes) {
+      if (bush.berries >= BUSH_CAPACITY) {
+        bush.regrowMs = 0;
+        continue;
+      }
+      bush.regrowMs += stepMs;
+      if (bush.regrowMs >= BUSH_REGROW_MS) {
+        bush.regrowMs = 0;
+        bush.berries += 1;
+      }
+    }
+  }
+
+  // ---- spawning ------------------------------------------------------------
+
+  private spawnBushes(count: number): void {
+    for (let i = 0; i < count; i++) {
+      const spot = this.findLand(0.05 + i * 0.07);
+      this.bushes.push({
+        id: i,
+        x: Math.round(spot.x * 100),
+        z: Math.round(spot.z * 100),
+        berries: BUSH_CAPACITY,
+        regrowMs: 0,
+      });
+    }
+  }
+
+  private spawnAnimals(count: number): void {
+    for (let i = 0; i < count; i++) {
+      const spot = this.findLand(0.55 + i * 0.031);
+      this.animals.push({
+        id: i,
+        species: i % SPECIES_ORDER.length,
+        x: Math.round(spot.x * 100),
+        z: Math.round(spot.z * 100),
+        yaw: 0,
+        action: AnimalAction.WANDER,
+        thirst: 200 + (i * 37) % 300,
+        hunger: 200 + (i * 53) % 300,
+        energy: 600,
+        decideMs: 0,
+        targetX: 0,
+        targetZ: 0,
+        actionMs: 0,
+      });
+    }
+  }
+
+  /**
+   * Deterministic land spot: walk a low-discrepancy path until a sample sits
+   * comfortably above the waterline. `offset` shifts the walk per entity.
+   */
+  private findLand(offset: number): { x: number; z: number } {
+    const span = WORLD_SIZE - 16;
+    for (let i = 0; i < 4096; i++) {
+      const t = (offset + i * 0.017) % 1;
+      const x = 8 + Math.floor(t * span * 7) % span;
+      const z = 8 + Math.floor(t * span * 11) % span;
+      if (this.map.heightAt(x, z) > WATER_LEVEL + 0.6) return { x, z };
+    }
+    return { x: WORLD_SIZE / 2, z: WORLD_SIZE / 2 };
+  }
+
+  /** Local random spot for wandering, in world units. */
+  private randomSpot(x: number, z: number, radius: number): { x: number; z: number } {
+    const a = nextRandom(this.rngState);
+    this.rngState = a.state;
+    const b = nextRandom(this.rngState);
+    this.rngState = b.state;
+    const angle = a.value * Math.PI * 2;
+    const distance = 2 + b.value * radius;
+    return {
+      x: clamp(x + Math.cos(angle) * distance, 2, WORLD_SIZE - 2),
+      z: clamp(z + Math.sin(angle) * distance, 2, WORLD_SIZE - 2),
+    };
+  }
+}
+
+/**
+ * A need period stretched by a weather multiplier: rate 2 means twice as often,
+ * rate 0.5 half as often. Clamped to at least one step so the modulo stays
+ * meaningful, and rounded to an integer so the tick arithmetic stays exact.
+ */
+function scaledEvery(baseSteps: number, rate: number): number {
+  if (!Number.isFinite(rate) || rate <= 0) return baseSteps;
+  return Math.max(1, Math.round(baseSteps / rate));
+}
+
+function speciesOf(animal: AnimalState): Species {
+  return SPECIES[SPECIES_ORDER[animal.species % SPECIES_ORDER.length]];
+}
+
+/** Animals travel as-is: they carry nothing that only exists locally. */
+function restoreAnimal(a: AnimalState): AnimalState {
+  return a;
+}
+
+function clamp(value: number, min: number, max: number): number {
+  if (value < min) return min;
+  if (value > max) return max;
+  return value;
+}
+
+/** Clamp a position in centimetres to the world bounds. */
+function clampCm(value: number, worldSize: number): number {
+  return Math.round(clamp(value, 0, worldSize * 100));
+}

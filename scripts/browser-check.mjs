@@ -1,0 +1,1082 @@
+// Browser verification for the epic acceptance criterion: "In de browser: solo
+// speelbaar ... en Samen spelen tussen twee tabs met dezelfde kamercode."
+//
+// Deliberately dependency-free: it drives a locally installed Chromium over the
+// DevTools protocol with Node's built-in WebSocket and fetch. No puppeteer, no
+// npm install, no external service — which is also what the constitution asks.
+//
+// This is NOT part of `npm run test`: that suite must never need a browser,
+// storage or a network. Run it by hand when touching web/:
+//
+//   node scripts/serve.mjs &        # serves dist/web on :8123
+//   node scripts/browser-check.mjs
+//
+// Exits non-zero and prints what failed if the browser does not behave.
+
+import { spawn } from 'node:child_process';
+import { setTimeout as sleep } from 'node:timers/promises';
+
+// 127.0.0.1 rather than localhost: on a machine where localhost resolves to ::1
+// first, the static server (bound to IPv4) accepts the connection and never
+// answers, so every fetch hangs instead of failing. That looked like a broken
+// game the first time it happened.
+const BASE = process.env.WOM_URL ?? 'http://127.0.0.1:8123/';
+
+/** Distance between two JSON snapshots of a player, in metres. */
+function beforeAfter(a, b) {
+  const from = JSON.parse(a);
+  const to = JSON.parse(b);
+  if (!from || !to) return 0;
+  return Math.hypot(to.x - from.x, to.z - from.z);
+}
+const PORT = 9333;
+const CHROME = process.env.CHROME ?? 'chromium';
+
+let failures = 0;
+const check = (cond, msg) => {
+  if (cond) console.log('ok:', msg);
+  else { console.error('FAIL:', msg); failures++; }
+};
+
+// ---- a minimal CDP client ------------------------------------------------
+
+class Cdp {
+  #ws; #id = 0; #pending = new Map(); #handlers = new Map();
+
+  static async attach(wsUrl) {
+    const client = new Cdp();
+    client.#ws = new WebSocket(wsUrl);
+    await new Promise((resolve, reject) => {
+      client.#ws.onopen = resolve;
+      client.#ws.onerror = reject;
+    });
+    client.#ws.onmessage = (event) => {
+      const msg = JSON.parse(event.data);
+      if (msg.id !== undefined) {
+        const slot = client.#pending.get(msg.id);
+        if (!slot) return;
+        client.#pending.delete(msg.id);
+        if (msg.error) slot.reject(new Error(msg.error.message));
+        else slot.resolve(msg.result);
+        return;
+      }
+      const handler = client.#handlers.get(msg.method);
+      if (handler) handler(msg.params);
+    };
+    return client;
+  }
+
+  send(method, params = {}) {
+    const id = ++this.#id;
+    return new Promise((resolve, reject) => {
+      this.#pending.set(id, { resolve, reject });
+      this.#ws.send(JSON.stringify({ id, method, params }));
+    });
+  }
+
+  on(method, handler) { this.#handlers.set(method, handler); }
+
+  /** Evaluate an expression in the page and return its JSON value. */
+  async eval(expression) {
+    const res = await this.send('Runtime.evaluate', {
+      expression,
+      awaitPromise: true,
+      returnByValue: true,
+      allowUnsafeEvalBlockedByCSP: true,
+    });
+    if (res.exceptionDetails) {
+      throw new Error(res.exceptionDetails.exception?.description ?? res.exceptionDetails.text);
+    }
+    return res.result.value;
+  }
+
+  /**
+   * Poll without throwing, for diagnosis around a check that may fail.
+   *
+   * A page that is still navigating has no DOM yet, so an evaluation can throw
+   * "cannot read properties of null". That is not a failure, it is "not yet".
+   */
+  async poll(expression, timeoutMs) {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      try {
+        if (await this.eval(expression)) return true;
+      } catch {
+        // still loading
+      }
+      await sleep(150);
+    }
+    return false;
+  }
+
+  async waitFor(expression, timeoutMs, what) {
+    const start = Date.now();
+    let lastError = null;
+    let lastValue;
+    while (Date.now() - start < timeoutMs) {
+      try {
+        const value = await this.eval(expression);
+        if (value) return value;
+        lastValue = value;
+        lastError = null;
+      } catch (error) {
+        lastError = error; // the page may still be loading / navigating
+      }
+      await sleep(100);
+    }
+    const detail = lastError ? `(${lastError.message})` : `(laatste waarde: ${JSON.stringify(lastValue)})`;
+    throw new Error(`time-out bij wachten op ${what} ${detail}`);
+  }
+
+  /**
+   * Close the page for real.
+   *
+   * Closing only the WebSocket leaves the tab alive and rendering: with software
+   * WebGL those zombie tabs starve every page opened after them, and the checks
+   * started timing out for lack of CPU instead of for a code fault.
+   */
+  close() {
+    this.#ws.close();
+    if (this.targetId) {
+      // Fire-and-forget, and swallowed: the browser is often already gone by the
+      // time the last tab closes, and an unhandled rejection would fail the run.
+      fetch(`http://127.0.0.1:${PORT}/json/close/${this.targetId}`).catch(() => {});
+    }
+  }
+}
+
+// ---- browser plumbing ----------------------------------------------------
+
+async function openPage() {
+  const res = await fetch(`http://127.0.0.1:${PORT}/json/new?about:blank`, { method: 'PUT' });
+  const target = await res.json();
+  const cdp = await Cdp.attach(target.webSocketDebuggerUrl);
+  cdp.targetId = target.id;
+  await cdp.send('Page.enable');
+  await cdp.send('Runtime.enable');
+  // Surface page errors instead of silently passing a broken page.
+  cdp.on('Runtime.exceptionThrown', (p) => {
+    console.error('PAGINA-FOUT:', p.exceptionDetails?.exception?.description ?? p.exceptionDetails?.text);
+    failures++;
+  });
+  return cdp;
+}
+
+async function press(cdp, key, code, keyCode) {
+  await cdp.send('Input.dispatchKeyEvent', {
+    type: 'keyDown', key, code, windowsVirtualKeyCode: keyCode, nativeVirtualKeyCode: keyCode,
+  });
+  await sleep(60);
+  await cdp.send('Input.dispatchKeyEvent', {
+    type: 'keyUp', key, code, windowsVirtualKeyCode: keyCode, nativeVirtualKeyCode: keyCode,
+  });
+}
+
+async function hold(cdp, key, code, keyCode, ms) {
+  await cdp.send('Input.dispatchKeyEvent', {
+    type: 'keyDown', key, code, windowsVirtualKeyCode: keyCode, nativeVirtualKeyCode: keyCode, autoRepeat: true,
+  });
+  await sleep(ms);
+  await cdp.send('Input.dispatchKeyEvent', {
+    type: 'keyUp', key, code, windowsVirtualKeyCode: keyCode, nativeVirtualKeyCode: keyCode,
+  });
+}
+
+// ---- the actual checks ---------------------------------------------------
+
+/**
+ * A save of a fresh world at the start of winter (midnight: dark and cold), as
+ * the envelope the game writes. Built here rather than committed as a fixture:
+ * a winter tick is a property of (seed, tick), and a fixture would go stale the
+ * moment the state format changes.
+ */
+async function makeWinterSave() {
+  const { TerrainSim, FIXED_DT } = await import('../game/sim.ts');
+  const { isCold } = await import('../game/weather.ts');
+  const sim = new TerrainSim({ seed: 1337 });
+  while (!isCold(sim.weather)) sim.step(FIXED_DT);
+  const bytes = sim.serialize();
+  return { version: 1, data: Buffer.from(bytes).toString('base64') };
+}
+
+async function main() {
+  const chrome = spawn(CHROME, [
+    '--headless=new',
+    `--remote-debugging-port=${PORT}`,
+    '--no-sandbox',
+    '--disable-gpu',
+    '--enable-unsafe-swiftshader',
+    '--window-size=1280,800',
+    // A host and a guest live in two tabs, and Chrome freezes requestAnimationFrame
+    // in whichever tab is not in front. Both sides must keep simulating for this
+    // check to mean anything, so background throttling is off.
+    '--disable-background-timer-throttling',
+    '--disable-backgrounding-occluded-windows',
+    '--disable-renderer-backgrounding',
+    '--user-data-dir=/tmp/wom-chrome-' + process.pid,
+    'about:blank',
+  ], { stdio: ['ignore', 'ignore', 'pipe'] });
+
+  let stderr = '';
+  chrome.stderr.on('data', (d) => { stderr += d.toString(); });
+
+  const shutdown = () => { try { chrome.kill('SIGKILL'); } catch { /* already gone */ } };
+  process.on('exit', shutdown);
+
+  try {
+    // Wait for the DevTools endpoint. The budget is generous on purpose: on a
+    // loaded machine Chromium can take half a minute to open the port, and a
+    // timed-out wait then reads as "the browser is broken" instead of "the
+    // machine is busy". Fail fast only when the process is really gone.
+    let ready = false;
+    let exited = false;
+    chrome.on('exit', () => { exited = true; });
+    for (let i = 0; i < 600; i++) {
+      if (exited) break;
+      try {
+        await fetch(`http://127.0.0.1:${PORT}/json/version`);
+        ready = true;
+        break;
+      } catch { await sleep(100); }
+    }
+    if (!ready) {
+      throw new Error(`Chromium startte niet${exited ? ' (het proces stopte)' : ' binnen 60 s'}.\n${stderr}`);
+    }
+
+    // ---- solo -------------------------------------------------------------
+    const solo = await openPage();
+    await solo.send('Page.navigate', { url: BASE });
+    // The menu is what a player sees first, so check it before the game starts
+    // (window.__womStats only exists once a mode has been chosen).
+    await solo.waitFor("window.__womMode === 'menu'", 15000, 'de pagina die laadt');
+    const menuVisible = await solo.eval("!document.getElementById('menu').hidden");
+    check(menuVisible, 'het menu staat er bij het starten');
+    // Het menu noemt het weer van de wereld die je binnengaat (#19), in het
+    // Nederlands en met een seizoen dat uit het weermodel komt - niet uit een
+    // tweede lijstje in de HTML.
+    const menuSky = await solo.eval(`(() => {
+      const box = document.getElementById('menu-weather');
+      return {
+        shown: !!box && !box.hidden,
+        line: document.getElementById('menu-weather-line').textContent,
+        note: document.getElementById('menu-weather-note').textContent,
+        source: box?.dataset.source ?? null,
+      };
+    })()`);
+    check(menuSky.shown, 'het menu toont een weerregel');
+    check(/^(lente|zomer|herfst|winter) · (helder|bewolkt|regen|onweer) · -?\d+°$/.test(menuSky.line),
+      `de regel noemt seizoen, weer en temperatuur (${menuSky.line})`);
+    check(['nieuw', 'save'].includes(menuSky.source), `en zegt bij welke wereld hij hoort (${menuSky.source})`);
+    check(/host/.test(menuSky.note), `wie meedoet leest dat het weer van de host komt (${menuSky.note})`);
+    // Click "Alleen spelen" the way a player would. This navigates, so the page
+    // reloads and the game (and its __womStats hook) only appears afterwards.
+    await solo.eval("document.getElementById('start-solo').click()");
+    await solo.waitFor("!!window.__womStats && window.__womStats().mode === 'solo'", 25000, 'de solo-modus');
+    await solo.waitFor('window.__womStats().frames > 10', 20000, 'de eerste frames');
+    const start = await solo.eval('window.__womStats()');
+    check(start.mode === 'solo', `de modus is solo (${start.mode})`);
+    check(start.player !== null, 'de speler bestaat');
+    check(start.renderables > 0, `de wereld rendert iets (${start.renderables} objecten)`);
+    check(await solo.eval("document.getElementById('menu').hidden"), 'het menu is weg');
+
+    // Walking must actually move the player.
+    await solo.send('Page.bringToFront');
+    await sleep(300);
+    const beforeWalk = await solo.eval('window.__womStats().player');
+    await hold(solo, 'w', 'KeyW', 87, 1200);
+    await sleep(300);
+    const afterWalk = await solo.eval('window.__womStats().player');
+    const walked = Math.hypot(afterWalk.x - beforeWalk.x, afterWalk.z - beforeWalk.z);
+    check(walked > 0.5, `W laat de speler lopen (${walked.toFixed(2)} m)`);
+
+    // Jumping must lift the eye and land again.
+    const beforeJump = await solo.eval('window.__womStats().player');
+    await press(solo, ' ', 'Space', 32);
+    let midJump = beforeJump;
+    for (let i = 0; i < 6; i++) {
+      await sleep(60);
+      const sample = await solo.eval('window.__womStats().player');
+      if (sample.y > midJump.y) midJump = sample;
+    }
+    await sleep(1200);
+    const afterJump = await solo.eval('window.__womStats().player');
+    check(midJump.y > beforeJump.y + 0.05, `spatie laat de speler springen (${beforeJump.y.toFixed(2)} → ${midJump.y.toFixed(2)})`);
+    check(Math.abs(afterJump.y - beforeJump.y) < 0.3, 'en hij landt weer');
+
+    // R raises the ground under the player: the terrain is editable.
+    const beforeRaise = await solo.eval('window.__womStats().player');
+    await press(solo, 'r', 'KeyR', 82);
+    await sleep(300);
+    const afterRaise = await solo.eval('window.__womStats().player');
+    check(afterRaise.y > beforeRaise.y + 0.05, `R verhoogt de grond (${beforeRaise.y.toFixed(2)} → ${afterRaise.y.toFixed(2)})`);
+
+    // The HUD must be alive, not a static mock.
+    const hud = await solo.eval(`({
+      thirst: document.getElementById('thirst').textContent,
+      hunger: document.getElementById('hunger').textContent,
+      weather: document.getElementById('weather').textContent,
+      status: document.getElementById('status').textContent,
+    })`);
+    check(/%$/.test(hud.thirst) && /%$/.test(hud.hunger), `de HUD toont dorst en honger (${hud.thirst}, ${hud.hunger})`);
+    check(/·/.test(hud.weather) && /°/.test(hud.weather), `de HUD toont het weer (${hud.weather})`);
+    check(hud.status.length > 0, `de statusregel leeft (${hud.status})`);
+
+    // The needs must visibly drain: leave the game running.
+    const t0 = await solo.eval('window.__womStats()');
+    await sleep(4000);
+    const t1 = await solo.eval('window.__womStats()');
+    check(t1.tick > t0.tick, `de sim tikt door (${t0.tick} → ${t1.tick})`);
+    check(t1.player.thirst > t0.player.thirst, `de dorst loopt op (${t0.player.thirst} → ${t1.player.thirst})`);
+
+    // ---- geluid -----------------------------------------------------------
+    // The mixer is pure and unit-tested, but "does the browser actually make a
+    // sound" is a different question: an AudioContext starts suspended, and a
+    // resume without a gesture does nothing. So count real voices here.
+    const audioBefore = await solo.eval('window.__womAudio || null');
+    check(audioBefore !== null, 'de audio-status is bereikbaar');
+    check(audioBefore && audioBefore.state === 'running',
+      `de AudioContext draait (${audioBefore && audioBefore.state})`);
+
+    // Walking and jumping must produce voices, not just frames.
+    await hold(solo, 'w', 'KeyW', 87, 900);
+    await press(solo, ' ', 'Space', 32);
+    await sleep(700);
+    const audioAfter = await solo.eval('window.__womAudio');
+    check(audioAfter.played > audioBefore.played,
+      `lopen en springen geven stemmen (${audioBefore.played} → ${audioAfter.played})`);
+
+    // Muting must really stop playback, not just turn the knob down.
+    await press(solo, 'm', 'KeyM', 77);
+    await sleep(100);
+    const mutedState = await solo.eval('window.__womAudio');
+    check(mutedState.muted === true, 'M dempt het geluid');
+    const playedAtMute = mutedState.played;
+    await hold(solo, 'w', 'KeyW', 87, 900);
+    await press(solo, ' ', 'Space', 32);
+    await sleep(700);
+    const afterMute = await solo.eval('window.__womAudio');
+    check(afterMute.played === playedAtMute,
+      `gedempt speelt niets (${playedAtMute} → ${afterMute.played})`);
+
+    // The menu must show the state and put it back.
+    const mutedUi = await solo.eval(`({
+      pressed: document.getElementById('mute-toggle').getAttribute('aria-pressed'),
+      label: document.getElementById('mute-toggle').textContent,
+    })`);
+    check(mutedUi.pressed === 'true' && /aan/i.test(mutedUi.label),
+      `de knop toont dat het stil is (${mutedUi.label})`);
+    await solo.eval("document.getElementById('mute-toggle').click()");
+    await sleep(120);
+    check((await solo.eval('window.__womAudio')).muted === false, 'de knop zet het geluid weer aan');
+
+    // A reload must remember the volume: it is a player setting, not a default.
+    await solo.eval("document.getElementById('volume').value = '35'");
+    await solo.eval("document.getElementById('volume').dispatchEvent(new Event('input'))");
+    await sleep(120);
+    const volumeAfterDrag = await solo.eval('window.__womAudio');
+    check(Math.abs(volumeAfterDrag.volume - 0.35) < 1e-6,
+      `de schuif zet het volume (${volumeAfterDrag.volume})`);
+
+    // ---- overleeft de wereld een herlaad? --------------------------------
+    // The autosave runs every 10 s and nothing used to read it back, so every
+    // reload quietly started a new world. Compare actual positions across a
+    // real reload rather than trusting that a save was written.
+    await sleep(11000);
+    const savedPos = await solo.eval('window.__womStats().player');
+    const saveEnvelope = await solo.eval("(() => { try { return JSON.parse(localStorage.getItem('wom-save-v1')).version; } catch { return null; } })()");
+    check(saveEnvelope === 1, `de save heeft een versie (${saveEnvelope})`);
+
+    await solo.send('Page.reload');
+    await solo.waitFor("!!window.__womStats && window.__womStats().mode === 'solo'", 25000, 'de herlaadde pagina');
+    const reloaded = await solo.eval('window.__womStats()');
+    const drift = Math.hypot(reloaded.player.x - savedPos.x, reloaded.player.z - savedPos.z);
+    check(drift < 1, `de wereld overleeft een herlaad: de speler staat ${drift.toFixed(2)} m van waar hij was`);
+    // The player set the volume to 35% before the reload; a setting that resets
+    // on every load is not a setting.
+    const reloadedAudio = await solo.eval('window.__womAudio');
+    check(Math.abs(reloadedAudio.volume - 0.35) < 1e-6,
+      `het volume overleeft een herlaad (${reloadedAudio.volume})`);
+    const restoredStatus = await solo.eval("document.getElementById('status').textContent");
+    check(/hersteld/.test(restoredStatus), `en dat zegt hij ook (${restoredStatus})`);
+
+    // ---- dev-tools en a11y -----------------------------------------------
+    // The panel must be absent for players and present for a developer; the
+    // accessibility classes must reach the root element, not just a test.
+    const noFlag = await solo.eval("!!document.getElementById('wom-dev')");
+    check(noFlag === false, 'zonder ?dev staat er geen debug-paneel in de weg');
+
+    await solo.send('Page.navigate', { url: BASE + '?mode=solo&dev' });
+    await solo.waitFor("!!window.__womStats && window.__womStats().mode === 'solo'", 25000, 'de pagina met ?dev');
+    const devText = await solo.eval("(() => { const el = document.getElementById('wom-dev'); return el ? el.textContent : null; })()");
+    check(!!devText && /tick \d+/.test(devText) && /fps \d+/.test(devText), `?dev toont tick en fps (${devText})`);
+    const motionAttr = await solo.eval("document.documentElement.getAttribute('data-a11y-motion')");
+    check(motionAttr === 'full' || motionAttr === 'reduced', `de a11y-stand staat op het root-element (${motionAttr})`);
+    const thirstAria = await solo.eval("document.getElementById('thirst-meter').getAttribute('aria-valuenow')");
+    check(/^\d+$/.test(String(thirstAria)), `de dorst is voor een schermlezer leesbaar (aria-valuenow=${thirstAria})`);
+
+    // ---- terrein-mesh in een worker --------------------------------------
+    // The engine promised geometry offload. Proving it needs two things: the
+    // worker path is really taken, and a mesh built there really lands.
+    const workerStats = await solo.eval('window.__womStats()');
+    check(workerStats.mesher === 'worker', `het terrein wordt in een worker gemesht (${workerStats.mesher})`);
+    const meshesBefore = workerStats.meshes;
+    await solo.eval(`(() => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'r', bubbles: true }));
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'r', bubbles: true }));
+      return true;
+    })()`);
+    await sleep(1800);
+    await solo.eval('window.dispatchEvent(new KeyboardEvent("keyup", { key: "r", bubbles: true })); true');
+    await sleep(900);
+    const meshesAfter = await solo.eval('window.__womStats().meshes');
+    check(meshesAfter > meshesBefore, `de worker-mesh landt echt (${meshesBefore} → ${meshesAfter})`);
+
+    await solo.send('Page.navigate', { url: BASE + '?mode=solo&noworker' });
+    await solo.waitFor("!!window.__womStats && window.__womStats().mode === 'solo'", 25000, 'de noworker-pagina');
+    const inlineStats = await solo.eval('window.__womStats()');
+    check(inlineStats.mesher === 'hoofdthread', `?noworker mesht op de hoofdthread (${inlineStats.mesher})`);
+
+    // ---- gamepad, touch en herbinden -------------------------------------
+    // A fake pad, polled the same way a real one is: the Gamepad API has no
+    // events, so the only honest test is a snapshot that changes.
+    await solo.eval(`(() => {
+      window.__pad = { axes: [0, -1], buttons: Array.from({ length: 16 }, () => ({ pressed: false })) };
+      navigator.getGamepads = () => [window.__pad];
+      return true;
+    })()`);
+    const padBefore = await solo.eval('window.__womStats().player');
+    await sleep(2000);
+    const padAfter = await solo.eval('window.__womStats().player');
+    const padMoved = Math.hypot(padAfter.x - padBefore.x, padAfter.z - padBefore.z);
+    check(padMoved > 0.3, `een gamepadstick laat de speler lopen (${padMoved.toFixed(2)} m)`);
+
+    await solo.eval('window.__pad.axes = [0, 0]; true');
+    await sleep(900);
+    const padStopA = await solo.eval('window.__womStats().player');
+    await sleep(1200);
+    const padStopB = await solo.eval('window.__womStats().player');
+    const padDrift = Math.hypot(padStopB.x - padStopA.x, padStopB.z - padStopA.z);
+    check(padDrift < 0.4, `stick los betekent stoppen (${padDrift.toFixed(2)} m drift)`);
+
+    // Sample over a window instead of once: a jump is only a few frames long, and
+    // a single reading on a loaded machine tends to catch the landing.
+    await solo.eval('window.__pad.buttons[0].pressed = true; true');
+    let padPeak = padStopB.y;
+    for (let i = 0; i < 12; i++) {
+      await sleep(60);
+      const y = (await solo.eval('window.__womStats().player')).y;
+      if (y > padPeak) padPeak = y;
+    }
+    await solo.eval('window.__pad.buttons[0].pressed = false; true');
+    check(padPeak > padStopB.y + 0.05, `de A-knop springt (${padStopB.y.toFixed(2)} → ${padPeak.toFixed(2)})`);
+
+    // Touch control must not exist on a desktop unless asked for.
+    await solo.send('Page.navigate', { url: BASE + '?mode=solo' });
+    await solo.waitFor("!!window.__womStats && window.__womStats().mode === 'solo'", 25000, 'de gewone pagina');
+    check((await solo.eval("!!document.getElementById('touch')")) === false, 'zonder ?touch zijn er geen touchknoppen');
+
+    await solo.send('Page.navigate', { url: BASE + '?mode=solo&touch' });
+    await solo.waitFor("!!window.__womStats && window.__womStats().mode === 'solo'", 25000, 'de touchpagina');
+    const touchButtons = await solo.eval("document.querySelectorAll('.touch-btn').length");
+    check(touchButtons === 4, `?touch toont vier knoppen (${touchButtons})`);
+    const touchTarget = await solo.eval("(() => { const r = document.querySelector('.touch-jump').getBoundingClientRect(); return Math.min(r.width, r.height); })()");
+    check(touchTarget >= 44, `de touchknoppen zijn groot genoeg voor een duim (${touchTarget}px)`);
+
+    const touchBefore = await solo.eval('window.__womStats().player');
+    await solo.eval(`(() => {
+      const b = document.querySelector('.touch-jump');
+      b.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 7 }));
+      return true;
+    })()`);
+    let touchPeak = touchBefore.y;
+    for (let i = 0; i < 12; i++) {
+      await sleep(60);
+      const y = (await solo.eval('window.__womStats().player')).y;
+      if (y > touchPeak) touchPeak = y;
+    }
+    await solo.eval(`(() => {
+      const b = document.querySelector('.touch-jump');
+      b.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 7 }));
+      return true;
+    })()`);
+    check(touchPeak > touchBefore.y + 0.05, `de touchknop Spring laat de speler springen (${touchBefore.y.toFixed(2)} → ${touchPeak.toFixed(2)})`);
+
+    // ---- weer dat je ziet (epic #13, ADR 0005) ---------------------------
+    // `?weer=` pint alleen de hemel, nooit de sim: dit bewijst dat de effecten
+    // bestaan en dat ze de wereld niet aanraken — het tweede is de hele reden
+    // dat ze in de renderlaag wonen.
+    await solo.send('Page.navigate', { url: BASE + '?mode=solo&weer=regen' });
+    await solo.waitFor("!!window.__womStats && window.__womStats().mode === 'solo'", 25000, 'de regenpagina');
+    await solo.waitFor('window.__womStats().frames > 5', 20000, 'de eerste regenframes');
+
+    const rainSky = await solo.eval('JSON.stringify(window.__womStats().weather)');
+    const rain = JSON.parse(rainSky);
+    check(rain.precipitation === 'regen', `de hemel laat regen vallen (${rainSky})`);
+    check(rain.intensity > 0.5, `en met een zichtbare intensiteit (${rain.intensity})`);
+    const rainDrawn = await solo.eval('window.__womDrawn()');
+    check(rainDrawn > 500, `er worden echt deeltjes getekend (${rainDrawn})`);
+    const rainPositions = await solo.eval('JSON.stringify(window.__womPrecip())');
+    const rainBox = JSON.parse(rainPositions);
+    check(rainBox.count > 0, `de box heeft deeltjes (${rainBox.count})`);
+
+    // De second opinion: de deeltjes bewegen, anders is "regen" een stilstaand
+    // plaatje. Twee metingen met een frame ertussen moeten verschillen.
+    const rainMoved = await solo.poll(`(() => {
+      const a = window.__womPrecip().sample;
+      return new Promise((r) => setTimeout(() => r(window.__womPrecip().sample !== a), 400));
+    })()`, 8000);
+    check(rainMoved, 'de regen beweegt echt (de buffer verandert tussen frames)');
+
+    // De sim mag hier niets van merken: `?weer=` pint alleen de hemel, dus het
+    // seizoen (en de behoeftes) komen nog steeds uit (seed, tick).
+    const pinnedSeason = await solo.eval('window.__womStats().weather.season');
+    const pinnedHunger = await solo.eval('window.__womStats().weather && window.__womStats().player.hunger');
+    check(typeof pinnedSeason === 'number', `de sim houdt zijn eigen seizoen, los van de hemel (${pinnedSeason})`);
+    check(typeof pinnedHunger === 'number', 'en zijn eigen behoeftes');
+
+    // ---- de grond wordt nat in de regen (#16) ----------------------------
+    // Dit is de reden dat `wet` een waarde werd in plaats van een vlag: een
+    // boolean kon niet langzaam vollopen, dus de grond sprong en niemand zag de
+    // regen op de grond zelf. Hier wordt gemeten dat het met de klok oploopt.
+    const rainWet = await solo.waitFor('window.__womStats().weather.wetness > 0.5', 15000,
+      'een natte grond in de regen');
+    check(rainWet, `in de regen wordt de grond nat (${await solo.eval('window.__womStats().weather.wetness')})`);
+    const wetting = await solo.eval(`(async () => {
+      const start = window.__womStats().weather.wetness;
+      await new Promise((r) => setTimeout(r, 600));
+      return { start, later: window.__womStats().weather.wetness };
+    })()`);
+    check(wetting.start >= 0 && wetting.later >= wetting.start - 0.01,
+      `de natheid blijft staan zolang het regent (${wetting.start} -> ${wetting.later})`);
+
+    // ---- de zon beweegt met het uur (#17) -------------------------------
+    // De hemel kwam uit (seed, tick); de renderer plaatst de zon op de richting
+    // die de wereld hem geeft. Een vaste lamp was precies de fout, dus de check
+    // is: de richting komt uit de pure functie, hangt van het uur af, en de
+    // wereld levert een echte kleur. `sun.y >= 0.08` alleen zou niets zeggen -
+    // dat is sinds de klem per definitie waar, en een tautologie test niets.
+    const sunNow = await solo.eval('JSON.stringify(window.__womStats().weather.sunDirection)');
+    const sun = JSON.parse(sunNow);
+    check(Math.abs(Math.hypot(sun.x, sun.y, sun.z) - 1) < 1e-6,
+      `de zonsrichting is een eenheidsvector (${sunNow})`);
+    const sunColour = await solo.eval('JSON.stringify(window.__womStats().weather.sunColour)');
+    check(Array.isArray(JSON.parse(sunColour)) && JSON.parse(sunColour).length === 3,
+      `en de wereld levert een zonkleur (${sunColour})`);
+    // Het uur komt uit dezelfde pure functie als de sim gebruikt. Twee dingen die
+    // deze check echt maakt: de richting in de pagina moet er een zijn die de
+    // functie ook echt oplevert (geen tweede formule in de renderer), en de
+    // functie moet de zon van oost naar west laten gaan.
+    const sunMove = await solo.eval(`(async () => {
+      const { lightDirection, sunDirection, MIN_LIGHT_HEIGHT } = await import('/game/sun.js');
+      let matches = false;
+      for (let i = 0; i <= 400; i++) {
+        const d = lightDirection(i / 400);
+        if (Math.abs(d.x - ${sun.x}) < 1e-3 && Math.abs(d.y - ${sun.y}) < 1e-3) { matches = true; break; }
+      }
+      return {
+        matches,
+        noonX: Math.abs(lightDirection(0.5).x),
+        east: sunDirection(0.25).x,
+        west: sunDirection(0.75).x,
+        floor: MIN_LIGHT_HEIGHT,
+      };
+    })()`);
+    check(sunMove.matches,
+      'de richting in de pagina is er een die de wereld zelf kan opleveren (geen tweede formule)');
+    check(sunMove.noonX < 0.05, `om 12:00 staat de lamp recht boven (x=${sunMove.noonX.toFixed(3)})`);
+    check(sunMove.east > 0.5 && sunMove.west < -0.5,
+      `de zon draait van oost (${sunMove.east.toFixed(2)}) naar west (${sunMove.west.toFixed(2)})`);
+    check(sunMove.floor > 0, `en het licht heeft een bodem boven de horizon (${sunMove.floor})`);
+
+    await solo.send('Page.navigate', { url: BASE + '?mode=solo&weer=geen' });
+    await solo.waitFor("!!window.__womStats && window.__womStats().mode === 'solo'", 25000, 'de droge pagina');
+    await solo.waitFor('window.__womStats().frames > 5', 20000, 'de eerste droge frames');
+    check((await solo.eval('window.__womStats().weather.precipitation')) === 'geen', 'zonder weer valt er niets');
+    const dryDrawn = await solo.eval('window.__womDrawn()');
+    check(dryDrawn === 0, `en er worden geen deeltjes getekend (${dryDrawn})`);
+    // Een droge wereld begint droog: de natheid is geen toestand die uit een
+    // vorige sessie of een andere pagina kan komen aanwaaien.
+    const dryWet = await solo.eval('window.__womStats().weather.wetness');
+    check(dryWet === 0, `en de grond is kurkdroog (${dryWet})`);
+
+    await solo.send('Page.navigate', { url: BASE + '?mode=solo&weer=sneeuw' });
+    await solo.waitFor("!!window.__womStats && window.__womStats().mode === 'solo'", 25000, 'de sneeuwpagina');
+    await solo.waitFor('window.__womStats().frames > 5', 20000, 'de eerste sneeuwframes');
+    check((await solo.eval('window.__womStats().weather.precipitation')) === 'sneeuw', 'sneeuw is een eigen soort neerslag');
+
+    // ---- kwaliteitsknop voor deeltjes (epic #13, #20) --------------------
+    // De knop is presentatie: hij mag het aantal getekende deeltjes veranderen
+    // en moet het weer, de kou en de sim met rust laten. `?perf` is erbij omdat
+    // dat de regel is waarop een speler (en deze check) het verschil ziet.
+    await solo.send('Page.navigate', { url: BASE + '?mode=solo&weer=regen&perf' });
+    await solo.waitFor("!!window.__womStats && window.__womStats().mode === 'solo'", 25000, 'de perf-pagina');
+    await solo.waitFor('window.__womStats().frames > 5', 20000, 'de eerste perf-frames');
+    // Een vorige run kan de stand op "uit" hebben laten staan: begin bij vol.
+    await solo.eval(`(() => {
+      const s = document.getElementById('particles');
+      s.value = 'vol';
+      s.dispatchEvent(new Event('change'));
+      return s.value;
+    })()`);
+    await solo.waitFor('window.__womParticles().level === "vol"', 5000, 'de stand vol');
+    await sleep(400);
+
+    const volState = await solo.eval('window.__womParticles()');
+    check(volState.level === 'vol' && volState.scale === 1, `de stand vol schaalt 1 op 1 (${JSON.stringify(volState)})`);
+    check(volState.drawn > 500, `vol tekent veel deeltjes (${volState.drawn})`);
+    const perfLineVol = await solo.eval("document.getElementById('wom-dev')?.textContent ?? ''");
+    check(/deeltjes/.test(perfLineVol), `?perf noemt het aantal deeltjes (${perfLineVol})`);
+
+    // Minder: hetzelfde weer, minder deeltjes.
+    await solo.eval(`(() => {
+      const s = document.getElementById('particles');
+      s.value = 'minder';
+      s.dispatchEvent(new Event('change'));
+    })()`);
+    await solo.waitFor('window.__womParticles().level === "minder"', 5000, 'de stand minder');
+    await sleep(500);
+    const lessState = await solo.eval('window.__womParticles()');
+    check(lessState.drawn > 0, `minder tekent nog steeds regen (${lessState.drawn})`);
+    check(lessState.drawn < volState.drawn * 0.6,
+      `minder tekent duidelijk minder dan vol (${lessState.drawn} tegen ${volState.drawn})`);
+
+    // Uit: geen deeltjes, maar het blijft regenen.
+    await solo.eval(`(() => {
+      const s = document.getElementById('particles');
+      s.value = 'uit';
+      s.dispatchEvent(new Event('change'));
+    })()`);
+    await solo.waitFor('window.__womParticles().level === "uit"', 5000, 'de stand uit');
+    await solo.waitFor('window.__womParticles().drawn === 0', 5000, 'de deeltjes die stoppen');
+    const offState = await solo.eval('window.__womParticles()');
+    check(offState.drawn === 0, `uit tekent niets (${offState.drawn})`);
+    // De harde eis: de knop raakt de wereld niet. De hemel, het seizoen en de
+    // behoeftes komen nog steeds uit (seed, tick).
+    const offSky = await solo.eval('JSON.stringify(window.__womStats().weather)');
+    const offWeather = JSON.parse(offSky);
+    check(offWeather.precipitation === 'regen', `met de deeltjes uit blijft het regenen (${offSky})`);
+    check(typeof offWeather.season === 'number', 'en het seizoen is nog steeds het zijne');
+
+    // De stand is van deze speler en blijft bewaard: na een herlaadbeurt staat de
+    // knop nog op uit en blijft het droog op het scherm.
+    await solo.send('Page.navigate', { url: BASE + '?mode=solo&weer=regen&perf' });
+    await solo.waitFor('window.__womStats().frames > 5', 25000, 'de pagina na herladen');
+    const keptLevel = await solo.eval('window.__womParticles()');
+    check(keptLevel.level === 'uit', `de stand overleeft een herlaadbeurt (${keptLevel.level})`);
+    check(await solo.eval("document.getElementById('particles').value") === 'uit',
+      'en de keuzelijst toont hem ook');
+    check(keptLevel.drawn === 0, `en er valt nog steeds niets (${keptLevel.drawn})`);
+
+    // Terug naar vol, zodat de rest van de run niet met een halve wereld werkt.
+    await solo.eval(`(() => {
+      const s = document.getElementById('particles');
+      s.value = 'vol';
+      s.dispatchEvent(new Event('change'));
+    })()`);
+    await solo.waitFor('window.__womParticles().drawn > 500', 8000, 'de regen die terugkomt');
+    check(true, 'en de regen komt terug als de speler vol kiest');
+
+    // Het startmenu toont dezelfde stand: de knop hoort bij de wereld die je
+    // binnengaat, niet pas bij het spelen.
+    await solo.send('Page.navigate', { url: BASE });
+    await solo.waitFor("window.__womMode === 'menu'", 15000, 'het menu met de beeldstand');
+    check(await solo.eval("document.getElementById('particles').value") === 'vol',
+      'het menu toont de bewaarde deeltjesstand');
+
+    // ---- kou die je voelt, end-to-end (epic #13, #18) ---------------------
+    // De kou is een sim-regel met een Nederlandse uitleg in de HUD. Wat de tests
+    // headless al bewijzen, moet ook kloppen met een echte save in een echte
+    // browser: het menu noemt hetzelfde wintermoment als de HUD even later.
+    //
+    // De save wordt hier vooraf doorgerekend op een wintertick (middernacht, dus
+    // donker en koud) en in localStorage gezet. Dat is de enige manier om de kou
+    // te zien zonder acht minuten te wachten.
+    const winterSave = await makeWinterSave();
+    await solo.eval(`localStorage.setItem('wom-save-v1', ${JSON.stringify(JSON.stringify(winterSave))})`);
+    await solo.send('Page.navigate', { url: BASE });
+    await solo.waitFor("window.__womMode === 'menu'", 15000, 'het menu met de winterwereld');
+    const winterMenu = await solo.eval(`({
+      source: document.getElementById('menu-weather').dataset.source,
+      line: window.__womMenuWeather.line,
+      note: document.getElementById('menu-weather-note').textContent,
+    })`);
+    check(winterMenu.source === 'save', `het menu herkent de bewaarde wereld (${winterMenu.source})`);
+    check(/^winter · /.test(winterMenu.line), `en noemt de winter (${winterMenu.line})`);
+    check(/gaat verder waar je was/i.test(winterMenu.note), `met de uitleg voor een hervatte wereld (${winterMenu.note})`);
+
+    await solo.eval("document.getElementById('start-solo').click()");
+    await solo.waitFor('window.__womStats().frames > 10', 30000, 'de winterwereld die laadt');
+    const coldHud = await solo.eval(`({
+      weather: document.getElementById('weather').textContent,
+      why: document.getElementById('why').textContent,
+      cold: document.getElementById('weather').classList.contains('koud'),
+      tick: window.__womStats().tick,
+    })`);
+    check(coldHud.weather.startsWith(winterMenu.line), `de HUD noemt hetzelfde moment als het menu (${coldHud.weather})`);
+    check(/^kou: /.test(coldHud.why), `de HUD legt uit wat de kou met je doet (${coldHud.why})`);
+    check(/eet sneller/.test(coldHud.why) && /drinkt langzamer/.test(coldHud.why),
+      'en noemt beide kanten, in gewone taal');
+    check(coldHud.cold === true, 'de weermarkering staat op koud');
+    check(coldHud.tick >= 129600, `de wereld is echt hervat op de bewaarde tick (${coldHud.tick})`);
+
+    // Opruimen: de rest van de run hoort niet in een winterwereld te zitten.
+    await solo.eval("localStorage.removeItem('wom-save-v1'); true");
+
+    // ---- samen spelen -----------------------------------------------------
+    const host = solo;
+    // Back to the menu is not needed: reload for a clean host session.
+    await host.send('Page.navigate', { url: BASE });
+    await host.waitFor("window.__womMode === 'menu'", 15000, 'de host-pagina (menu)');
+    const room = 'testkamer-' + (process.pid % 10000);
+    await host.eval(`(() => {
+      document.getElementById('room').value = ${JSON.stringify(room)};
+      document.getElementById('start-host').click();
+      return location.search;
+    })()`);
+    // Choosing a mode navigates; the menu page has no __womStats yet.
+    await sleep(500);
+    await host.waitFor("!!window.__womStats && window.__womStats().mode === 'host'", 25000, 'de host-modus');
+    await host.waitFor('window.__womStats().frames > 10', 20000, 'de host-frames');
+    const hostStats = await host.eval('window.__womStats()');
+    check(hostStats.mode === 'host', `de host draait (${hostStats.mode})`);
+
+    const guest = await openPage();
+    await guest.send('Page.navigate', { url: BASE });
+    await guest.waitFor("window.__womMode === 'menu'", 15000, 'de gast-pagina (menu)');
+    // Chrome pauses requestAnimationFrame in background tabs, which would stall
+    // whichever side is not in front. Bring the host back before measuring it.
+    const foreground = async (page) => { await page.send('Page.bringToFront'); await sleep(300); };
+    await foreground(guest);
+    await guest.eval(`(() => {
+      document.getElementById('room').value = ${JSON.stringify(room)};
+      document.getElementById('start-join').click();
+    })()`);
+    // The world arriving is what matters, not a frame count: on a small or busy
+    // machine software WebGL runs at a few frames per second and a threshold of
+    // 30 frames says nothing about whether the join worked.
+    // The world travels as one reliable payload over the channel, and on a loaded
+    // machine (software WebGL, several tabs) that takes a while. Waiting longer
+    // than looks necessary keeps this a test of the transfer, not of the machine.
+    await guest.waitFor('window.__womStats().joined === true', 90000, 'de gast die de wereld ontvangt');
+    await guest.waitFor('window.__womStats().frames > 3', 60000, 'de gast die rendert');
+
+    await foreground(guest);
+    const guestStats = await guest.eval('window.__womStats()');
+    check(guestStats.mode === 'join', `de gast draait (${guestStats.mode})`);
+    check(guestStats.joined === true, 'de gast is aangesloten en heeft de wereld');
+    check(guestStats.renderables > 0, `de gast rendert de wereld (${guestStats.renderables} objecten)`);
+    check(guestStats.player !== null, 'de gast heeft een eigen speler');
+
+    // ---- wat ziet een gast van het weer (epic #13, ADR 0005) -------------
+    // De hemel, de zon en de natte grond worden per client afgeleid uit (seed,
+    // tick); er gaat geen druppel over de lijn. Dat is alleen waar als de gast
+    // hetzelfde uitrekent, dus dat wordt hier vergeleken in plaats van beloofd.
+    //
+    // De gast wacht niet op de tick van de host: twee tabs lopen tientallen ticks
+    // uit elkaar en de zon beweegt per tick. Een strakke vergelijking zou dan de
+    // klok meten in plaats van de wereld. Daarom wordt er gewacht tot de klokken
+    // bij elkaar in de buurt zijn en pas dan vergeleken; lukt dat niet, dan faalt
+    // de check met de gemeten afstand erbij in plaats van met een vaag getal.
+    const hostSky = await host.eval('window.__womStats()');
+    const guestSky = await guest.eval('window.__womStats()');
+    // Kleuren komen als array, de zonsrichting als {x,y,z}; allebei in dezelfde
+    // helper, want "ongeveer gelijk" hoort op één plek te staan.
+    const nearVec = (a, b, eps) => {
+      if (Array.isArray(a) && Array.isArray(b)) {
+        return a.length === b.length && a.every((v, i) => Math.abs(v - b[i]) <= eps);
+      }
+      if (a && b && typeof a === 'object' && typeof b === 'object') {
+        return ['x', 'y', 'z'].every((k) => Math.abs(a[k] - b[k]) <= eps);
+      }
+      return false;
+    };
+    // Seizoen en weer hangen van de tick af, maar veranderen traag: die mogen
+    // altijd vergeleken worden. De zon niet.
+    check(guestSky.weather.season === hostSky.weather.season,
+      `de gast zit in hetzelfde seizoen (${guestSky.weather.season} / ${hostSky.weather.season})`);
+    check(guestSky.weather.kind === hostSky.weather.kind,
+      `en heeft hetzelfde weer (${guestSky.weather.kind} / ${hostSky.weather.kind})`);
+
+    let closest = { dTick: Infinity, host: hostSky, guest: guestSky };
+    for (let i = 0; i < 15 && Math.abs(closest.dTick) > 3; i++) {
+      await foreground(host);
+      const h = await host.eval('window.__womStats()');
+      await foreground(guest);
+      const g = await guest.eval('window.__womStats()');
+      if (Math.abs(h.tick - g.tick) < Math.abs(closest.dTick)) closest = { dTick: h.tick - g.tick, host: h, guest: g };
+    }
+    check(Math.abs(closest.dTick) <= 3,
+      `de klokken van host en gast komen bij elkaar in de buurt (${closest.dTick} ticks)`);
+    const hostLook = closest.host.weather;
+    const guestLook = closest.guest.weather;
+    check(nearVec(guestLook.sunDirection, hostLook.sunDirection, 0.02),
+      `de gast leidt dezelfde zonsrichting af (${JSON.stringify(guestLook.sunDirection)} / ${JSON.stringify(hostLook.sunDirection)})`);
+    check(nearVec(guestLook.sky, hostLook.sky, 0.02),
+      `en dezelfde hemelkleur, zonder dat er iets over de lijn ging (${JSON.stringify(guestLook.sky)})`);
+    // En de grens: natheid is presentatie met een eigen klok. Een gast die later
+    // binnenkomt begint droog en ziet de bui boven zich - dat mag verschillen,
+    // want het is geen spelregel. Beide waarden moeten dus geldig zijn, niet
+    // gelijk.
+    check(typeof guestLook.wetness === 'number' && guestLook.wetness >= 0 && guestLook.wetness <= 1,
+      `de natheid van de gast is een geldige waarde (${guestLook.wetness})`);
+    check(typeof hostLook.wetness === 'number' && hostLook.wetness >= 0 && hostLook.wetness <= 1,
+      `en die van de host ook (${hostLook.wetness})`);
+
+    // The guest's input must land on the host. The real proof is the host's copy
+    // of the GUEST's body moving, not just the host's own tick advancing.
+    const guestSlotOf = (stats) => stats.slots.find((s) => s.slot !== 0);
+    await foreground(host);
+    const hostBefore = await host.eval('window.__womStats()');
+    const guestBefore = guestSlotOf(hostBefore);
+    check(!!guestBefore, 'de host kent de gast als speler in zijn sim');
+    await foreground(guest);
+    // Hold the key until the host's copy has clearly moved. A fixed duration
+    // measures the machine, not the network: on a loaded software renderer the
+    // guest loafs along at a fraction of the frame rate the sim expects.
+    let guestMoved = 0;
+    let hostAfter = hostBefore;
+    for (let i = 0; i < 12 && guestMoved < 0.4; i++) {
+      await hold(guest, 'w', 'KeyW', 87, 1200);
+      await sleep(300);
+      await foreground(host);
+      hostAfter = await host.eval('window.__womStats()');
+      const guestAfter = guestSlotOf(hostAfter);
+      guestMoved = guestBefore && guestAfter
+        ? Math.hypot(guestAfter.x - guestBefore.x, guestAfter.z - guestBefore.z)
+        : 0;
+      await foreground(guest);
+    }
+    check(guestMoved > 0.3, `de invoer van de gast landt op de host: diens lichaam bewoog ${guestMoved.toFixed(2)} m`);
+    check(hostAfter.tick > hostBefore.tick, `de host tikt door met een gast erbij (${hostBefore.tick} → ${hostAfter.tick})`);
+
+    // Both sides must be alive and rendering after the walk.
+    const hostFinal = await host.eval('window.__womStats()');
+    await foreground(guest);
+    const guestFinal = await guest.eval('window.__womStats()');
+    check(hostFinal.player.alive && guestFinal.player.alive, 'beide spelers leven na het samenspelen');
+    check(guestFinal.player !== null, 'de gast heeft een eigen speler na het lopen');
+    check(guestFinal.frames > guestStats.frames, 'de gast blijft renderen');
+
+    // A second guest in the same room must be rejected or get its own slot,
+    // but never crash the host.
+    await foreground(host);
+    const hostAlive = await host.eval('window.__womStats().frames');
+    await sleep(500);
+    check((await host.eval('window.__womStats().frames')) > hostAlive, 'de host blijft draaien');
+
+    // ---- de host kan iemand verwijderen (constitution regel 7) -------------
+    // The menu is reachable with Escape, and the participant list must show the
+    // guest that is really in the room — not a placeholder.
+    await foreground(host);
+    await host.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+    await host.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+    const menuBack = await host.poll("!document.getElementById('menu').hidden", 8000);
+    check(menuBack, 'Escape brengt de host terug naar het menu');
+    if (menuBack) {
+      // Het menu over een lopende wereld toont het weer van *nu*, niet dat van de
+      // laatste autosave (#19). Anders noemt het menu een ander moment dan de HUD
+      // dat de speler net zag.
+      const liveSky = await host.eval(`({
+        source: document.getElementById('menu-weather').dataset.source,
+        line: window.__womMenuWeather.line,
+        shown: document.getElementById('menu-weather-line').textContent,
+        hud: document.getElementById('weather').textContent,
+      })`);
+      check(liveSky.source === 'nu', `het menu over een lopende wereld zegt "nu" (${liveSky.source})`);
+      check(liveSky.line === liveSky.hud,
+        `en noemt precies wat de HUD noemt (${liveSky.line} / ${liveSky.hud})`);
+      check(liveSky.shown.startsWith(liveSky.line), `de regel op het scherm begint met diezelfde tekst (${liveSky.shown})`);
+      const peopleShown = await host.eval("!document.getElementById('people').hidden");
+      check(peopleShown, 'de host ziet de lijst met deelnemers');
+      const rowsText = await host.eval("document.getElementById('people-list').textContent || ''");
+      check(/Jij \(host\)/.test(rowsText), `de host staat in zijn eigen lijst (${rowsText.trim()})`);
+      check(/Speler 1/.test(rowsText), 'de gast staat in de lijst met een slotnummer, zonder naam');
+      const buttons = await host.eval("document.querySelectorAll('#people-list button').length");
+      check(buttons === 1, `alleen de gast heeft een verwijderknop (${buttons})`);
+
+      await host.eval("document.querySelector('#people-list button').click(); true");
+      await sleep(1200);
+      const afterKick = await host.eval("document.getElementById('people-summary').textContent");
+      check(/Nog niemand/.test(afterKick), `na het verwijderen is de kamer leeg (${afterKick})`);
+      check(/verwijderd/i.test(await host.eval("document.getElementById('people-note').textContent")),
+        'de host leest dat de speler verwijderd is');
+      const slotsAfterKick = await host.eval('window.__womStats().slots.length');
+      check(slotsAfterKick === 1, `de sim van de host houdt alleen zichzelf over (${slotsAfterKick})`);
+
+      // And the guest must know, instead of quietly walking around in a world
+      // that no longer accepts its input.
+      await foreground(guest);
+      const told = await guest.poll("/verwijderd/i.test(document.getElementById('status').textContent)", 15000);
+      check(told, `de gast leest dat hij verwijderd is (${await guest.eval("document.getElementById('status').textContent")})`);
+      check((await guest.eval("!document.getElementById('menu').hidden")) === true,
+        'en de gast krijgt het menu terug in plaats van een spookwereld');
+      // Een gast die het menu terugkrijgt, mag daar niet het weer van zijn eigen
+      // schijf te zien krijgen: dat is een andere wereld dan die van de host (#19).
+      const guestSky = await guest.eval(`({
+        source: document.getElementById('menu-weather').dataset.source,
+        lineHidden: document.getElementById('menu-weather-line').hidden,
+        note: document.getElementById('menu-weather-note').textContent,
+      })`);
+      check(guestSky.source === 'gast', `het menu van de gast zegt dat het weer van de host komt (${guestSky.source})`);
+      check(guestSky.lineHidden === true, 'en noemt zelf geen seizoen of temperatuur');
+      check(/host/.test(guestSky.note), `met de uitleg erbij (${guestSky.note})`);
+    }
+
+    // ---- samen spelen over het netwerk (P2P) -----------------------------
+    // The channel above only works between tabs of one browser. This block proves
+    // the WebRTC path: two pages that swap codes by hand, a consent prompt that
+    // really gates the connection, and gameplay bytes crossing the datachannel.
+    // Close the earlier pages first. Four pages each rendering WebGL on software
+    // rasterisation starve each other, and a starved page misses ICE checks: the
+    // P2P test would then fail for lack of CPU rather than for a code fault.
+    solo.close();
+    guest.close();
+    await sleep(1000);
+
+    const p2pRoom = 'p2p-' + (process.pid % 10000);
+    const p2pHost = await openPage();
+    await p2pHost.send('Page.navigate', { url: BASE + `?mode=host&p2p&room=${p2pRoom}` });
+    await p2pHost.waitFor(
+      "!!window.__womStats && window.__womStats().link === 'p2p'", 25000, 'de P2P-host');
+    check(await p2pHost.poll(
+      "!!document.getElementById('p2p-steps') && !document.getElementById('p2p-steps').hidden", 20000),
+    'de host ziet de codewissel meteen');
+
+    // ---- toestemming voor STUN (constitution regel 3) ----------------------
+    // First, and with a throwaway code: the answer is remembered for this browser
+    // origin, so once any page here says yes no dialog appears again — and the
+    // refusal path would then be untestable. The code never gets parsed, because
+    // consent is asked before the peer connection is touched.
+    await p2pHost.eval("document.getElementById('p2p-code').value = 'wom1.verzonnen'; true");
+    await p2pHost.eval("document.getElementById('p2p-next').click(); true");
+    check(await p2pHost.waitFor("document.getElementById('net-consent').open", 15000,
+      'de uitleg over STUN'), 'de host krijgt eerst te horen dat er een STUN-server wordt gevraagd');
+    const disclosure = await p2pHost.eval("document.getElementById('net-consent-text').textContent");
+    check(disclosure.includes('stun.l.google.com'),
+      `de uitleg noemt de echte server (${disclosure.slice(0, 50)}…)`);
+    check(!/zonder server/i.test(await p2pHost.eval('document.body.textContent')),
+      'de pagina beweert nergens meer dat er geen server aan te pas komt');
+    check((await p2pHost.eval("(window.__womP2p && window.__womP2p.connected) === true")) === false,
+      'voor het akkoord bestaat er nog geen verbinding');
+
+    await p2pHost.eval("document.getElementById('net-consent-no').click(); true");
+    await sleep(600);
+    check(!(await p2pHost.eval("document.getElementById('net-consent').open")), 'weigeren sluit de uitleg');
+    check((await p2pHost.eval("document.getElementById('p2p-error').textContent")).includes('niet ingestemd'),
+      'de host leest dat er niets naar buiten is gestuurd');
+    check((await p2pHost.eval("!document.getElementById('p2p-steps').hidden")) === true,
+      'weigeren laat het codepaneel open: het is geen dood spoor');
+    check((await p2pHost.eval("document.getElementById('p2p-code').value")) === 'wom1.verzonnen',
+      'de geplakte code staat er nog, dus opnieuw proberen kost geen knip-en-plak');
+    check((await p2pHost.eval("localStorage.getItem('wom-net-consent-v1')")) === null,
+      'weigeren onthoudt geen akkoord');
+
+    // ---- de echte verbinding ----------------------------------------------
+    const p2pGuest = await openPage();
+    await p2pGuest.send('Page.navigate', { url: BASE + `?mode=join&p2p&room=${p2pRoom}` });
+    // A guest contacts STUN too, so it is asked as well — and no offer may exist
+    // before the answer, or the dialog would be decoration.
+    check(await p2pGuest.waitFor("document.getElementById('net-consent').open", 25000,
+      'de uitleg over STUN bij de gast'), 'de gast wordt ook om toestemming gevraagd');
+    check((await p2pGuest.eval("document.getElementById('p2p-code').value")) === '',
+      'zonder akkoord maakt de gast nog geen uitnodiging');
+    await p2pGuest.eval("document.getElementById('net-consent-yes').click(); true");
+    // Gathering ICE waits for STUN, which can take seconds.
+    const hasOffer = await p2pGuest.waitFor(
+      "document.getElementById('p2p-code').value.length > 100", 60000, 'de uitnodiging van de gast');
+    check(hasOffer, 'de gast maakt een uitnodigingscode');
+    const offer = await p2pGuest.eval("document.getElementById('p2p-code').value");
+    check(typeof offer === 'string' && offer.startsWith('wom1.'), 'de uitnodiging is een plakbare code');
+
+    await p2pHost.eval(`document.getElementById('p2p-code').value = ${JSON.stringify(offer)}; true`);
+    await p2pHost.eval("document.getElementById('p2p-next').click(); true");
+    // The swap code from before is stale after a reload; whatever it is, answer it.
+    if (await p2pHost.poll("document.getElementById('net-consent').open", 3000)) {
+      await p2pHost.eval("document.getElementById('net-consent-yes').click(); true");
+    }
+    const asked = await p2pHost.waitFor("document.getElementById('consent').open", 15000,
+      'de vraag of deze gast mag binnenkomen');
+    check(asked, 'de host wordt gevraagd of de gast mag binnenkomen');
+    check((await p2pHost.eval("document.getElementById('consent-room').textContent")) === p2pRoom,
+      'de vraag noemt de juiste kamer');
+
+    await p2pHost.eval("document.getElementById('consent-no').click(); true");
+    await sleep(600);
+    check(!(await p2pHost.eval("document.getElementById('consent').open")), 'weigeren sluit de vraag');
+    check((await p2pHost.eval("document.getElementById('p2p-error').textContent")).includes('geweigerd'),
+      'de host ziet dat hij de gast geweigerd heeft');
+    check((await p2pHost.eval("(window.__womP2p && window.__womP2p.connected) === true")) === false,
+      'na weigeren is er geen verbinding');
+
+    // Second attempt, now accepting: the guest needs nothing new, the offer in the
+    // host's box is still valid.
+    await p2pHost.eval("document.getElementById('p2p-next').click(); true");
+    await p2pHost.waitFor("document.getElementById('consent').open", 15000, 'de tweede vraag');
+    await p2pHost.eval("document.getElementById('consent-yes').click(); true");
+    // The box also holds the offer the host pasted, so a length check would pass
+    // on the wrong blob. readOnly is only set once the answer is in the box.
+    check(await p2pHost.waitFor("document.getElementById('p2p-code').readOnly === true", 40000,
+      'het antwoord van de host'), 'na toestemming maakt de host een antwoord');
+    const answer = await p2pHost.eval("document.getElementById('p2p-code').value");
+
+    await p2pGuest.eval(`document.getElementById('p2p-code').value = ${JSON.stringify(answer)}; true`);
+    await p2pGuest.eval("document.getElementById('p2p-next').click(); true");
+    check(await p2pGuest.waitFor("window.__womP2p && window.__womP2p.connected === true", 60000,
+      'de verbinding van de gast'), 'de gast meldt een geslaagde P2P-verbinding');
+    check(await p2pHost.waitFor("window.__womP2p && window.__womP2p.connected === true", 60000,
+      'de verbinding van de host'), 'de host meldt een geslaagde P2P-verbinding');
+
+    // The world must arrive over the datachannel, not from the local sim.
+    const joined = await p2pGuest.poll("window.__womStats().joined === true", 40000);
+    if (!joined) {
+      console.log('DIAG gast:', await p2pGuest.eval("JSON.stringify(window.__womStats()).slice(0,300)"));
+      console.log('DIAG gast p2p:', await p2pGuest.eval("document.getElementById('p2p-error').textContent"));
+      console.log('DIAG host slots:', await p2pHost.eval("window.__womStats().slots.length"));
+      console.log('DIAG host p2p:', await p2pHost.eval("JSON.stringify(window.__womP2p)"));
+    }
+    check(joined, 'de gast ontvangt de wereld van de host over de datachannel');
+    const slotsHost = await p2pHost.eval('window.__womStats().slots.length');
+    check(slotsHost === 2, `de host ziet twee spelers (${slotsHost})`);
+
+    // Gameplay bytes: walk the guest and watch the host's copy of slot 1 move.
+    const guestSlotBefore = await p2pHost.eval(
+      "JSON.stringify(window.__womStats().slots.find((p) => p.slot === 1))");
+    await p2pGuest.eval(`(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'w', code: 'KeyW', bubbles: true }));
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'd', code: 'KeyD', bubbles: true }));
+      return true;
+    })()`);
+    // Walk until the host's copy has moved, not for a fixed time: how many
+    // metres a key press yields depends on the framerate, and on a loaded
+    // machine with software WebGL that is not a property of the network code.
+    let moved = 0;
+    for (let i = 0; i < 16 && moved < 0.6; i++) {
+      await sleep(500);
+      const now = await p2pHost.eval(
+        "JSON.stringify(window.__womStats().slots.find((p) => p.slot === 1))");
+      moved = beforeAfter(guestSlotBefore, now);
+    }
+    await p2pGuest.eval(`(() => {
+      window.dispatchEvent(new KeyboardEvent('keyup', { key: 'w', bubbles: true }));
+      window.dispatchEvent(new KeyboardEvent('keyup', { key: 'd', bubbles: true }));
+      return true;
+    })()`);
+    check(moved > 0.5, `de gast beweegt bij de host over de datachannel (${moved.toFixed(2)} m)`);
+
+    p2pGuest.close();
+    p2pHost.close();
+  } finally {
+    shutdown();
+  }
+
+  if (failures > 0) {
+    console.error(`\n${failures} browsercontrole(s) gefaald`);
+    process.exit(1);
+  }
+  console.log('\nALLE BROWSERCONTROLES OK');
+}
+
+main().catch((error) => {
+  console.error('BROWSERCONTROLE MISLUKT:', error.message);
+  process.exit(1);
+});

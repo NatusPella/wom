@@ -56,8 +56,9 @@ De naad is bepalend: de sim en de net-kernel zijn **puur**.
 - **Glue**: DOM/THREE/klok hoort in de render- en net-laag, niet in de sim.
 
 Concreet uit de contracten: `Sim` is headless (`applyInput`, `step`, `snapshot`,
-`serialize`, `deserialize`, een `seed` die `deserialize` herstelt) en mag niets
-aanraken wat niet deterministisch is. Alles wat niet deterministisch is, hoort
+`serialize`, `deserialize`, optioneel `applySnapshot` en `ensurePlayer`, en een
+`seed` die `deserialize` herstelt) en mag niets aanraken wat niet deterministisch
+is. Alles wat niet deterministisch is, hoort
 in de render- of net-laag.
 
 ## Determinisme
@@ -78,8 +79,9 @@ in de render- of net-laag.
 
 ## Import-graaf
 
-- **De import-graaf is acyclisch; import-cyclus = 0.** De engine-repo bouwt de
-  check die dit bewaakt (die komt mee met de eerste net-kernel/runtime-code).
+- **De import-graaf is acyclisch; import-cyclus = 0.** `engine/agnostic_test.ts`
+  bewaakt dit met een test: de engine importeert alleen `contracts/` en zichzelf,
+  en raakt geen DOM, opslag of render-bibliotheek. `contracts/` is een blad.
 - Breek een cyclus met een bladmodule, een query-facade of een hook die de
   andere kant registreert — nooit met een `import()` die de cyclus verbergt
   zonder reden.

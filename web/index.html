@@ -3,21 +3,271 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>World of Macedonia (reborn) — voxel loop</title>
+  <title>World of Macedonia (reborn)</title>
   <style>
-    html, body { margin: 0; height: 100%; overflow: hidden; background: #87b6d9; }
+    :root { color-scheme: light; }
+    html, body { margin: 0; height: 100%; overflow: hidden; background: #87b6d9; font: 14px system-ui, sans-serif; }
     #view { display: block; width: 100vw; height: 100vh; }
-    #hint { position: fixed; left: 12px; bottom: 12px; font: 14px system-ui, sans-serif;
-            color: #123; background: rgba(255,255,255,.75); padding: 6px 10px; border-radius: 6px; }
+
+    /* HUD: health, hunger, thirst. Player-facing text is Dutch. */
+    #hud { position: fixed; left: 12px; bottom: 12px; display: grid; gap: 4px; width: 208px; }
+    #weather { font: 12px/1.3 system-ui, sans-serif; color: #e8eef5; text-shadow: 0 1px 3px #000a; letter-spacing: .02em; }
+    #weather.koud { color: #9fd0ff; }
+    #why { font: 12px/1.3 system-ui, sans-serif; color: #cfe0f0; text-shadow: 0 1px 3px #000a; min-height: 1em; }
+    #deaths { font: 12px/1.3 system-ui, sans-serif; color: #ffb4a8; text-shadow: 0 1px 3px #000a; min-height: 1em; }
+    #nav { font: 12px/1.3 system-ui, sans-serif; color: #cfe9c0; text-shadow: 0 1px 3px #000a; min-height: 1em; }
+    .bar { position: relative; height: 18px; border-radius: 4px; background: rgba(0,0,0,.35);
+           box-shadow: inset 0 0 0 1px rgba(255,255,255,.25); overflow: hidden; }
+    .fill { position: absolute; inset: 0 auto 0 0; width: 100%; transition: width .2s linear; }
+    .label { position: absolute; inset: 0; display: flex; align-items: center; justify-content: space-between;
+             padding: 0 6px; color: #fff; font-size: 11px; letter-spacing: .02em;
+             text-shadow: 0 1px 2px rgba(0,0,0,.8); }
+    #health-fill { background: #c0392b; }
+    #hunger-fill { background: #b9770e; }
+    #thirst-fill { background: #1f6f9c; }
+
+    /* Accessibility: the root element carries these classes (engine/a11y.ts). */
+    html.reduce-motion .fill { transition: none; }
+    html.reduce-motion * { animation-duration: .001ms !important; animation-iteration-count: 1 !important;
+                           transition-duration: .001ms !important; }
+    /* Colour-blind palettes: the health/hunger/thirst bars are the only place
+       where colour alone carries meaning, so each gets a distinguishable hue. */
+    html.cb-deuteranopia #health-fill { background: #0072b2; }
+    html.cb-deuteranopia #hunger-fill { background: #e69f00; }
+    html.cb-deuteranopia #thirst-fill { background: #56b4e9; }
+    html.cb-protanopia #health-fill { background: #004488; }
+    html.cb-protanopia #hunger-fill { background: #ddaa33; }
+    html.cb-protanopia #thirst-fill { background: #88ccee; }
+    html.cb-tritanopia #health-fill { background: #d55e00; }
+    html.cb-tritanopia #hunger-fill { background: #cc79a7; }
+    html.cb-tritanopia #thirst-fill { background: #009e73; }
+    /* Subtitle scale from the a11y config (sub-75 .. sub-200). */
+    html.sub-75 #weather, html.sub-75 #why, html.sub-75 #nav, html.sub-75 #deaths { font-size: 10px; }
+    html.sub-125 #weather, html.sub-125 #why, html.sub-125 #nav, html.sub-125 #deaths { font-size: 15px; }
+    html.sub-150 #weather, html.sub-150 #why, html.sub-150 #nav, html.sub-150 #deaths { font-size: 18px; }
+    html.sub-175 #weather, html.sub-175 #why, html.sub-175 #nav, html.sub-175 #deaths { font-size: 21px; }
+    html.sub-200 #weather, html.sub-200 #why, html.sub-200 #nav, html.sub-200 #deaths { font-size: 24px; }
+    /* Visible focus target for keyboard players. */
+    button:focus-visible, input:focus-visible { outline: 3px solid #ffd166; outline-offset: 2px; }
+    /* Screen readers get the HUD as text; the bars are decoration. */
+    #hud .bar { forced-color-adjust: none; }
+
+    /* Dev readout (?dev / ?perf). Never shown without the flag. */
+    #wom-dev { position: fixed; left: 12px; bottom: 12px; font: 11px/1.4 ui-monospace, monospace;
+               color: #d9f7ff; background: rgba(0,0,0,.62); padding: 4px 8px; border-radius: 4px;
+               pointer-events: none; z-index: 10; }
+
+    /* Touch controls: only present when touch is the input (?touch or a
+       coarse-pointer device), so a desktop never sees them. */
+    #touch { position: fixed; inset: 0; pointer-events: none; z-index: 5; }
+    .stick-base { position: absolute; width: 120px; height: 120px; margin: -60px 0 0 -60px;
+                  border-radius: 50%; background: rgba(255,255,255,.18);
+                  box-shadow: inset 0 0 0 2px rgba(255,255,255,.45); opacity: 0; }
+    .stick-base.active { opacity: 1; }
+    .stick-knob { position: absolute; left: 50%; top: 50%; width: 52px; height: 52px; margin: -26px 0 0 -26px;
+                  border-radius: 50%; background: rgba(255,255,255,.75); }
+    .touch-btn { position: absolute; min-width: 64px; min-height: 64px; border-radius: 50%;
+                 border: 0; background: rgba(255,255,255,.72); color: #123; font-size: 12px;
+                 pointer-events: auto; touch-action: none; }
+    .touch-jump { right: 20px; bottom: 96px; }
+    .touch-use { right: 96px; bottom: 40px; }
+    .touch-raise { right: 20px; bottom: 176px; }
+    .touch-lower { right: 96px; bottom: 128px; }
+
+    /* Rebind list in the menu. */
+    .binds { display: grid; gap: 4px; }
+    .bind-row { display: flex; justify-content: space-between; align-items: center; gap: 8px;
+                font-size: 13px; padding: 3px 0; }
+    .bind-row button { min-width: 96px; min-height: 32px; font-size: 12px; }
+    .bind-row button.listening { background: #ffd166; }
+    .hint-small { font-size: 12px; color: #456; margin: 4px 0 8px; }
+    /* The menu's sky (#19): a slightly larger line, since it is the first thing
+       that tells a guest what they are walking into. */
+    #menu-weather { display: grid; gap: 2px; padding: 8px 10px; border-radius: 6px;
+                    background: #eef3f8; box-shadow: inset 0 0 0 1px #cbd8e6; }
+    /* `display: grid` above beats the browser's own [hidden] rule, so the block
+       would show its empty paragraphs before the menu painted anything. */
+    #menu-weather[hidden] { display: none; }
+    .menu-weather-line { margin: 0; font-size: 14px; font-weight: 600; color: #234; }
+    #menu-weather .hint-small { margin: 2px 0 0; }
+    .error { color: #a11; font-size: 13px; }
+    #p2p textarea { width: 100%; box-sizing: border-box; font-family: ui-monospace, monospace;
+                    font-size: 11px; word-break: break-all; }
+    #consent, #net-consent { border: 0; border-radius: 10px; max-width: 480px;
+               padding: 18px 20px; box-shadow: 0 12px 40px rgba(0,0,0,.35); }
+    #consent::backdrop, #net-consent::backdrop { background: rgba(0,0,0,.55); }
+
+    .people { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+    .people li { display: flex; align-items: center; gap: 10px; }
+    .people .who { flex: 1; }
+    .people .what { color: #456; font-size: 12px; }
+
+    #hint { position: fixed; left: 12px; top: 12px; color: #123; background: rgba(255,255,255,.8);
+            padding: 6px 10px; border-radius: 6px; max-width: 46ch; }
+    #status { position: fixed; right: 12px; top: 12px; color: #123; background: rgba(255,255,255,.8);
+              padding: 6px 10px; border-radius: 6px; }
+
+    /* Start menu: solo, host or join a room. */
+    #menu { position: fixed; inset: 0; display: grid; place-items: center; background: rgba(12,28,44,.62); }
+    #menu[hidden] { display: none; }
+    .panel { background: #f7fbfd; color: #123; border-radius: 10px; padding: 22px 24px; width: min(420px, 88vw);
+             box-shadow: 0 12px 40px rgba(0,0,0,.35); display: grid; gap: 12px; }
+    .panel h1 { margin: 0; font-size: 20px; }
+    .panel p { margin: 0; color: #456; font-size: 13px; }
+    .row { display: grid; gap: 8px; }
+    .row.inline { grid-template-columns: 1fr auto; }
+    button { font: inherit; padding: 8px 12px; border-radius: 7px; border: 1px solid #9db6c6;
+             background: #eaf3f8; color: #123; cursor: pointer; }
+    button:hover { background: #ddeef7; }
+    button.primary { background: #1f6f9c; border-color: #17557a; color: #fff; }
+    button.primary:hover { background: #2380b5; }
+    input { font: inherit; padding: 8px 10px; border-radius: 7px; border: 1px solid #9db6c6; background: #fff; color: #123; }
+    #error { color: #a1281c; font-size: 12px; }
+    .sep { border-top: 1px solid #dbe6ee; }
   </style>
-  <!-- Three.js komt lokaal uit dist/three.module.js (gekopieerd bij de build), niet van een CDN. -->
+  <!-- Three.js comes from dist/three.module.js (copied by the build), not a CDN. -->
   <script type="importmap">
     { "imports": { "three": "./three.module.js" } }
   </script>
 </head>
 <body>
   <canvas id="view"></canvas>
-  <div id="hint">WASD pannen · muiswiel zoomen · linkermuis verlagen · rechtermuis verhogen</div>
+
+  <div id="hint">
+    WASD lopen · muis kijken · spatie springen · E drinken of bessen eten · R grond omhoog · F grond omlaag · M geluid
+  </div>
+  <div id="status">Laden…</div>
+
+  <div id="hud" role="group" aria-label="Toestand van je speler">
+    <div class="bar" role="meter" aria-label="Leven" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100" id="health-meter"><div class="fill" id="health-fill"></div><div class="label" aria-hidden="true"><span>Leven</span><span id="health">100</span></div></div>
+    <div class="bar" role="meter" aria-label="Honger" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="hunger-meter"><div class="fill" id="hunger-fill"></div><div class="label" aria-hidden="true"><span>Honger</span><span id="hunger">0%</span></div></div>
+    <div class="bar" role="meter" aria-label="Dorst" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="thirst-meter"><div class="fill" id="thirst-fill"></div><div class="label" aria-hidden="true"><span>Dorst</span><span id="thirst">0%</span></div></div>
+    <div id="weather">lente · helder · 20°</div>
+    <div id="why" role="status"></div>
+    <div id="deaths" role="status"></div>
+    <div id="nav"></div>
+  </div>
+
+  <div id="menu">
+    <div class="panel">
+      <h1>World of Macedonia</h1>
+      <div id="menu-weather" hidden>
+        <p id="menu-weather-line" class="menu-weather-line"></p>
+        <p id="menu-weather-note" class="hint-small"></p>
+        <p id="menu-weather-why" class="hint-small"></p>
+      </div>
+      <p>Een survival-sandbox op een geterravormd eiland. Houd dorst en honger in de gaten en kijk uit voor de dieren.</p>
+      <div class="row">
+        <button class="primary" id="start-solo">Alleen spelen</button>
+      </div>
+      <div class="sep"></div>
+      <div class="row">
+        <p>Samen spelen gaat via een kamercode: de host opent de kamer, de gast vult dezelfde code in.</p>
+        <div class="row inline">
+          <input id="room" placeholder="kamercode" autocomplete="off">
+          <button id="start-host">Host</button>
+        </div>
+        <button id="start-join">Meedoen</button>
+        <div id="error" hidden></div>
+      </div>
+      <div class="sep"></div>
+      <details id="people" hidden>
+        <summary>Wie doen er mee</summary>
+        <p id="people-summary" class="hint-small"></p>
+        <ul id="people-list" class="people"></ul>
+        <p id="people-note" class="hint-small" hidden></p>
+      </details>
+      <div class="sep"></div>
+      <details id="p2p">
+        <summary>Over het netwerk spelen (P2P)</summary>
+        <p class="hint-small">
+          Het spel zelf gaat rechtstreeks en versleuteld tussen jullie twee
+          browsers; er is geen spel-server. Om elkaar op het internet te vinden,
+          vragen we je openbare adres op bij <strong>stun.l.google.com</strong> en
+          <strong>stun1.l.google.com</strong>. Daar is geen account voor nodig en
+          er wordt niets opgeslagen. Jullie wisselen twee codes uit via chat of
+          mail: eerst de uitnodiging, dan het antwoord. Wil je niets naar buiten
+          sturen, speel dan lokaal met twee tabbladen.
+        </p>
+        <div class="row">
+          <button id="p2p-host">Ik ben host</button>
+          <button id="p2p-guest">Ik doe mee</button>
+        </div>
+        <div id="p2p-steps" hidden>
+          <p id="p2p-instruction" class="hint-small"></p>
+          <textarea id="p2p-code" rows="4" spellcheck="false" placeholder="plak hier de code"></textarea>
+          <div class="row inline">
+            <button id="p2p-copy">Kopieer mijn code</button>
+            <button id="p2p-next" class="primary">Verder</button>
+          </div>
+        </div>
+        <div id="p2p-error" class="error" hidden></div>
+      </details>
+      <div class="sep"></div>
+      <details id="beeld-settings">
+        <summary>Beeld</summary>
+        <p class="hint-small">Regen en sneeuw zijn deeltjes die elke frame opnieuw getekend worden. Op een zwakke
+        machine kun je ze minder maken of uitzetten; het weer zelf blijft hetzelfde, je voelt de kou nog
+        steeds.</p>
+        <div class="row">
+          <label for="particles">Neerslag</label>
+          <select id="particles">
+            <option value="vol">vol</option>
+            <option value="minder">minder</option>
+            <option value="uit">uit (meest vloeiend)</option>
+          </select>
+        </div>
+      </details>
+      <div class="sep"></div>
+      <details id="audio-settings">
+        <summary>Geluid</summary>
+        <p class="hint-small">Springen, landen, lopen, drinken en eten klinken. Met <strong>M</strong> demp je tijdens het spelen.</p>
+        <div class="row">
+          <label for="volume">Volume</label>
+          <input id="volume" type="range" min="0" max="100" step="5" value="80" aria-describedby="volume-value">
+          <span id="volume-value" class="hint-small">80%</span>
+        </div>
+        <div class="row">
+          <button id="mute-toggle" aria-pressed="false">Geluid uit</button>
+        </div>
+      </details>
+      <div class="sep"></div>
+      <details id="settings">
+        <summary>Besturing</summary>
+        <p class="hint-small">Klik een actie en druk daarna op de toets die je wilt gebruiken. Gamepad en aanraking blijven gewoon werken.</p>
+        <div id="bindlist" class="binds"></div>
+      </details>
+    </div>
+  </div>
+
+  <!-- Consent for an incoming peer. A real dialog element, because it must block:
+       nobody should end up in a shared world because they did not see the
+       question. -->
+  <!-- Consent for the outbound part: a peer connection asks a public STUN
+       server for the player's address. Shown before the connection exists, so a
+       refusal really means nothing was contacted. -->
+  <dialog id="net-consent">
+    <h2>Naar buiten om te verbinden</h2>
+    <p id="net-consent-text"></p>
+    <div class="row inline">
+      <button id="net-consent-yes" class="primary">Akkoord, verbind</button>
+      <button id="net-consent-no">Liever niet</button>
+    </div>
+  </dialog>
+
+  <dialog id="consent">
+    <h2>Iemand wil meedoen</h2>
+    <p>Er komt een verzoek binnen voor kamer <strong id="consent-room"></strong>.</p>
+    <p class="hint-small">
+      Als je toestaat, deelt diegene jouw wereld: hij ziet waar je bent en kan
+      rondlopen. Je kunt altijd stoppen door het tabblad te sluiten.
+    </p>
+    <div class="row inline">
+      <button id="consent-yes" class="primary">Toestaan</button>
+      <button id="consent-no">Weigeren</button>
+    </div>
+  </dialog>
+
   <script type="module" src="./web/main.js"></script>
 </body>
 </html>

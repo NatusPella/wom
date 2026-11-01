@@ -13,7 +13,11 @@ check(hasFlag('noworker', '?dev&noworker'), 'hasFlag noworker in ?dev&noworker')
 check(!hasFlag('perf', '?dev'), 'hasFlag perf niet in ?dev');
 check(getFlag('perf', '?perf=2') === '2', 'getFlag geeft de waarde');
 check(getFlag('perf', '?dev') === null, 'getFlag null als afwezig');
-check(FLAGS.length === 4 && FLAGS.includes('dev'), 'FLAGS bevat de bekende vlaggen');
+// Asking for an exact count would make every new flag a failing test, which
+// teaches people to edit the number instead of reading what it guards.
+for (const known of ['dev', 'noworker', 'perf', 'touch', 'weer']) {
+  check(FLAGS.includes(known as never), `FLAGS bevat ${known}`);
+}
 
 {
   const c = defaultA11y();

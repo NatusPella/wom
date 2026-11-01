@@ -3,17 +3,74 @@
 > Voor de volgende agent/sessie. Lees ook `AGENTS.md` (constitution) en
 > `.specs-fire/standards/system-architecture.md` (de naad).
 
-## Wat er staat (alles op `main`, gepusht)
+## Wat er staat
+
+> **Let op de basis.** `main` is nog de fundering (PR #10 brengt de game). De
+> game, de netwerk-laag en epic #13 staan op `epic-4-de-game`; deze tak
+> (`w13-kou-menu-kwaliteit`) is 9 commits daarboven en staat als PR #21 klaar om
+> in `epic-4-de-game` te landen. Wie hierna verder werkt: vertak van
+> `epic-4-de-game`, niet van `main`, anders bouw je op een wereld zonder spel.
+
+Alles hieronder is gepusht en getest.
 
 - **Fundering**: naad-contracten (`contracts/`), specs (`.specs-fire/standards/`),
-  ADR 0001, `AGENTS.md`, `README.md`.
+  ADR 0001 + 0002, `AGENTS.md`, `README.md`.
 - **Net-kernel** (`net/`, epic #2): `memtransport`, `protocol` (Reliable +
   handshake), `session` (host/gast, slots 0..15, rebind), `interp`, `klok`.
   Puur (geen THREE/DOM/klok) en getest.
-- **Engine-runtime** (`engine/`, epic #3): `loop`, `engine`, `spatial`, `input`,
-  `save`, `quality`, `devflags`, `a11y`. Puur en getest.
-- **Demo** (`game/` + `web/`): first-person loop over een RCT-achtig
-  vlakken-terrein (Three.js **lokaal**, geen CDN), met terraformen.
+- **Engine-runtime** (`engine/`, epic #3): `loop`, `engine`, `host`, `spatial`,
+  `input`, `save`, `quality`, `devflags`, `a11y`, `audio`, `worker/mesh-offload`.
+  Puur en getest, en `engine/agnostic_test.ts` houdt dat zo: de engine mag alleen
+  `contracts/` en zichzelf importeren, en raakt geen DOM, opslag of `three`.
+- **De runtime stuurt de frame, niet de game.** `engine/host.ts` (`WorldHost`)
+  dwingt de volgorde af: `step(dt)` → `camera()` → `world.update(dt, camera)` →
+  `world.renderables()` → `present(renderables, alpha)`. De game vult alleen die
+  drie haken in. Dit is wat "de runtime draait de wereld" betekent; zonder
+  `WorldHost` besliste `web/main.ts` zelf over de volgorde en kon een tweede game
+  er een andere definitie van "een frame" op nahouden.
+  - `start()` laadt de wereld en is idempotent; voor die tijd tekent de runtime
+    niets (een half-geladen wereld die een leeg scherm toont lijkt op een
+    werkend spel met een lege wereld).
+  - De accumulator loopt niet tijdens het laden, dus een trage load wordt geen
+    inhaalslag van `maxSteps` stappen.
+  - `present` draait elke frame, ook als er geen fixed step liep, zodat het beeld
+    niet stopt bij een korte frame.
+- **Geluid** (`engine/audio.ts` + `game/cues.ts` + `web/audio-web.ts`): de mixer
+  is puur (geluid als data, stemmenbudget, afstandsdemping en stereo-panning op
+  de luisteraar), de adapter is de enige plek met een `AudioContext`, en de cues
+  worden afgeleid uit twee opeenvolgende sim-toestanden. Alles in code
+  gegenereerd (oscillator + ruisbuffer), geen assets.
+- **De game** (`game/`, epic #4): `TerrainSim implements Sim` — eiland met
+  hoogtekaart, spelers op slots met zwaartekracht, survival (dorst, honger,
+  leven, dood), struiken met bessen, en utility-AI-dieren (grazen, drinken,
+  vluchten, rusten). Delta-snapshots via `applySnapshot` (ADR 0002).
+- **Wereld** (`game/world-game.ts`): `WorldProvider` die terrein, water,
+  struiken, dieren en medespelers levert; her-mesht het terrein alleen als de
+  hoogtekaart wijzigde.
+- **Samen spelen** (`net/session.ts` + `game/multiplayer_test.ts` +
+  `web/multiplayer-channel_test.ts`): host/gast op de echte sim, late join met
+  volledige staat eerst, daarna delta's, rebind na wegval. Twee transporten op
+  dezelfde kernel: `BroadcastChannel` tussen tabs, en **WebRTC** over het netwerk
+  (`net/webrtc.ts`: versiecode met SDP erin, geen signaleringsserver; de spelers
+  dragen de codes zelf over).
+- **Deelnemers en verwijderen** (`net/session.ts` + `web/participants.ts`): de
+  host ziet in het menu wie er meedoet ("Speler 3", nooit een naam) en kan een
+  gast verwijderen. Dat is geen UI-detail maar een constitutie-eis (regel 7):
+  `HostSession.kick(slot)` stuurt een `BYE`, onthoudt het token zodat dezelfde
+  gast niet terugkomt, geeft het slot meteen vrij en haalt het lichaam uit de
+  sim. De gast krijgt status `kicked` — een eindtoestand, geen `lost` — en leest
+  in het menu dat hij verwijderd is in plaats van te wachten op een herverbinding
+  die de host toch weigert.
+- **Toestemming voor STUN** (`web/net-consent.ts`): het enige verkeer dat de
+  machine verlaat is de STUN-lookup, dus de speler leest eerst welke twee servers
+  het zijn, wat ze leren en wat niet — en pas daarna bestaat er een
+  `RTCPeerConnection`. Weigeren is geen dood spoor: het codepaneel blijft open met
+  de geplakte code er nog in. Het akkoord wordt per browser onthouden
+  (`wom-net-consent-v1`), een weigering niet.
+- **Browser** (`web/`): HUD (leven/honger/dorst), startmenu (alleen / host /
+  meedoen met kamercode), `BroadcastChannel`-transport voor twee tabs én een
+  WebRTC-pad (`?p2p`) met code-uitwisseling en toestemmingsvraag — geen externe
+  dienst (Three.js **lokaal**, geen CDN).
 
 ## Draaien
 
@@ -21,34 +78,158 @@
 cd wom
 npm install
 npm run check      # tsc --noEmit
-npm run test       # alle net/engine/game *_test.ts
+npm run test       # alle net/engine/game/web *_test.ts
 npm run build:web  # tsc -> dist/ + kopieert lokale three.module.js
 node scripts/serve.mjs   # -> http://localhost:8123
+node scripts/browser-check.mjs   # speelt het spel echt in Chromium
 ```
 
-## Stand van het terrein (werk in uitvoering)
+CI (`.github/workflows/checks.yml`) draait bij elke push naar `main` en bij elke
+pull request `npm ci`, `npm run check`, `npm run test` en `npm run build:web`.
+De browsercontrole zit er bewust **niet** in: die eist een browser en een scherm,
+en deze suite moet dat nooit nodig hebben.
 
-De look is nog niet definitief. Huidige versie: first-person, gekwantiseerde
-hoogtes + flat-shading (platte vlakken + hellingen, RCT 1&2-look). Er staan ook
-alternatieven in de repo:
+`scripts/browser-check.mjs` bestuurt een lokale Chromium via het
+DevTools-protocol: geen puppeteer, geen `npm install`, geen netwerk. Het kiest
+"Alleen spelen", loopt, springt, terraformt, leest de HUD, en start daarna een
+host en een gast in twee tabs met dezelfde kamercode om te bewijzen dat de gast
+de wereld krijgt en zijn invoer op de host landt. Draai het met de hand (het
+hoort bewust **niet** in `npm run test`: die suite mag nooit een browser of een
+scherm nodig hebben). Sinds de laatste ronde doen de menu-knoppen wat ze zeggen:
+de pagina start in het menu en `Escape` brengt je er terug.
 
-- `game/voxel.ts` + `game/world-voxel.ts` — terraced voxel-wereld (met water).
-- `web/render-three.ts` — heeft ook `setIsoCamera` (orthografische iso-view) en
-  `pickRay`.
-- `game/terrain.ts` — de heightmap-wereld (nu gekwantiseerd voor de RCT-look).
+## Stand van het terrein
 
-De gebruiker wil "alles een plane met overgangen", first-person. Stem de
-vlakgrootte/helling/kleuren nog af.
+First-person, gekwantiseerde hoogtes + flat-shading (platte vlakken +
+hellingen). De oude alternatieven (`game/voxel.ts`, `game/world-voxel.ts`,
+`game/terrain.ts` en hun tests) zijn verwijderd: één terrein, één sim.
 
 ## Open
 
-- **Terrein-look** afstemmen (vlakgrootte, helling, kleuren).
-- **Epic #3 afronden**: Samen spelen op de (terrein-)sim; ongebruikte
-  voxel/iso-delen opruimen of documenteren.
-- **Daarna de game**: survival (health/honger/dorst) + utility-AI-natuur
-  (dieren met een utility-curve).
+Alle vier de epics (#1 naad, #2 net-kernel, #3 engine-runtime, #4 de game) zijn
+klaar en hun acceptatiecriteria zijn gehaald. De vier deelissues van #3 staan
+hieronder; ze zijn dicht omdat het werk in de code zit en in de browser bewezen
+is, niet omdat ze vergeten zijn.
+
+| issue | wat er mist |
+|---|---|
+| ~~#5~~ | **Klaar.** Terrein-mesh wordt in een echte `Worker` gebouwd, met `?noworker` als fallback en latest-wins zodat een oude mesh een nieuwe nooit overschrijft. De *framing* (id, ok, transferables, latest-wins) zit in `engine/worker/mesh-offload.ts`; het *meshen* zelf in `game/terrain-mesh.ts`, want de engine mag de wereld niet kennen. |
+| ~~#6~~ | **Klaar.** Gamepad en touch voeren dezelfde `InputState` als het toetsenbord (`web/input-sources.ts`), herbinden staat in het menu en overleeft een herlaad. |
+| ~~#7~~ | **Klaar.** Save met versie + migraties, dev-tools (`?dev`, `?perf`) en a11y zijn aangesloten en in de browser gecontroleerd. |
+| ~~#9~~ | **Klaar.** Audio: `engine/audio.ts` (pure mixer, geluid als data, afstand + stereo) met `web/audio-web.ts` als enige WebAudio-plek. Cues komen uit `game/cues.ts`, dat twee sim-toestanden vergelijkt — de sim stuurt nog steeds geen events. Volume en dempen staan in het menu, `M` dempt, en beide overleven een herlaad. |
+| ~~#8~~ | **Klaar.** Echt P2P: `net/webrtc.ts` (handshake zonder server, één plakbare code per kant) + `web/webrtc-rtc.ts` (echte `RTCPeerConnection`). De host geeft pas antwoord na toestemming in een `dialog`. In de browser bewezen met twee losse pagina's. |
+
+De laatste twee gaten van epic #3 zaten niet in die vier issues maar in het
+fundament zelf, en zijn pas bij het nalezen van de acceptatiecriteria gevonden:
+
+- De engine importeerde `game/terrain-data.ts`, dus de runtime kon niet zonder
+  deze ene game gebouwd worden. Gesplitst in `engine/worker/mesh-offload.ts`
+  (framing) en `game/terrain-mesh.ts` (het meshen), en nu afgedwongen door
+  `engine/agnostic_test.ts`.
+- De runtime *stuurde de frame niet*: `web/main.ts` besliste zelf over de
+  volgorde. `engine/host.ts` (`WorldHost`) doet dat nu, met `engine/host_test.ts`
+  dat de volgorde zelf test.
+
+Wat overblijft is inhoud, geen fundament:
+
+- **Terrein-look** verder afstemmen (vlakgrootte, helling, kleuren).
+- **Inhoud**: meer soorten, gereedschap, bouwen.
+- **Weer voelen in de besturing**: natte grond en kou zijn er, maar gladheid,
+  natte kleren of een vuur om bij te drogen nog niet. Dat is de logische volgende
+  stap binnen "weer dat je voelt"; het raakt de sim, dus het krijgt een
+  determinisme-test en een regel over Samen spelen.
+
+### Weer dat je voelt (epic #13)
+
+De effecten leven in de renderlaag, achter `setSky(SkyState)` (ADR 0005). De
+wereld levert de getallen, de renderer tekent ze:
+
+| wat | waar | hoe het getest is |
+|---|---|---|
+| regen en sneeuw | `web/precipitation.ts` | `precipitation_test.ts`: recycling, camera-volgen, en een import-grens die `game/` verbiedt |
+| natte grond (#16) | `web/wet-ground.ts` + Phong-terrein | `wet-ground_test.ts`: nat in ~1 s, droog in ~6 s, en droog is pixelgelijk aan het oude Lambert |
+| zon en hemelkleur (#17) | `game/sun.ts` (puur) | `sun_test.ts`: de zon draait oost → west, de kleur blijft in bereik, weer maakt de hemel nooit lichter |
+| kou in de sim (#18) | `game/weather.ts` + HUD | `weather_test.ts` (determinisme) |
+| menu (#19) en kwaliteitsknop (#20) | `web/menu-weather.ts`, `web/particles-setting.ts` | eigen tests + browsercontrole |
+
+Twee dingen om niet opnieuw te doen:
+
+- **`wet` als vlag.** Een vlag kan niet drogen, dus de grond sprong en regen was
+  alleen in de lucht te zien. `wetness` is een waarde met een geheugen; hij wordt
+  nooit opgeslagen of verzonden, want het is presentatie.
+- **Een vaste zon.** `sun.position.set(60, 100, 40)` naast de dagelijkse
+  `dayFraction` betekende dat de schaduwen stil stonden terwijl de HUD een uur
+  noemde. De richting komt nu uit `game/sun.ts`, genormaliseerd, zodat de hoek
+  met het uur meebeweegt.
+
+Schaduwen staan alleen aan op een echte GPU: `render-three.ts` leest de
+renderer-naam en laat `shadowMap` uit op SwiftShader/llvmpipe, want daar kost een
+schaduwmap meer dan hij oplevert. Dat is geen kwaliteitsknop voor de speler maar
+een noodrem, en de browsercontrole draait dus zonder schaduwen.
+
+**Samen spelen.** De regel die AGENTS.md eist, als test in
+`game/weather-multiplayer_test.ts`: hemel, zon en seizoen zijn van de wereld en
+worden per client uit `(seed, tick)` afgeleid, dus een gast ziet exact hetzelfde
+zonder dat er iets over de lijn gaat (240 stappen lang bit-identiek, en een
+andere seed geeft een andere hemel). Natte grond is presentatie met een eigen
+klok: een gast die later binnenkomt begint droog en ziet de bui boven zich. Dat
+mag verschillen en wordt dus niet vergeleken. In de browser vergelijkt
+`browser-check.mjs` host en gast in twee tabs, en wacht tot hun klokken binnen 3
+ticks liggen - anders meet je het verschil in tick en niet het weer.
+
+Drie fouten die hier duur waren, staan in de commits en in PR #21:
+
+- `lightDirection` klemde y en normaliseerde daarna, dus y zakte onder zijn eigen
+  bodem en de renderer klemde nog eens. De hoogte wordt nu direct gezet.
+- `setSky` bewaarde het object van de caller; `setWetness` schreef er later in.
+  Kopiëren, niet aliassen, over een ruggrens.
+- De zonscontrole was een tautologie (`y >= 0.08` is sinds de klem altijd waar).
+  Nu matcht hij de live richting tegen de pure functie.
+
+## Lessen die geld kosten om opnieuw te leren
+
+- **Een test die nooit draait is geen test.** `scripts/test-all.mjs` liep alleen
+  de bovenste laag van elke map langs, dus een test in een submap werd
+  stil overgeslagen. Nu recursief.
+- **Een wachttijd op framenummers is geen haal.** De gast-check wachtte op 30
+  frames; op een drukke machine met software-WebGL haalt de gast er 19 en faalt
+  de check terwijl het samenspelen prima werkt. Wacht op de toestand die je
+  bedoelt (`joined`), niet op een snelheid.
+
+- **`send()` en dan `close()` is geen aflevering.** De memtransport had één
+  gedeelde `open`-vlag: `close()` zette die uit en de wachtrij werd bij het
+  afspelen overgeslagen, dus de `BYE` van een kick kwam nooit aan en de gast
+  bleef als 'lost' wachten. Een echt kanaal sluit per richting: wat al op de
+  lijn staat komt aan, en de ontvanger die dicht is gooit weg. Zo doet
+  `net/memtransport.ts` het nu.
+- **Een geweigerd dialoogvenster mag het paneel niet slopen.** De eerste versie
+  van de toestemmingsvraag deed `return` na "nee": de knop Verder deed daarna
+  niets meer en de geplakte code was weg. Elke "nee" is een antwoord, dus de
+  flow is een lus en de speler staat met één klik weer waar hij was.
+- **Twee keer dezelfde afspraak is één afspraak te veel.** De engine was
+  wereld-agnostisch *gemaakt* maar de framevolgorde bleef in `web/main.ts` staan.
+  Een grens die je niet in een test vastlegt, schuift terug zodra iemand haast
+  heeft; `engine/agnostic_test.ts` en `engine/host_test.ts` zijn die grens.
+- **Een groene suite bewijst geen speelbaar spel.** Alle 25 tests waren groen
+  terwijl een sprong 84 m hoog was, het menu onbereikbaar was en een gast geen
+  lichaam had. Speel het na in een browser voor je een epic afvinkt.
+- **"De host tikt door" is een te zwakke check.** Die bleef groen terwijl er
+  geen enkele invoer aankwam. Toets het effect, niet de activiteit.
+- **`requestAnimationFrame` bevriest in een achtergrondtab.** Elke host die
+  daarop leunt, legt de kamer stil zodra hij van tab wisselt. `web/main.ts` heeft
+  daarom een watchdog naast de rAF-lus.
+- **Een nieuwe methode op de naad hoort een ADR.** `ensurePlayer` raakte
+  `contracts/sim.ts`; zonder ADR 0004 wijkt de spec af van de code en vervalt
+  epic #1's eis dat ze hetzelfde zeggen.
 
 ## Checks voor je begint
 
-`npm run check` + `npm run test` moeten groen zijn (14 testbestanden). De
-resterende git-state: schoon, `main` == `origin/main`.
+`npm run check` + `npm run test` moeten groen zijn (43 testbestanden), en
+`node scripts/browser-check.mjs` hoort te eindigen met "ALLE BROWSERCONTROLES OK"
+(128 controles). Draai die controle met een schone `/tmp` en zonder andere
+Chromium: achtergebleven `/tmp/wom-chrome-*`-profielen en een bezette
+poort 9333 laten de controle "Chromium startte niet" melden, wat op een codefout
+lijkt maar het niet is. Hetzelfde geldt voor een machine die krap bij geheugen
+zit: dan start Chromium wel, maar vallen de audio- en springcontroles om. Kijk
+eerst naar `free -m` en `ps aux | grep chrom` voor je code gaat zoeken. De controle gebruikt bewust `127.0.0.1` en niet
+`localhost` (zie `scripts/browser-check.mjs`).

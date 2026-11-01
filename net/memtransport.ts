@@ -50,40 +50,44 @@ export function createLink(cfg: LinkConfig = {}, idA = 0, idB = 0) {
   const rng = makeRng(cfg.seed ?? 1);
 
   let now = 0;
-  let open = true;
   let sent = 0;
   let dropped = 0;
   const queue: QueueItem[] = [];
   const ends = new Set<Transport>();
+  // Closing is per direction, like a real socket: the side that closes stops
+  // sending and gets 'closed', but bytes it had already handed to the link still
+  // arrive at the peer. A single shared `open` flag made `send(BYE); close()`
+  // lose the BYE — the peer then never learned why it was dropped.
+  const shut: { a: boolean; b: boolean } = { a: false, b: false };
 
-  function setOpen(v: boolean) {
-    if (open === v) return;
-    open = v;
-    const state: TransportState = open ? 'open' : 'closed';
-    for (const e of ends) e.onstate?.(state);
+  function setShut(side: 'a' | 'b') {
+    if (shut[side]) return;
+    shut[side] = true;
+    const e = side === 'a' ? a : b;
+    e.onstate?.('closed');
   }
 
-  function makeEnd(id: number, peer: 'a' | 'b'): Transport {
+  function makeEnd(id: number, peer: 'a' | 'b', self: 'a' | 'b'): Transport {
     const end: Transport = {
       id,
       onmessage: null,
       onstate: null,
-      isOpen: () => open,
+      isOpen: () => !shut[self],
       send(bytes) {
-        if (!open) return false;
+        if (shut[self]) return false;
         sent++;
         if (rng() < loss) { dropped++; return true; }
         queue.push({ at: now + latency + rng() * jitter, to: peer, bytes: bytes.slice() });
         return true;
       },
-      close() { setOpen(false); },
+      close() { setShut(self); },
     };
     ends.add(end);
     return end;
   }
 
-  const a = makeEnd(idA, 'b');
-  const b = makeEnd(idB, 'a');
+  const a = makeEnd(idA, 'b', 'a');
+  const b = makeEnd(idB, 'a', 'b');
 
   function advance(dt: number) {
     now += dt;
@@ -91,7 +95,9 @@ export function createLink(cfg: LinkConfig = {}, idA = 0, idB = 0) {
     while (queue.length && queue[0].at <= now) {
       const m = queue.shift()!;
       const end = m.to === 'a' ? a : b;
-      if (open && end.onmessage) end.onmessage(m.bytes);
+      // The receiver being closed drops the message, as a real closed socket
+      // would; the sender closing does not affect what is already in flight.
+      if (!shut[m.to] && end.onmessage) end.onmessage(m.bytes);
     }
   }
 
@@ -104,9 +110,21 @@ export function createLink(cfg: LinkConfig = {}, idA = 0, idB = 0) {
     b,
     advance,
     stats,
-    /** simulate a disconnect (drops the queue) */
-    cut() { setOpen(false); queue.length = 0; },
-    /** reconnect after cut */
-    restore() { setOpen(true); },
+    /** Simulate a disconnect: both directions close and in-flight bytes are
+        lost, as when a connection really drops. */
+    cut() {
+      shut.a = true;
+      shut.b = true;
+      queue.length = 0;
+      a.onstate?.('closed');
+      b.onstate?.('closed');
+    },
+    /** Reopen a cut link (both directions). */
+    restore() {
+      shut.a = false;
+      shut.b = false;
+      a.onstate?.('open');
+      b.onstate?.('open');
+    },
   };
 }

@@ -9,6 +9,11 @@
 
 import * as THREE from 'three';
 import type { GeometryData, Renderable, V3 } from '../contracts/world-provider.ts';
+import { Precipitation, type PrecipitationKind } from './precipitation.ts';
+import { groundLook } from './wet-ground.ts';
+
+/** A plain RGB triple (0..1), as the game palette hands them out. */
+export type Rgb = [number, number, number];
 
 export interface RenderBackend {
   mount(canvas: HTMLCanvasElement): void;
@@ -19,6 +24,54 @@ export interface RenderBackend {
   pickRay(screenX: number, screenY: number): { origin: V3; direction: V3 } | null;
   render(renderables: ReadonlyArray<Renderable>): void;
   resize(w: number, h: number): void;
+  /** Apply the world's sky for this moment: light level and rain/storm mood. */
+  setSky(sky: SkyState): void;
+  /**
+   * Advance the weather effects. Called by `render`, and exposed so a test or a
+   * profiling harness can step them without drawing a frame.
+   */
+  stepPrecipitation(): void;
+  /** How many precipitation particles are currently drawn (0 when dry). */
+  drawnPrecipitation(): number;
+  /** A cheap fingerprint of the particle buffer, to see that it is really moving. */
+  precipitationSample(): string;
+  /**
+   * Scale the weather's own intensity for the particles (#20). 0 turns them off
+   * without touching the weather, the sky's gloom or the sim: this is the
+   * quality knob, not a change in the world.
+   */
+  setParticleScale(scale: number): void;
+  /** How wet the ground is, 0 (dry) .. 1 (soaked); see #16. */
+  setWetness(wetness: number): void;
+}
+
+/**
+ * What the sky looks like right now, derived from the sim's weather.
+ *
+ * Note what is *not* here: no tick, no seed, no wind direction. The renderer is
+ * told what it looks like, not what the weather is — see ADR 0005.
+ */
+export interface SkyState {
+  /** 0 (night) .. 1 (noon). */
+  light: number;
+  /** 0 (clear) .. 1 (storm). */
+  gloom: number;
+  /** 0 (dry) .. 1 (soaked). The ground darkens and gets a highlight with it. */
+  wetness: number;
+  /** What is falling. Presentation only; the sim does not know this exists. */
+  precipitation: PrecipitationKind;
+  /** 0..1, how hard it falls. Scales the number of particles drawn. */
+  intensity: number;
+  /**
+   * Background colour of this moment, weather included, as [r, g, b] in 0..1.
+   * The world computes it from `(seed, tick)`; the renderer only copies it, so
+   * it never has to know what a season or a rain cloud is (ADR 0005).
+   */
+  sky: Rgb;
+  /** Unit vector towards the sun; the world derives it from the hour. */
+  sunDirection: V3;
+  /** Colour of the sunlight at this hour, [r, g, b] in 0..1. */
+  sunColour: Rgb;
 }
 
 /** A mesh plus the bookkeeping needed to spot changed geometry. */
@@ -38,16 +91,28 @@ const SKY_COLOR = 0x9ed8ff;
  * Material palette. Small on purpose: the world only hands out keys, the engine
  * decides what they look like. Unknown keys fall back to a neutral grey so a new
  * world never renders invisible.
+ *
+ * Terrain is Phong rather than Lambert so wetness can do something: shininess 0
+ * and a black specular are pixel-identical to Lambert, so a dry world looks
+ * exactly as it did before (#16).
  */
-function createMaterial(key: string, vertexColors: boolean): THREE.Material {
+function createMaterial(key: string, vertexColors: boolean, palette: Record<string, Rgb>): THREE.Material {
   if (vertexColors && key === 'terrain') {
     // Painted ground: the world ships per-vertex colours, so the base stays
     // white. flatShading makes every heightmap cell read as a flat plane (RCT).
-    return new THREE.MeshLambertMaterial({ color: 0xffffff, vertexColors: true, flatShading: true });
+    return new THREE.MeshPhongMaterial({
+      color: 0xffffff,
+      vertexColors: true,
+      flatShading: true,
+      shininess: 0,
+      specular: 0x000000,
+    });
   }
   switch (key) {
     case 'terrain':
-      return new THREE.MeshLambertMaterial({ color: 0x5c8a3a, flatShading: true });
+      return new THREE.MeshPhongMaterial({
+        color: 0x5c8a3a, flatShading: true, shininess: 0, specular: 0x000000,
+      });
     case 'water':
       return new THREE.MeshLambertMaterial({
         color: 0x2f6f9f,
@@ -56,8 +121,18 @@ function createMaterial(key: string, vertexColors: boolean): THREE.Material {
         depthWrite: false,
         side: THREE.DoubleSide,
       });
-    default:
+    default: {
+      // Everything else is a small body (animal, bush, player): flat and cheap,
+      // coloured by the palette key so a new species needs no engine change.
+      const rgb = palette[key];
+      if (rgb) {
+        return new THREE.MeshLambertMaterial({
+          color: new THREE.Color(rgb[0], rgb[1], rgb[2]),
+          flatShading: true,
+        });
+      }
       return new THREE.MeshLambertMaterial({ color: 0x9a9a9a });
+    }
   }
 }
 
@@ -73,9 +148,11 @@ function buildGeometry(data: GeometryData): THREE.BufferGeometry {
   return geometry;
 }
 
-export function createRenderBackend(): RenderBackend {
+export function createRenderBackend(palette: Record<string, Rgb> = {}): RenderBackend {
   let renderer: THREE.WebGLRenderer | null = null;
   let scene: THREE.Scene | null = null;
+  let sunLight: THREE.DirectionalLight | null = null;
+  let ambientLight: THREE.AmbientLight | null = null;
   let camera: THREE.PerspectiveCamera | null = null;
   let isoCamera: THREE.OrthographicCamera | null = null;
   let isoActive = false;
@@ -86,6 +163,26 @@ export function createRenderBackend(): RenderBackend {
   const materials = new Map<string, THREE.Material>();
   const entries = new Map<number, MeshEntry>();
 
+  // Weather effects (ADR 0005): a box of falling points that lives around the
+  // camera. It is presentation only — no game rule reads it and nothing about it
+  // is saved or sent. The buffer is allocated once and recycled in place.
+  const PRECIP_COUNT = 4000;
+  const precip = new Precipitation(PRECIP_COUNT, 0x5eed);
+  let precipPoints: THREE.Points | null = null;
+  let precipGeom: THREE.BufferGeometry | null = null;
+  let precipMat: THREE.PointsMaterial | null = null;
+  let precipScale = 1;
+  let lastPrecipAt = 0;
+  /** Whether the shadow map is on; decided once, from the renderer's GPU name. */
+  let shadowsEnabled = false;
+  /**
+   * The last sky handed to setSky, kept so a particle-scale change can be applied
+   * without waiting for the weather to change. Without it, turning the rain off
+   * would only take effect on the next different sky key - which on a steady
+   * drizzle is a while, and looks broken.
+   */
+  let lastSky: SkyState | null = null;
+
   // Calls made before mount() are remembered and applied once the camera exists,
   // so the runtime does not have to care about call order.
   let pendingCamera: { pos: V3; yaw: number; pitch: number; fov: number } | null = null;
@@ -95,7 +192,7 @@ export function createRenderBackend(): RenderBackend {
     const cacheKey = vertexColors ? key + ':vc' : key;
     let material = materials.get(cacheKey);
     if (!material) {
-      material = createMaterial(key, vertexColors);
+      material = createMaterial(key, vertexColors, palette);
       materials.set(cacheKey, material);
     }
     return material;
@@ -134,6 +231,26 @@ export function createRenderBackend(): RenderBackend {
     isoCamera.updateProjectionMatrix();
   }
 
+  /**
+   * Push a wetness value onto the terrain materials. Dry (0) restores shininess
+   * 0 and a black specular, which is exactly what the old Lambert ground looked
+   * like, so a dry world is unchanged rather than almost-changed.
+   */
+  function applyWetness(wetness: number): void {
+    const look = groundLook(wetness);
+    for (const [key, material] of materials) {
+      if (!key.startsWith('terrain')) continue;
+      const phong = material as THREE.MeshPhongMaterial;
+      if (phong.shininess !== undefined) {
+        phong.shininess = look.shininess;
+        phong.specular.setRGB(look.specular[0], look.specular[1], look.specular[2]);
+        // The tint multiplies the (white) base colour; vertex colours carry the
+        // painted ground, so both paths darken together.
+        phong.color.setRGB(look.tint[0], look.tint[1], look.tint[2]);
+      }
+    }
+  }
+
   function applyCamera(pos: V3, yaw: number, pitch: number, fov: number): void {
     isoActive = false;
     if (!camera) {
@@ -155,16 +272,69 @@ export function createRenderBackend(): RenderBackend {
       const webgl = new THREE.WebGLRenderer({ canvas, antialias: true });
       webgl.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 
+      // Shadows are the one weather effect that can halve the framerate, and on
+      // a software rasteriser (headless Chromium, a machine without a driver)
+      // they cost far more than they add. Detect it and stay off there: a client
+      // that cannot keep up is a worse bug than a shadowless morning.
+      const gl = webgl.getContext();
+      const info = gl.getExtension('WEBGL_debug_renderer_info');
+      const gpuName = info ? String(gl.getParameter(info.UNMASKED_RENDERER_WEBGL)) : '';
+      const software = /swiftshader|llvmpipe|software|angle \(google/i.test(gpuName);
+      shadowsEnabled = !software;
+      webgl.shadowMap.enabled = shadowsEnabled;
+      // Cheap and soft enough for flat-shaded terrain; PCFSoft doubles the taps.
+      webgl.shadowMap.type = THREE.PCFShadowMap;
+
       const world = new THREE.Scene();
       world.background = new THREE.Color(SKY_COLOR);
 
       const cam = new THREE.PerspectiveCamera(60, 1, 0.1, 1000);
       cam.rotation.order = 'YXZ';
 
+      const precipGeometry = new THREE.BufferGeometry();
+      precipGeometry.setAttribute('position', new THREE.BufferAttribute(precip.positions, 3));
+      precipGeometry.setDrawRange(0, 0);
+      const precipMaterial = new THREE.PointsMaterial({
+        color: 0xcfe3f2,
+        size: 0.09,
+        transparent: true,
+        opacity: 0.55,
+        depthWrite: false,
+        sizeAttenuation: true,
+      });
+      const points = new THREE.Points(precipGeometry, precipMaterial);
+      // Drawn after the world and never culled: the box follows the camera, so
+      // its bounding sphere is meaningless and frustum culling would blink it.
+      points.frustumCulled = false;
+      points.renderOrder = 10;
+      world.add(points);
+      precipPoints = points;
+      precipGeom = precipGeometry;
+      precipMat = precipMaterial;
+
       const sun = new THREE.DirectionalLight(0xffffff, 2.5);
       sun.position.set(60, 100, 40);
+      sun.castShadow = shadowsEnabled;
+      if (shadowsEnabled) {
+        // The world is 96 wide; one map over that whole span would be too coarse
+        // to read. 1024 keeps a shadow of a player visible without a GPU budget
+        // that only a desktop card can pay.
+        sun.shadow.mapSize.set(1024, 1024);
+        const shadowCam = sun.shadow.camera;
+        shadowCam.left = -70;
+        shadowCam.right = 70;
+        shadowCam.top = 70;
+        shadowCam.bottom = -70;
+        shadowCam.near = 1;
+        shadowCam.far = 400;
+        sun.shadow.bias = -0.0015;
+        shadowCam.updateProjectionMatrix();
+      }
       world.add(sun);
-      world.add(new THREE.AmbientLight(0xffffff, 0.8));
+      sunLight = sun;
+      const ambient = new THREE.AmbientLight(0xffffff, 0.8);
+      world.add(ambient);
+      ambientLight = ambient;
 
       renderer = webgl;
       scene = world;
@@ -180,6 +350,52 @@ export function createRenderBackend(): RenderBackend {
         pendingSize = null;
         applyResize(s.w, s.h);
       }
+    },
+
+    setSky(next: SkyState): void {
+      // Copied, not kept by reference: setWetness and setParticleScale write to
+      // the remembered sky, and mutating the caller's object would make main.ts
+      // believe its own state changed behind its back.
+      lastSky = { ...next };
+      // The particle box follows the weather even before the scene exists: it is
+      // pure arithmetic, and the first frame after mount() should already have
+      // drops in the right place instead of waiting for a second setSky.
+      precip.setKind(next.precipitation, next.intensity * precipScale);
+      // Colour and size carry the difference between rain and snow: a flat
+      // white speck reads as snow, a bluish narrow one as rain.
+      if (precipMat) {
+        precipMat.color.set(next.precipitation === 'sneeuw' ? 0xffffff : 0xcfe3f2);
+        precipMat.size = next.precipitation === 'sneeuw' ? 0.14 : 0.075;
+      }
+      if (!scene) return;
+      // Night dims everything; a storm both dims and desaturates the sky, so
+      // weather is readable from the light alone, without a single texture.
+      const brightness = 0.25 + 0.75 * next.light;
+      const gloom = 1 - 0.45 * next.gloom;
+      if (sunLight) {
+        sunLight.intensity = 2.5 * brightness * gloom;
+        // The world says where the sun is and what colour it is; the renderer
+        // only places the light (#17). It does not clamp or normalise: the
+        // direction arrives as a unit vector that already sits above the
+        // horizon (see lightDirection), and a second clamp here would disagree
+        // with the numbers the HUD and the dev hook report.
+        const d = next.sunDirection;
+        sunLight.position.set(d.x * 120, d.y * 120, d.z * 120);
+        sunLight.color.setRGB(next.sunColour[0], next.sunColour[1], next.sunColour[2]);
+      }
+      if (ambientLight) ambientLight.intensity = 0.8 * (0.35 + 0.65 * brightness) * gloom;
+      scene.background = new THREE.Color(next.sky[0], next.sky[1], next.sky[2]);
+      applyWetness(next.wetness);
+    },
+
+    /**
+     * How wet the ground is (0 dry .. 1 soaked). Only the terrain materials are
+     * touched: every other surface keeps its cheap Lambert look.
+     */
+    setWetness(wetness: number): void {
+      const w = Number.isFinite(wetness) ? Math.min(1, Math.max(0, wetness)) : 0;
+      if (lastSky) lastSky.wetness = w;
+      applyWetness(w);
     },
 
     setCamera(pos: V3, yaw: number, pitch: number, fov: number = 60): void {
@@ -217,6 +433,11 @@ export function createRenderBackend(): RenderBackend {
           const geometry = buildGeometry(renderable.geometry);
           const mesh = new THREE.Mesh(geometry, materialFor(renderable.materialKey, hasColors));
           mesh.name = `renderable:${renderable.id}`;
+          // The ground receives, everything smaller casts. A player or an animal
+          // casting onto the terrain is what makes the sun's direction readable;
+          // making the terrain cast onto itself only produces acne on the slopes.
+          mesh.receiveShadow = shadowsEnabled && renderable.materialKey === 'terrain';
+          mesh.castShadow = shadowsEnabled && renderable.materialKey !== 'terrain';
           scene.add(mesh);
           entry = {
             mesh,
@@ -260,7 +481,59 @@ export function createRenderBackend(): RenderBackend {
         entries.delete(id);
       }
 
+      this.stepPrecipitation();
+
       renderer.render(scene, isoActive && isoCamera ? isoCamera : camera);
+    },
+
+    /**
+     * Move the particle box one frame and re-anchor it to the camera.
+     *
+     * Deliberately driven from render, not from the sim: it must advance with
+     * wall-clock frames (so it looks right on any framerate) and must never
+     * touch game state. When nothing falls this is one branch.
+     */
+    drawnPrecipitation(): number {
+      if (!precipGeom || !precipMat || !precipMat.visible) return 0;
+      return precipGeom.drawRange.count;
+    },
+
+    setParticleScale(scale: number): void {
+      const clamped = Number.isFinite(scale) ? Math.min(1, Math.max(0, scale)) : 1;
+      precipScale = clamped;
+      // Re-apply the sky we already have: the weather did not change, only how
+      // much of it we are willing to draw.
+      if (lastSky) precip.setKind(lastSky.precipitation, lastSky.intensity * precipScale);
+    },
+
+    precipitationSample(): string {
+      // A few positions is enough to tell "moving" from "frozen" without
+      // shipping four thousand floats over the debugging protocol.
+      const step = Math.max(3, Math.floor(precip.positions.length / 30) * 3);
+      let s = '';
+      for (let i = 0; i < precip.positions.length; i += step) s += precip.positions[i].toFixed(2) + ',';
+      return s;
+    },
+
+    stepPrecipitation(): void {
+      if (!precipGeom || !precipPoints || !camera) return;
+      const now = performance.now();
+      const dt = lastPrecipAt === 0 ? 0 : Math.min(0.1, (now - lastPrecipAt) / 1000);
+      lastPrecipAt = now;
+
+      const anchor = isoActive && isoCamera ? isoCamera : camera;
+      precip.step(dt, { x: anchor.position.x, y: anchor.position.y, z: anchor.position.z });
+      precipPoints.position.set(precip.center.x, precip.center.y, precip.center.z);
+
+      const visible = precip.visible;
+      precipGeom.setDrawRange(0, visible);
+      if (precipMat) precipMat.visible = visible > 0;
+      if (visible > 0) {
+        // Only the drawn part of the buffer needs uploading; the rest is stale
+        // by design and would cost bandwidth for nothing.
+        const attr = precipGeom.getAttribute('position') as THREE.BufferAttribute;
+        attr.needsUpdate = true;
+      }
     },
 
     resize(w: number, h: number): void {

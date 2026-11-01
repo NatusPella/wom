@@ -26,18 +26,23 @@ eerste implementatie van die runtime.
 
 - **loop** — vaste-stap-simulatielus die de framevolgorde afdwingt: input
   verzamelen/ontvangen → `sim.step(dt)` → `WorldProvider.update(dt, camera)` →
-  `renderables()` tekenen → HUD/audio → `input.endFrame()`.
+  `renderables()` tekenen → HUD/audio → `input.endFrame()`. Geïmplementeerd als
+  `engine/host.ts` (`WorldHost`): de game levert `step`/`camera`/`present`, de
+  runtime bepaalt de volgorde, laadt de wereld en telt de frames.
 - **scene + camera** — een minimale renderbaar-voorziening en camera die de
   runtime doorgeeft aan `WorldProvider.update` en `renderables`.
 - **input** — herbindbare invoer, met ondersteuning voor toetsenbord/muis,
   controller en touch.
 - **save + migratie** — opslaan/laden van de sim (via `serialize`/`deserialize`)
   en migratie tussen versies.
-- **audio** — geluidsvoorziening los van de wereld.
+- **audio** — geluidsvoorziening los van de wereld (`engine/audio.ts`; de wereld
+  meldt wat er gebeurt, de runtime bepaalt hoe het klinkt).
 - **quality/presets** — kwaliteitsniveaus en automatische preset.
 - **spatial grid** — een lichte spatial/collision-primitive die de game kan
   hergebruiken.
 - **workers** — offload van geometry (meshing) en sim naar workers waar nuttig.
+  De framing (`engine/worker/mesh-offload.ts`: id, ok, transferables,
+  latest-wins) is wereld-agnostisch; de mesh-functie zelf hoort bij de wereld.
 - **a11y** — toegankelijkheidsvoorzieningen in de runtime.
 - **dev-tools** — overlay/debug-hulpmiddelen.
 - De `WorldProvider`-plugin: de runtime draait tegen de interface, niet tegen een

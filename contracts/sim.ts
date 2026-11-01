@@ -16,8 +16,20 @@ export interface Sim {
   step(dt: number): void;
   /** Per-snapshot-interval delta, encoded (best-effort, e.g. 20 Hz). */
   snapshot(): Uint8Array;
+  /** Optional (guest side): apply a delta produced by snapshot(). A sim whose
+      deltas are self-contained (full state) can omit it; a game with a static
+      terrain sends deltas and implements this to consume them. See ADR 0002. */
+  applySnapshot?(bytes: Uint8Array): void;
   /** Full world state as bytes: the disk save AND the wire resync / join. */
   serialize(): Uint8Array;
   /** Rebuild the world (and its seed) from bytes produced by serialize(). */
   deserialize(bytes: Uint8Array): void;
+  /** Optional: make sure a player exists for this slot. The net kernel calls it
+      when a participant joins, so a joining client has a body to look from
+      before it has sent any input. A sim without players can omit it. */
+  ensurePlayer?(slot: number): void;
+  /** Optional: drop a player's body. The net kernel calls it when the host
+      removes someone: a body nobody drives would keep standing in the world and
+      keep showing up for the other guests. A sim without players can omit it. */
+  removePlayer?(slot: number): void;
 }
