@@ -72,6 +72,12 @@ export interface SkyState {
   sunDirection: V3;
   /** Colour of the sunlight at this hour, [r, g, b] in 0..1. */
   sunColour: Rgb;
+  /**
+   * 0..1, how strong the sun lamp is. The world says it, including that it
+   * reaches zero by night: the direction turns from west to east there, and a
+   * lamp still on would show that turn as a snap.
+   */
+  sunStrength: number;
 }
 
 /** A mesh plus the bookkeeping needed to spot changed geometry. */
@@ -373,7 +379,10 @@ export function createRenderBackend(palette: Record<string, Rgb> = {}): RenderBa
       const brightness = 0.25 + 0.75 * next.light;
       const gloom = 1 - 0.45 * next.gloom;
       if (sunLight) {
-        sunLight.intensity = 2.5 * brightness * gloom;
+        // The world says how strong the sun is (#22). Deriving it from
+        // `light` here put the lamp at 62% at midnight, exactly where the
+        // direction turns from west to east, so the shadows snapped.
+        sunLight.intensity = 2.5 * next.sunStrength * gloom;
         // The world says where the sun is and what colour it is; the renderer
         // only places the light (#17). It does not clamp or normalise: the
         // direction arrives as a unit vector that already sits above the
