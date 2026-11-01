@@ -85,16 +85,25 @@ export function sunDirection(dayFraction: number): SunDirection {
  * Never from below: a ground lit from underneath reads as a bug, and at night
  * the light is already near zero, so lifting it there is invisible.
  *
- * Normalised after the lift: a clamped but unnormalised vector would let the
- * light's angle drift with the hour, which is exactly what a moving sun must not
- * do. The azimuth is kept, so the shadows still swing east to west.
+ * The lift is applied to the *elevation*, not to the y component of an
+ * already-unit vector: clamping y first and normalising afterwards drags y back
+ * under the clamp (at sunrise it lands on 0.0797), which forced the renderer to
+ * clamp a second time and broke the unit length. Here y is exactly the clamped
+ * elevation and the horizontal part absorbs the difference, so the vector is
+ * unit length by construction and `y >= MIN_LIGHT_HEIGHT` holds exactly.
+ *
+ * The azimuth is kept, so the shadows still swing east to west.
  */
+export const MIN_LIGHT_HEIGHT = 0.08;
+
 export function lightDirection(dayFraction: number): SunDirection {
   const d = sunDirection(dayFraction);
-  const y = Math.max(d.y, 0.08);
-  const length = Math.hypot(d.x, y, d.z);
-  if (length === 0) return { x: 0, y: 1, z: 0 };
-  return { x: d.x / length, y: y / length, z: d.z / length };
+  const height = Math.max(d.y, MIN_LIGHT_HEIGHT);
+  // sin(elevation) split over x and z in the sun's own horizontal direction.
+  const flat = Math.sqrt(Math.max(0, 1 - height * height));
+  const horizontal = Math.hypot(d.x, d.z);
+  if (horizontal === 0) return { x: 0, y: 1, z: 0 };
+  return { x: (d.x / horizontal) * flat, y: height, z: (d.z / horizontal) * flat };
 }
 
 /** 0 at noon .. 1 with the sun on the horizon: how warm the light looks. */

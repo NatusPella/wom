@@ -5,6 +5,7 @@
 // Run: node game/sun_test.ts
 
 import {
+  MIN_LIGHT_HEIGHT,
   clarityOf,
   isDay,
   lightDirection,
@@ -56,11 +57,19 @@ function near(a: number, b: number, eps: number): boolean {
 
 // ---- the light never comes from below, and stays a unit vector -----------
 {
-  for (const f of [0, 0.1, 0.25, 0.5, 0.75, 0.9]) {
+  // Every tenth of a degree matters here: the first version clamped y and then
+  // normalised, which put y back at 0.0797 - under its own floor - so the
+  // renderer clamped again and the vector stopped being a unit vector.
+  for (let i = 0; i <= 200; i++) {
+    const f = i / 200;
     const d = lightDirection(f);
-    check(d.y > 0, `het licht komt nooit van onderen (${f}, y=${d.y.toFixed(3)})`);
     check(near(Math.hypot(d.x, d.y, d.z), 1, 1e-9),
-      `en de lichtrichting blijft een eenheidsvector (${f})`);
+      `de lichtrichting is een eenheidsvector over de hele dag (${f.toFixed(3)})`);
+  }
+  for (const f of [0, 0.02, 0.1, 0.25, 0.5, 0.75, 0.9, 0.98]) {
+    const d = lightDirection(f);
+    check(d.y >= MIN_LIGHT_HEIGHT - 1e-12,
+      `het licht komt nooit van onderen of te laag (${f}, y=${d.y.toFixed(4)})`);
   }
   // At noon the light comes from straight above; near the horizon it still comes
   // from the east or the west, so the shadows keep swinging instead of sticking.

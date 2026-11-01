@@ -552,30 +552,41 @@ async function main() {
     // ---- de zon beweegt met het uur (#17) -------------------------------
     // De hemel kwam uit (seed, tick); de renderer plaatst de zon op de richting
     // die de wereld hem geeft. Een vaste lamp was precies de fout, dus de check
-    // is: twee momenten van de dag geven een andere richting en een andere kleur.
+    // is: de richting komt uit de pure functie, hangt van het uur af, en de
+    // wereld levert een echte kleur. `sun.y >= 0.08` alleen zou niets zeggen -
+    // dat is sinds de klem per definitie waar, en een tautologie test niets.
     const sunNow = await solo.eval('JSON.stringify(window.__womStats().weather.sunDirection)');
     const sun = JSON.parse(sunNow);
-    check(typeof sun.y === 'number' && sun.y >= 0.08,
-      `de zon staat nooit onder de horizon (${sunNow})`);
-    // De richting wordt op de horizon geklemd (een lamp van onderen is een bug),
-    // dus de lengte is 1 of een fractie meer - nooit minder, en nooit willekeurig.
-    const sunLength = Math.hypot(sun.x, sun.y, sun.z);
-    check(sunLength >= 1 - 1e-6 && sunLength <= 1.01,
-      `de zonrichting blijft een geklemde eenheidsvector (${sunLength.toFixed(4)})`);
+    check(Math.abs(Math.hypot(sun.x, sun.y, sun.z) - 1) < 1e-6,
+      `de zonsrichting is een eenheidsvector (${sunNow})`);
     const sunColour = await solo.eval('JSON.stringify(window.__womStats().weather.sunColour)');
     check(Array.isArray(JSON.parse(sunColour)) && JSON.parse(sunColour).length === 3,
       `en de wereld levert een zonkleur (${sunColour})`);
-    // Het uur komt uit dezelfde pure functie als de sim gebruikt: twee momenten
-    // een halve dag uit elkaar moeten een andere richting geven, anders beweegt
-    // de zon in de browser niet echt.
+    // Het uur komt uit dezelfde pure functie als de sim gebruikt. Twee dingen die
+    // deze check echt maakt: de richting in de pagina moet er een zijn die de
+    // functie ook echt oplevert (geen tweede formule in de renderer), en de
+    // functie moet de zon van oost naar west laten gaan.
     const sunMove = await solo.eval(`(async () => {
-      const { sunDirection } = await import('/game/sun.js');
-      const a = sunDirection(0.25);
-      const b = sunDirection(0.75);
-      return { a, b, moved: Math.abs(a.x - b.x) };
+      const { lightDirection, sunDirection, MIN_LIGHT_HEIGHT } = await import('/game/sun.js');
+      let matches = false;
+      for (let i = 0; i <= 400; i++) {
+        const d = lightDirection(i / 400);
+        if (Math.abs(d.x - ${sun.x}) < 1e-3 && Math.abs(d.y - ${sun.y}) < 1e-3) { matches = true; break; }
+      }
+      return {
+        matches,
+        noonX: Math.abs(lightDirection(0.5).x),
+        east: sunDirection(0.25).x,
+        west: sunDirection(0.75).x,
+        floor: MIN_LIGHT_HEIGHT,
+      };
     })()`);
-    check(sunMove.moved > 1,
-      `de zon draait van oost naar west over de dag (${sunMove.a.x.toFixed(2)} -> ${sunMove.b.x.toFixed(2)})`);
+    check(sunMove.matches,
+      'de richting in de pagina is er een die de wereld zelf kan opleveren (geen tweede formule)');
+    check(sunMove.noonX < 0.05, `om 12:00 staat de lamp recht boven (x=${sunMove.noonX.toFixed(3)})`);
+    check(sunMove.east > 0.5 && sunMove.west < -0.5,
+      `de zon draait van oost (${sunMove.east.toFixed(2)}) naar west (${sunMove.west.toFixed(2)})`);
+    check(sunMove.floor > 0, `en het licht heeft een bodem boven de horizon (${sunMove.floor})`);
 
     await solo.send('Page.navigate', { url: BASE + '?mode=solo&weer=geen' });
     await solo.waitFor("!!window.__womStats && window.__womStats().mode === 'solo'", 25000, 'de droge pagina');

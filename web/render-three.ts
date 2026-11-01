@@ -353,7 +353,10 @@ export function createRenderBackend(palette: Record<string, Rgb> = {}): RenderBa
     },
 
     setSky(next: SkyState): void {
-      lastSky = next;
+      // Copied, not kept by reference: setWetness and setParticleScale write to
+      // the remembered sky, and mutating the caller's object would make main.ts
+      // believe its own state changed behind its back.
+      lastSky = { ...next };
       // The particle box follows the weather even before the scene exists: it is
       // pure arithmetic, and the first frame after mount() should already have
       // drops in the right place instead of waiting for a second setSky.
@@ -372,9 +375,12 @@ export function createRenderBackend(palette: Record<string, Rgb> = {}): RenderBa
       if (sunLight) {
         sunLight.intensity = 2.5 * brightness * gloom;
         // The world says where the sun is and what colour it is; the renderer
-        // only places the light (§17). A fixed lamp is why shadows never moved.
+        // only places the light (#17). It does not clamp or normalise: the
+        // direction arrives as a unit vector that already sits above the
+        // horizon (see lightDirection), and a second clamp here would disagree
+        // with the numbers the HUD and the dev hook report.
         const d = next.sunDirection;
-        sunLight.position.set(d.x * 120, Math.max(d.y, 0.08) * 120, d.z * 120);
+        sunLight.position.set(d.x * 120, d.y * 120, d.z * 120);
         sunLight.color.setRGB(next.sunColour[0], next.sunColour[1], next.sunColour[2]);
       }
       if (ambientLight) ambientLight.intensity = 0.8 * (0.35 + 0.65 * brightness) * gloom;
