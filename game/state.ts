@@ -12,7 +12,7 @@
 import { Reader, Writer } from './codec.ts';
 import type { TerrainDelta, TerrainNode } from './terrain-delta.ts';
 
-export const STATE_VERSION = 6;
+export const STATE_VERSION = 7;
 /**
  * Older formats stay readable. A save is a player's world; adding a field must
  * never make it vanish from the menu.
@@ -24,6 +24,7 @@ export const STATE_VERSION = 6;
  *  - v4 had only berry bushes; v5 gives a plant a kind, so autumn can grow
  *    mushrooms (#36).
  *  - v5 had no tools; v6 gives a player a carried tool (#38).
+ *  - v6 had no building; v7 adds placed blocks (#39).
  *
  * The reader is therefore "present since vN" per field, not one branch per
  * version: a fourth field later only touches its own line.
@@ -128,6 +129,21 @@ export interface FireState {
   remainingMs: number;
 }
 
+/**
+ * A block a player put down (#39). It snaps to the terrain grid: `bx`/`bz` are
+ * cell indices (0..95) and `by` is the level above the ground, so no second
+ * coordinate system is needed. One kind for now (ADR 0012).
+ */
+export interface BlockState {
+  id: number;
+  /** Cell index on the terrain grid. */
+  bx: number;
+  bz: number;
+  /** Level above the ground: 0 is the first block on the ground. */
+  by: number;
+  kind: number;
+}
+
 export interface WorldState {
   seed: number;
   tick: number;
@@ -135,6 +151,7 @@ export interface WorldState {
   animals: AnimalState[];
   bushes: BushState[];
   fires: FireState[];
+  blocks: BlockState[];
   /** The PRNG cursor, so a deserialized world continues identically. */
   rngState: number;
 }
@@ -148,6 +165,7 @@ export interface Snapshot {
   animals: AnimalState[];
   bushes: BushState[];
   fires: FireState[];
+  blocks: BlockState[];
   terrain: TerrainDelta;
 }
 
@@ -167,6 +185,8 @@ export function encodeSnapshot(snap: Snapshot): Uint8Array {
 
   w.u16(snap.fires.length);
   for (const f of snap.fires) writeFire(w, f);
+
+  writeBlocks(w, snap.blocks);
 
   writeTerrainDelta(w, snap.terrain);
   return w.finish();
@@ -197,9 +217,11 @@ export function decodeSnapshot(bytes: Uint8Array): Snapshot | null {
       for (let i = 0; i < fireCount; i++) fires.push(readFire(r, version));
     }
 
+    const blocks = version >= 7 ? readBlocks(r) : [];
+
     const terrain = readTerrainDelta(r);
     if (terrain === null) return null;
-    return { tick, players, animals, bushes, fires, terrain };
+    return { tick, players, animals, bushes, fires, blocks, terrain };
   } catch {
     // A truncated or corrupt snapshot must never break the frame loop: the
     // guest simply waits for the next one (20 Hz stream, best-effort).
@@ -243,6 +265,8 @@ export function encodeState(state: WorldState, heights: Uint8Array): Uint8Array 
   w.u16(state.fires.length);
   for (const f of state.fires) writeFire(w, f);
 
+  writeBlocks(w, state.blocks);
+
   return w.finish();
 }
 
@@ -276,7 +300,9 @@ export function decodeState(bytes: Uint8Array): { state: WorldState; heights: Ui
       for (let i = 0; i < fireCount; i++) fires.push(readFire(r, version));
     }
 
-    return { state: { seed, tick, players, animals, bushes, fires, rngState }, heights };
+    const blocks = version >= 7 ? readBlocks(r) : [];
+
+    return { state: { seed, tick, players, animals, bushes, fires, blocks, rngState }, heights };
   } catch {
     return null;
   }
@@ -418,6 +444,32 @@ function readFire(r: Reader, version: number): FireState {
   return { id, x: r.i16(), z: r.i16(), remainingMs: r.u32() };
 }
 
+/**
+ * Placed blocks (#39, v7). Count is u16 so a wall cannot wrap, and the fixed
+ * six bytes per block keep the delta small: a cell index is one byte because the
+ * world is 96 cells wide.
+ */
+function writeBlocks(w: Writer, blocks: ReadonlyArray<BlockState>): void {
+  w.u16(blocks.length & 0xffff);
+  for (const b of blocks) {
+    w.u16(b.id & 0xffff);
+    w.u8(b.bx & 0xff);
+    w.u8(b.bz & 0xff);
+    w.u8(b.by & 0xff);
+    w.u8(b.kind & 0xff);
+  }
+}
+
+function readBlocks(r: Reader): BlockState[] {
+  const count = r.u16();
+  if (count > r.remaining / 6) return [];
+  const blocks: BlockState[] = [];
+  for (let i = 0; i < count; i++) {
+    blocks.push({ id: r.u16(), bx: r.u8(), bz: r.u8(), by: r.u8(), kind: r.u8() });
+  }
+  return blocks;
+}
+
 function writeTerrainDelta(w: Writer, delta: TerrainDelta): void {
   const count = Math.min(delta.nodes.length, 0xffff);
   w.u16(count);
@@ -444,5 +496,6 @@ function clampInt(value: number, min: number, max: number): number {
   if (v > max) return max;
   return v;
 }
+
 
 

@@ -35,6 +35,8 @@ export const PAD_BUTTONS = {
   lower: 1, // B / circle
   fire: 4, // LB: a shoulder button, so it is never next to "use" by accident
   craft: 5, // RB: the other shoulder, for making the axe (#38)
+  place: 6, // LT: building (#39)
+  break: 7, // RT: removing a block (#39)
 } as const;
 
 /** Which action an axis direction drives. Axis 0 = left stick X, 1 = left stick Y. */
@@ -110,13 +112,13 @@ export function applyStick(input: InputState, v: { x: number; y: number }): void
 
 /** Release every touch key. Called when the finger lifts. */
 export function releaseTouch(input: InputState): void {
-  for (const action of ['left', 'right', 'forward', 'back', 'jump', 'use', 'fire', 'craft', 'raise', 'lower']) {
+  for (const action of ['left', 'right', 'forward', 'back', 'jump', 'use', 'fire', 'craft', 'place', 'break', 'raise', 'lower']) {
     input.setKey(`touch:${action}`, false);
   }
 }
 
 /** The touch action buttons, as `[action, synthetic key suffix]`. */
-export const TOUCH_BUTTONS = ['jump', 'use', 'fire', 'craft', 'raise', 'lower'] as const;
+export const TOUCH_BUTTONS = ['jump', 'use', 'fire', 'craft', 'place', 'break', 'raise', 'lower'] as const;
 
 // ---- rebinding ------------------------------------------------------------
 
@@ -142,6 +144,10 @@ export function defaultBindings(): Bindings {
     // #38: make the axe from two wood. C sits next to E and Q, the buttons it
     // belongs to in spirit, and RB mirrors it on a gamepad.
     craft: ['c', 'C', 'pad:craft', 'touch:craft'],
+    // #39: build and break. Z and X sit next to each other, and LT/RT mirror them
+    // on a gamepad.
+    place: ['z', 'Z', 'pad:place', 'touch:place'],
+    break: ['x', 'X', 'pad:break', 'touch:break'],
   };
 }
 

@@ -164,7 +164,7 @@ function jumpTo(sim: TerrainSim, tick: number): Uint8Array {
   const state: WorldState = {
     seed: 1, tick: 2, players: [], animals: [],
     bushes: [{ id: 1, kind: PlantKind.MUSHROOM, x: 10, z: 20, berries: 2, regrowMs: 5 }],
-    fires: [], rngState: 3,
+    fires: [], blocks: [], rngState: 3,
   };
   const bytes = encodeState(state, new Uint8Array(0));
   const again = decodeState(bytes)!;

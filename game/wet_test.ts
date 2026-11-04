@@ -501,12 +501,13 @@ function run(sim: TerrainSim, steps: number, buttons = 0): number {
 // ---- oude saves blijven leesbaar -----------------------------------------
 
 {
-  check(SAVE_VERSION === 6, `de saveversie is opgehoogd (${SAVE_VERSION})`);
+  check(SAVE_VERSION === 7, `de saveversie is opgehoogd (${SAVE_VERSION})`);
   check(SAVE_MIGRATIONS[2] !== undefined, 'en er is een migratie van v2 naar v3');
   check(SAVE_MIGRATIONS[3] !== undefined, 'en een van v3 naar v4');
   check(SAVE_MIGRATIONS[4] !== undefined, 'en een van v4 naar v5');
   check(SAVE_MIGRATIONS[5] !== undefined, 'en een van v5 naar v6');
-  check(STATE_VERSION === 6, `de staatsversie is opgehoogd (${STATE_VERSION})`);
+  check(SAVE_MIGRATIONS[6] !== undefined, 'en een van v6 naar v7');
+  check(STATE_VERSION === 7, `de staatsversie is opgehoogd (${STATE_VERSION})`);
 
   // Bouw met de hand een v2-save na: precies de kop die v2 schreef, zonder
   // natheid, hout en vuren. Die moet leesbaar zijn en "droog, geen vuur"
@@ -563,7 +564,7 @@ function run(sim: TerrainSim, steps: number, buttons = 0): number {
     id: i, x: i * 3, z: -i * 2, remainingMs: 60_000 + i,
   }));
   const bytes = encodeState(
-    { seed: 4242, tick: 9, players: [], animals: [], bushes: [], fires, rngState: 5 },
+    { seed: 4242, tick: 9, players: [], animals: [], bushes: [], fires, blocks: [], rngState: 5 },
     new Uint8Array(0),
   );
   const back = decodeState(bytes);
@@ -574,7 +575,7 @@ function run(sim: TerrainSim, steps: number, buttons = 0): number {
     'inclusief het laatste vuur, boven de oude grens van 255');
 
   const snap = encodeSnapshot({
-    tick: 9, players: [], animals: [], bushes: [], fires, terrain: { nodes: [] },
+    tick: 9, players: [], animals: [], bushes: [], fires, blocks: [], terrain: { nodes: [] },
   });
   const snapBack = decodeSnapshot(snap);
   check(snapBack !== null, 'en een snapshot met 300 vuren wordt gelezen');
@@ -622,4 +623,5 @@ function run(sim: TerrainSim, steps: number, buttons = 0): number {
 
 console.log(failed === 0 ? 'alle nat-en-vuur-controles ok' : `${failed} controle(s) gefaald`);
 process.exit(failed === 0 ? 0 : 1);
+
 

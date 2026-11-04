@@ -14,7 +14,7 @@ import type { Sim } from '../contracts/sim.ts';
 import { decodeState } from '../game/state.ts';
 
 /** Bumped whenever the meaning of a serialized Sim changes. */
-export const SAVE_VERSION = 6;
+export const SAVE_VERSION = 7;
 
 /**
  * Upgrades for saves written by older builds. The shape of each entry is
@@ -39,6 +39,9 @@ export const SAVE_VERSION = 6;
  *
  * v5 -> v6 (#38): a player gained a carried tool. A v5 player reads as
  * empty-handed, which is what he was.
+ *
+ * v6 -> v7 (#39): the world gained placed blocks. A v6 world reads as "nothing
+ * built", which is what it was.
  */
 export const SAVE_MIGRATIONS: Record<number, Migration> = {
   1: (data) => data,
@@ -46,6 +49,7 @@ export const SAVE_MIGRATIONS: Record<number, Migration> = {
   3: (data) => data,
   4: (data) => data,
   5: (data) => data,
+  6: (data) => data,
 };
 
 /** base64 for a byte array, in chunks (String.fromCharCode(...bytes) overflows the argument limit). */
@@ -129,4 +133,5 @@ export function browserStorage(): Storage {
     };
   }
 }
+
 

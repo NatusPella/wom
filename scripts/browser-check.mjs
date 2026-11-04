@@ -243,6 +243,39 @@ async function makeAutumnSave() {
 }
 
 /**
+ * A save with the player on a dry cell, looking at another dry cell one block
+ * ahead, with exactly one wood in hand (#39). One wood means at most one block,
+ * so a held key cannot turn "place a block" into "place two".
+ */
+async function makeBuilderSave() {
+  const { TerrainSim } = await import('../game/sim.ts');
+  const { WATER_LEVEL } = await import('../game/terrain-data.ts');
+  const { SAVE_VERSION } = await import('../web/save-game.ts');
+  const sim = new TerrainSim({ seed: 4242 });
+  sim.ensurePlayer(0);
+  const player = sim.playerAt(0);
+  // yaw 0 kijkt naar -z, dus de doelcel ligt 1,5 m vooruit.
+  for (let z = 4; z < 90; z++) {
+    let found = false;
+    for (let x = 4; x < 90; x++) {
+      const here = sim.heightAt(x + 0.5, z + 0.5);
+      const ahead = sim.heightAt(x + 0.5, z + 0.5 - 1.5);
+      if (here > WATER_LEVEL + 0.5 && ahead > WATER_LEVEL + 0.5) {
+        player.x = Math.round((x + 0.5) * 100);
+        player.z = Math.round((z + 0.5) * 100);
+        found = true;
+        break;
+      }
+    }
+    if (found) break;
+  }
+  player.yaw = 0;
+  player.wood = 1;
+  const bytes = sim.serialize();
+  return { version: SAVE_VERSION, data: Buffer.from(bytes).toString('base64') };
+}
+
+/**
  * A save with the player standing on a bare bush and four wood in hand.
  *
  * Walking a real player onto a real bush would test the camera, not the axe; the
@@ -601,13 +634,17 @@ async function main() {
     await solo.send('Page.navigate', { url: BASE + '?mode=solo&touch' });
     await solo.waitFor("!!window.__womStats && window.__womStats().mode === 'solo'", 25000, 'de touchpagina');
     const touchButtons = await solo.eval("document.querySelectorAll('.touch-btn').length");
-    check(touchButtons === 6, `?touch toont zes knoppen (${touchButtons})`);
+    check(touchButtons === 8, `?touch toont acht knoppen (${touchButtons})`);
     // #28: the fire button must be reachable on a phone too, not only on Q.
     check((await solo.eval("!!document.querySelector('.touch-fire')")) === true,
       'de knop Vuur staat er ook');
     // #38: en de bijl, want craften is een gewone handeling.
     check((await solo.eval("!!document.querySelector('.touch-craft')")) === true,
       'en de knop Bijl');
+    // #39: bouwen en breken horen er ook bij.
+    check((await solo.eval("!!document.querySelector('.touch-place')")) === true
+      && (await solo.eval("!!document.querySelector('.touch-break')")) === true,
+    'en de knoppen Bouw en Breek');
     const touchTarget = await solo.eval("(() => { const r = document.querySelector('.touch-jump').getBoundingClientRect(); return Math.min(r.width, r.height); })()");
     check(touchTarget >= 44, `de touchknoppen zijn groot genoeg voor een duim (${touchTarget}px)`);
 
@@ -896,6 +933,33 @@ async function main() {
     }
     check(gainAxe >= 3 && gainAxe % 3 === 0,
       `met de bijl levert elke stap drie hout (${gainAxe})`);
+    await solo.eval("localStorage.removeItem('wom-save-v1'); true");
+
+    // ---- bouwen: een blok plaatsen en breken (#39) -----------------------
+    // De speler staat met één hout op een droge cel en kijkt naar een droge cel.
+    // Zet hij een blok, dan moet het in de sim staan én getekend worden; X haalt
+    // het weer weg. Eén hout, dus een ingedrukte toets kan er geen twee maken.
+    const builderSave = await makeBuilderSave();
+    await solo.eval(`localStorage.setItem('wom-save-v1', ${JSON.stringify(JSON.stringify(builderSave))})`);
+    await solo.send('Page.navigate', { url: BASE });
+    await solo.waitFor("window.__womMode === 'menu'", 15000, 'het menu met de bouwwereld');
+    await solo.eval("document.getElementById('start-solo').click()");
+    await solo.waitFor('!!window.__womStats && window.__womStats().frames > 10', 30000, 'de bouwwereld die laadt');
+    const beforeBuild = await solo.eval('window.__womStats()');
+    check(beforeBuild.blocks === 0 && beforeBuild.drawnBlocks === 0,
+      `nog niets gebouwd (${beforeBuild.blocks}/${beforeBuild.drawnBlocks})`);
+    await press(solo, 'z', 'KeyZ', 90);
+    await sleep(250);
+    const built = await solo.eval('window.__womStats()');
+    check(built.blocks === 1 && built.drawnBlocks === 1,
+      `Z plaatst een blok dat getekend wordt (${built.blocks}/${built.drawnBlocks})`);
+    check(built.player.wood === beforeBuild.player.wood - 1,
+      `en het kost één hout (${beforeBuild.player.wood} -> ${built.player.wood})`);
+    await press(solo, 'x', 'KeyX', 88);
+    await sleep(250);
+    const broken = await solo.eval('window.__womStats()');
+    check(broken.blocks === 0 && broken.drawnBlocks === 0,
+      `X breekt het blok weer (${broken.blocks})`);
     await solo.eval("localStorage.removeItem('wom-save-v1'); true");
 
     await solo.send('Page.navigate', { url: BASE + '?mode=solo&weer=sneeuw' });

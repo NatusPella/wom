@@ -16,7 +16,7 @@ import type {
   V3,
   WorldProvider,
 } from '../contracts/world-provider.ts';
-import type { AnimalState, BushState, FireState, PlayerState } from './state.ts';
+import type { AnimalState, BlockState, BushState, FireState, PlayerState } from './state.ts';
 import { PlantKind } from './state.ts';
 import { LatestWins, type TerrainMesher } from './terrain-mesh.ts';
 import { SPECIES } from './nature.ts';
@@ -42,6 +42,8 @@ const PLAYER_BASE_ID = 1000;
  * still keeps the groups apart.
  */
 const FIRE_BASE_ID = 2000;
+/** #39: blokken staan boven de vuren in de id-ruimte. */
+const BLOCK_BASE_ID = 3000;
 
 /** A capsule-ish body: a box is enough for the low-poly look and cheap. */
 function buildBox(width: number, height: number, depth: number, colour: [number, number, number]): GeometryData {
@@ -149,6 +151,8 @@ const MUSHROOM_BARE_COLOR: [number, number, number] = [0.52, 0.48, 0.40];
 const PLAYER_COLOR: [number, number, number] = [0.24, 0.36, 0.58];
 /** #28: what a fire looks like. Colour only - the shape is the same box. */
 const FIRE_COLOR: [number, number, number] = [0.95, 0.55, 0.16];
+/** #39: gezaagd hout, warmer dan de struik maar donkerder dan zand. */
+const BLOCK_COLOR: [number, number, number] = [0.56, 0.42, 0.26];
 /** #27: soaked clothes read as darker and colder than a dry jacket. */
 const PLAYER_WET_COLOR: [number, number, number] = [0.16, 0.24, 0.39];
 
@@ -227,6 +231,7 @@ export class GameWorld implements WorldProvider {
   private mushroomBareGeometry: GeometryData;
   private playerGeometry: GeometryData;
   private fireGeometry: GeometryData;
+  private blockGeometry: GeometryData;
 
   constructor(sim: TerrainSim, options: GameWorldOptions = {}) {
     this.sim = sim;
@@ -252,6 +257,8 @@ export class GameWorld implements WorldProvider {
     this.playerGeometry = buildBox(0.6, 1.8, 0.6, [1, 1, 1]);
     // A low, wide pyramid of sticks: clearly not a player, clearly a fire.
     this.fireGeometry = buildBox(0.8, 0.5, 0.8, [1, 1, 1]);
+    // #39: één kubus van 1 m, precies op het terrein-raster.
+    this.blockGeometry = buildBox(1, 1, 1, [1, 1, 1]);
 
     this.rebuild();
   }
@@ -400,6 +407,8 @@ export class GameWorld implements WorldProvider {
     // interpolation target, and a guest must see exactly the fire the host lit
     // (#28). No blending, so a fire never appears a frame late.
     for (const fire of this.sim.fireStates) items.push(this.fireRenderable(fire));
+    // #39: blokken zijn wereldstaat, dus host en gast tekenen dezelfde.
+    for (const block of this.sim.blockStates) items.push(this.blockRenderable(block));
     this.items = items;
   }
 
@@ -431,6 +440,20 @@ export class GameWorld implements WorldProvider {
       materialKey: mushroom
         ? (bare ? 'mushroom-bare' : 'mushroom')
         : (bare ? 'bush-bare' : 'bush'),
+      matrix: transformAt(x, y, z, 0),
+    };
+  }
+
+  /** #39: een blok staat op zijn cel, op de stapel boven de grond. */
+  private blockRenderable(block: BlockState): Renderable {
+    const x = block.bx + 0.5;
+    const z = block.bz + 0.5;
+    const y = this.sim.heightAt(x, z) + block.by;
+    return {
+      id: BLOCK_BASE_ID + block.id,
+      lod: 0,
+      geometry: this.blockGeometry,
+      materialKey: 'block',
       matrix: transformAt(x, y, z, 0),
     };
   }
@@ -472,6 +495,7 @@ export class GameWorld implements WorldProvider {
       player: PLAYER_COLOR,
       'player-dead': [0.35, 0.20, 0.20],
       fire: FIRE_COLOR,
+      block: BLOCK_COLOR,
     };
     // Animal colours come from the same species list the renderable indexes, so a
     // new species cannot ship without a colour (#35).
@@ -489,3 +513,4 @@ export class GameWorld implements WorldProvider {
 
 export const WORLD_GRID = { samples: TERRAIN_SAMPLES, size: WORLD_SIZE };
 export const BERRY_COLOR = BUSH_BERRY_COLOR;
+

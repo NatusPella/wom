@@ -317,6 +317,27 @@ ADR 0010. Kort: één lijst is één telling, één delta en één plek in de sa
 een paddenstoel die aan een struik groeit en in de zomer bestaat, leert de speler
 een verkeerde regel.
 
+### Bouwen: blokken (#39)
+
+Een blok is wereldstaat (`WorldState.blocks` en `Snapshot.blocks`) en staat op
+het bestaande terrein-raster: celindex `bx`/`bz` (0..95) en een niveau `by` boven
+de grond. `STATE_VERSION`/`SAVE_VERSION` 7 met een migratie, `PROTO_VERSION` 7
+(ADR 0009); een v6-save leest als "niets gebouwd".
+
+- Plaatsen: `Z` kost één hout en zet een blok in de cel 1,5 m voor de speler, op
+  de stapel daar (max 8). Breken: `X` haalt de bovenste weg, zonder teruggave.
+- `Input.PLACE` (1024) en `Input.BREAK` (2048) zijn de elfde en twaalfde bit, in
+  dezelfde staartbyte als `FIRE` en `CRAFT`: het inputframe is nog steeds zes
+  bytes.
+- `game/build.ts` is de ene regel (cel-rekenkunde, kosten, stapellimiet); sim en
+  HUD lezen hem. De HUD zet de bouw-hint naast de vuurhint, want het is dezelfde
+  besteding van hetzelfde hout.
+- De stapel is grond: `groundHeightAt` is de terreinhoogte plus de blokken in de
+  cel, dus de speler staat op zijn bouwwerk en zakt er niet doorheen. Zijwaartse
+  botsing is bewust niet gedaan (ADR 0012); traplopen is "de grond is hoger".
+- Tekenen: één kubus van 1 m per blok, met dezelfde id-groep als de andere
+  wereldobjecten; de gast ziet ze via de delta.
+
 ### Terrein-look (#37)
 
 Het terrein had al een palet per hoogte (gras, strand, zeebodem, aarde op
@@ -460,9 +481,9 @@ Drie fouten die hier duur waren, staan in de commits en in PR #21 (gemerged als 
 
 ## Checks voor je begint
 
-`npm run check` + `npm run test` moeten groen zijn (51 testbestanden), en
+`npm run check` + `npm run test` moeten groen zijn (52 testbestanden), en
 `node scripts/browser-check.mjs` hoort te eindigen met "ALLE BROWSERCONTROLES OK"
-(191 controles; het script print het aantal zelf, dus de docs kunnen niet
+(196 controles; het script print het aantal zelf, dus de docs kunnen niet
 stilletjes achterlopen). Het script zoekt `chromium` op de `PATH`; staat die er
 niet, zet dan `CHROME` naar je browser, bijvoorbeeld
 `CHROME="C:\Program Files\Google\Chrome\Application\chrome.exe"` op Windows.
@@ -473,6 +494,8 @@ lijkt maar het niet is. Hetzelfde geldt voor een machine die krap bij geheugen
 zit: dan start Chromium wel, maar vallen de audio- en springcontroles om. Kijk
 eerst naar `free -m` en `ps aux | grep chrom` voor je code gaat zoeken. De controle gebruikt bewust `127.0.0.1` en niet
 `localhost` (zie `scripts/browser-check.mjs`).
+
+
 
 
 
