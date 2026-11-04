@@ -28,15 +28,20 @@ const RAY_STEP = 0.25;
 const BISECT_STEPS = 14;
 
 /** Width of the beach band above the waterline. */
-const BEACH_BAND = 0.9;
+const BEACH_BAND = 1.2;
 
 // A small, warm Tycoon palette (linear-ish RGB, 0 .. 1).
-const GRASS_LOW: readonly [number, number, number] = [0.27, 0.52, 0.24];
-const GRASS_HIGH: readonly [number, number, number] = [0.45, 0.68, 0.30];
-const SAND: readonly [number, number, number] = [0.87, 0.80, 0.58];
-const SEABED: readonly [number, number, number] = [0.62, 0.55, 0.37];
-const DIRT: readonly [number, number, number] = [0.45, 0.34, 0.21];
-const ROCK: readonly [number, number, number] = [0.53, 0.53, 0.56];
+const GRASS_LOW: readonly [number, number, number] = [0.24, 0.47, 0.22];
+const GRASS_HIGH: readonly [number, number, number] = [0.42, 0.62, 0.29];
+const SAND: readonly [number, number, number] = [0.88, 0.81, 0.60];
+const SEABED: readonly [number, number, number] = [0.58, 0.52, 0.36];
+const DIRT: readonly [number, number, number] = [0.44, 0.33, 0.20];
+const ROCK: readonly [number, number, number] = [0.50, 0.50, 0.53];
+
+/** How far the sun-bleached patches shift the brightness of large lawns. */
+const PATCH_AMOUNT = 0.08;
+/** How many samples one patch spans: bigger than a cell, smaller than a field. */
+const PATCH_CELLS = 6;
 
 /** Game-owned handle returned as a raycast target. */
 export interface TerrainTarget {
@@ -128,19 +133,22 @@ export function gradientNormal(
 }
 
 /**
- * Paint one ground vertex in the Tycoon palette: green grass that lightens with
- * altitude, sand near (and under) the waterline, dirt on steep slopes and grey
- * rock on the high peaks. `height` and `normal` come from the same sample.
+ * The colour of one ground vertex in the Tycoon palette: green grass that
+ * lightens with altitude, sand near (and under) the waterline, dirt on steep
+ * slopes and grey rock on the high peaks (#37).
+ *
+ * Exported and pure because it is the look, not the sim: a test can pin the
+ * bands without building a mesh, and the renderer and the worker mesh share it.
+ * `ix`/`iz` only feed the deterministic patch and grain, so the same seed always
+ * paints the same island.
  */
-function paintVertex(
-  out: Float32Array,
-  offset: number,
+export function groundColour(
   ix: number,
   iz: number,
   height: number,
   ny: number,
   seed: number,
-): void {
+): [number, number, number] {
   const altitude = clamp01(height / MAX_HEIGHT);
 
   // Base grass, slightly lighter on higher ground.
@@ -160,23 +168,39 @@ function paintVertex(
   b = lerp(b, sandB, beach);
 
   // Steep slopes lose their grass and show dirt.
-  const slope = 1 - smoothstep(clamp01((ny - 0.6) / 0.28));
+  const slope = 1 - smoothstep(clamp01((ny - 0.62) / 0.3));
   r = lerp(r, DIRT[0], slope * 0.85);
   g = lerp(g, DIRT[1], slope * 0.85);
   b = lerp(b, DIRT[2], slope * 0.85);
 
   // The highest tops are bare rock.
-  const rock = smoothstep(clamp01((height - 5.4) / 1.9));
+  const rock = smoothstep(clamp01((height - 5.6) / 1.6));
   r = lerp(r, ROCK[0], rock);
   g = lerp(g, ROCK[1], rock);
   b = lerp(b, ROCK[2], rock);
 
-  // A tiny deterministic grain keeps large flat areas from looking flat-shaded.
-  const grain = (hash2(ix, iz, seed + 991) - 0.5) * 0.05;
+  // Two scales of variation keep the large flats from reading as one colour: a
+  // sun-bleached patch every few cells, plus a fine deterministic grain.
+  const patch = (hash2(Math.floor(ix / PATCH_CELLS), Math.floor(iz / PATCH_CELLS), seed + 331) - 0.5) * PATCH_AMOUNT;
+  const grain = (hash2(ix, iz, seed + 991) - 0.5) * 0.03;
 
-  out[offset] = clamp01(r + grain);
-  out[offset + 1] = clamp01(g + grain);
-  out[offset + 2] = clamp01(b + grain);
+  return [clamp01(r + patch + grain), clamp01(g + patch + grain), clamp01(b + patch + grain)];
+}
+
+/** Paint one ground vertex from `groundColour`, in place. */
+function paintVertex(
+  out: Float32Array,
+  offset: number,
+  ix: number,
+  iz: number,
+  height: number,
+  ny: number,
+  seed: number,
+): void {
+  const [r, g, b] = groundColour(ix, iz, height, ny, seed);
+  out[offset] = r;
+  out[offset + 1] = g;
+  out[offset + 2] = b;
 }
 
 /**
