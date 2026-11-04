@@ -12,7 +12,7 @@
 import { Reader, Writer } from './codec.ts';
 import type { TerrainDelta, TerrainNode } from './terrain-delta.ts';
 
-export const STATE_VERSION = 4;
+export const STATE_VERSION = 5;
 /**
  * Older formats stay readable. A save is a player's world; adding a field must
  * never make it vanish from the menu.
@@ -21,6 +21,8 @@ export const STATE_VERSION = 4;
  *  - v2 had no wet clothes and no fires (#27, #28).
  *  - v3 gave a fire a one-byte count and a one-byte id, so a world with 256
  *    live fires silently lost them all. v4 gives both two bytes (#29).
+ *  - v4 had only berry bushes; v5 gives a plant a kind, so autumn can grow
+ *    mushrooms (#36).
  *
  * The reader is therefore "present since vN" per field, not one branch per
  * version: a fourth field later only touches its own line.
@@ -85,8 +87,25 @@ export interface AnimalState {
   actionMs: number;
 }
 
+/**
+ * What kind of plant stands here (#36). A wire value: 0 has to stay a berry bush
+ * forever, because an older save's plants were all bushes.
+ */
+export const PlantKind = {
+  BUSH: 0,
+  MUSHROOM: 1,
+} as const;
+export type PlantKind = (typeof PlantKind)[keyof typeof PlantKind];
+
+/**
+ * A plant in the world. It is called "bush" throughout the codebase because that
+ * is what it was before #36 added mushrooms; the `kind` decides what it grows and
+ * what it looks like.
+ */
 export interface BushState {
   id: number;
+  /** `PlantKind`: a berry bush or a mushroom (#36). */
+  kind: number;
   x: number;
   z: number;
   berries: number;
@@ -167,7 +186,7 @@ export function decodeSnapshot(bytes: Uint8Array): Snapshot | null {
 
     const bushes: BushState[] = [];
     const bushCount = r.u8();
-    for (let i = 0; i < bushCount; i++) bushes.push(readBush(r));
+    for (let i = 0; i < bushCount; i++) bushes.push(readBush(r, version));
 
     const fires: FireState[] = [];
     if (version >= 3) {
@@ -246,7 +265,7 @@ export function decodeState(bytes: Uint8Array): { state: WorldState; heights: Ui
 
     const bushes: BushState[] = [];
     const bushCount = r.u8();
-    for (let i = 0; i < bushCount; i++) bushes.push(readBush(r));
+    for (let i = 0; i < bushCount; i++) bushes.push(readBush(r, version));
 
     const fires: FireState[] = [];
     if (version >= 3) {
@@ -348,10 +367,19 @@ function writeBush(w: Writer, b: BushState): void {
   w.i16(b.z);
   w.u8(b.berries);
   w.u16(clampInt(b.regrowMs, 0, 0xffff));
+  // Since v5 (#36); appended at the end so a v4 reader is not shifted.
+  w.u8(b.kind & 0xff);
 }
 
-function readBush(r: Reader): BushState {
-  return { id: r.u8(), x: r.i16(), z: r.i16(), berries: r.u8(), regrowMs: r.u16() };
+function readBush(r: Reader, version: number): BushState {
+  const id = r.u8();
+  const x = r.i16();
+  const z = r.i16();
+  const berries = r.u8();
+  const regrowMs = r.u16();
+  // Before v5 every plant was a berry bush, which is the truth for that world.
+  const kind = version >= 5 ? r.u8() : PlantKind.BUSH;
+  return { id, kind, x, z, berries, regrowMs };
 }
 
 /**
@@ -409,3 +437,4 @@ function clampInt(value: number, min: number, max: number): number {
   if (v > max) return max;
   return v;
 }
+

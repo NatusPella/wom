@@ -89,6 +89,8 @@ presentatie, het weer en de kou blijven hetzelfde.
   `.specs-fire/standards/adr/0008-vuurlicht-in-de-renderlaag.md`.
 - **Besluit over de wire-versie en een weigering met reden**:
   `.specs-fire/standards/adr/0009-wire-versie-dekt-de-stateversie.md`.
+- **Besluit over planten als wereldstaat met een soort**:
+  `.specs-fire/standards/adr/0010-planten-als-wereldstaat.md`.
 - **De game**: `epics/04-de-game.md` (survival + utility-AI-natuur).
 - **Inhoud**: `epics/05-inhoud.md` (vuur, levende wereld en bouwen).
 - **Uitvoerbare contracten**: `contracts/` (TypeScript; `npm run check` = `tsc --noEmit`).

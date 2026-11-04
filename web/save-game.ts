@@ -14,7 +14,7 @@ import type { Sim } from '../contracts/sim.ts';
 import { decodeState } from '../game/state.ts';
 
 /** Bumped whenever the meaning of a serialized Sim changes. */
-export const SAVE_VERSION = 4;
+export const SAVE_VERSION = 5;
 
 /**
  * Upgrades for saves written by older builds. The shape of each entry is
@@ -33,11 +33,15 @@ export const SAVE_VERSION = 4;
  * v3 -> v4 (#29): the fire count and the fire id became two bytes each, because
  * 256 live fires made a one-byte count wrap and the save came back wrong. The
  * reader still knows v3, so nothing is rewritten here either.
+ *
+ * v4 -> v5 (#36): plants gained a kind, so autumn can grow mushrooms. A v4 plant
+ * reads as a berry bush, which is what it was.
  */
 export const SAVE_MIGRATIONS: Record<number, Migration> = {
   1: (data) => data,
   2: (data) => data,
   3: (data) => data,
+  4: (data) => data,
 };
 
 /** base64 for a byte array, in chunks (String.fromCharCode(...bytes) overflows the argument limit). */

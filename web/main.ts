@@ -42,6 +42,8 @@ import { COLD_LIGHT, Season, WeatherKind, describeWeather, needExplanation, prec
 import { describeSupply } from './nav.ts';
 import { FIXED_DT, Input, TerrainSim, encodeInput } from '../game/sim.ts';
 import type { PlayerState } from '../game/state.ts';
+import { PlantKind } from '../game/state.ts';
+import { plantCapacity } from '../game/plants.ts';
 import { HostSession, GuestSession } from '../net/session.ts';
 import { hostRoom, joinRoom } from './transport-channel.ts';
 import { kickedNotice, kickNotice, participantRows, participantsSummary } from './participants.ts';
@@ -450,6 +452,24 @@ async function start(): Promise<void> {
       // Which species are in the world (#35). The list, not a count, so a check
       // can prove the two new ones are actually there.
       animalSpecies: sim.animalStates.map((a) => a.species),
+      // Planten (#36): soort en eetbaarheid uit dezelfde seizoensregel als het
+      // eten, plus wat er getekend is. Zo bewijst een check dat paddenstoelen
+      // alleen in de herfst bestaan.
+      plants: (() => {
+        const weather = sim.weather;
+        let mushrooms = 0;
+        let edibleMushrooms = 0;
+        for (const plant of sim.bushStates) {
+          if (plant.kind !== PlantKind.MUSHROOM) continue;
+          mushrooms++;
+          if (plant.berries > 0 && plantCapacity(plant.kind, weather) > 0) edibleMushrooms++;
+        }
+        return {
+          mushrooms,
+          edibleMushrooms,
+          drawnMushrooms: world.renderables().filter((r) => r.materialKey === 'mushroom').length,
+        };
+      })(),
       // Proof that the fire reached the drawing and not only the sim (#28).
       drawnFires: world.renderables().filter((r) => r.materialKey === 'fire').length,
       status: player ? sim.statusLine(player.slot) : '',

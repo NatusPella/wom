@@ -223,6 +223,25 @@ async function makeWoodSave() {
   return { version: SAVE_VERSION, data: Buffer.from(bytes).toString('base64') };
 }
 
+/**
+ * A save of an autumn world, with the mushrooms already grown.
+ *
+ * Waiting for autumn in the browser would take eight minutes of ticks, so the
+ * world is stepped headless until the season turns and then a few seconds more
+ * so the mushrooms have something on them (#36). That is the only way to see the
+ * seasonal rule through the real page without cheating inside the sim.
+ */
+async function makeAutumnSave() {
+  const { TerrainSim, FIXED_DT } = await import('../game/sim.ts');
+  const { Season } = await import('../game/weather.ts');
+  const { SAVE_VERSION } = await import('../web/save-game.ts');
+  const sim = new TerrainSim({ seed: 4242 });
+  while (sim.weather.season !== Season.AUTUMN) sim.step(FIXED_DT);
+  for (let i = 0; i < 200; i++) sim.step(FIXED_DT);
+  const bytes = sim.serialize();
+  return { version: SAVE_VERSION, data: Buffer.from(bytes).toString('base64') };
+}
+
 async function main() {
   const chrome = spawn(CHROME, [
     '--headless=new',
@@ -790,6 +809,28 @@ async function main() {
     const putOut = await solo.waitFor('window.__womStats().fires.length === 0', 5000, 'een gedoofd vuur');
     check(putOut, 'USE dooft het vuur');
 
+    await solo.eval("localStorage.removeItem('wom-save-v1'); true");
+
+    // ---- seizoensplanten (#36) -------------------------------------------
+    // Paddenstoelen zijn wereldstaat (soort per plant), maar of ze bestaan en
+    // eetbaar zijn hangt van het seizoen af. Op deze lente-pagina staan ze in de
+    // staat en worden ze niet getekend; in de herfst wel.
+    const springPlants = await solo.eval('window.__womStats().plants');
+    check(springPlants.mushrooms > 0,
+      `de wereld kent paddenstoelen in de staat (${springPlants.mushrooms})`);
+    check(springPlants.drawnMushrooms === 0, 'maar in de lente worden ze niet getekend');
+    check(springPlants.edibleMushrooms === 0, 'en ze zijn niet eetbaar');
+
+    const autumnSave = await makeAutumnSave();
+    await solo.eval(`localStorage.setItem('wom-save-v1', ${JSON.stringify(JSON.stringify(autumnSave))})`);
+    await solo.send('Page.navigate', { url: BASE });
+    await solo.waitFor("window.__womMode === 'menu'", 15000, 'het menu met de herfstwereld');
+    await solo.eval("document.getElementById('start-solo').click()");
+    await solo.waitFor('!!window.__womStats && window.__womStats().frames > 10', 30000, 'de herfstwereld die laadt');
+    const autumnPlants = await solo.eval('window.__womStats().plants');
+    check(autumnPlants.edibleMushrooms > 0,
+      `in de herfst zijn paddenstoelen eetbaar (${autumnPlants.edibleMushrooms})`);
+    check(autumnPlants.drawnMushrooms > 0, 'en worden ze getekend');
     await solo.eval("localStorage.removeItem('wom-save-v1'); true");
 
     await solo.send('Page.navigate', { url: BASE + '?mode=solo&weer=sneeuw' });

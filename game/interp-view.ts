@@ -41,6 +41,8 @@ export interface ViewAnimal {
 
 export interface ViewBush {
   id: number;
+  /** PlantKind: a berry bush or a mushroom (#36). */
+  kind: number;
   x: number;
   z: number;
   berries: number;
@@ -118,6 +120,7 @@ function buildFrame(a: Snapshot, b: Snapshot, t: number): ViewFrame {
   // A berry count is not a position: no blending, just the newest truth.
   const bushes: ViewBush[] = b.bushes.map((bush) => ({
     id: bush.id,
+    kind: bush.kind,
     x: bush.x,
     z: bush.z,
     berries: bush.berries,

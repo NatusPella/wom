@@ -17,10 +17,11 @@ import type {
   WorldProvider,
 } from '../contracts/world-provider.ts';
 import type { AnimalState, BushState, FireState, PlayerState } from './state.ts';
+import { PlantKind } from './state.ts';
 import { LatestWins, type TerrainMesher } from './terrain-mesh.ts';
 import { SPECIES } from './nature.ts';
 import type { TerrainSim } from './sim.ts';
-import { WET_MAX } from './weather.ts';
+import { Season, WET_MAX } from './weather.ts';
 import { InterpolatedView, type ViewAnimal, type ViewBush, type ViewPlayer } from './interp-view.ts';
 import {
   TERRAIN_SAMPLES,
@@ -142,6 +143,9 @@ const ANIMAL_LOOKS: Record<string, { colour: [number, number, number]; size: [nu
 const ANIMAL_DEFAULT_LOOK = { colour: [0.6, 0.5, 0.4] as [number, number, number], size: [0.9, 0.9, 1.5] as [number, number, number] };
 const BUSH_COLOR: [number, number, number] = [0.20, 0.42, 0.24];
 const BUSH_BERRY_COLOR: [number, number, number] = [0.55, 0.13, 0.20];
+/** #36: a mushroom reads as a warm cap on a pale stem, not as a green bush. */
+const MUSHROOM_COLOR: [number, number, number] = [0.66, 0.35, 0.22];
+const MUSHROOM_BARE_COLOR: [number, number, number] = [0.52, 0.48, 0.40];
 const PLAYER_COLOR: [number, number, number] = [0.24, 0.36, 0.58];
 /** #28: what a fire looks like. Colour only - the shape is the same box. */
 const FIRE_COLOR: [number, number, number] = [0.95, 0.55, 0.16];
@@ -218,6 +222,9 @@ export class GameWorld implements WorldProvider {
   private animalGeometries: GeometryData[];
   private bushGeometry: GeometryData;
   private bushBareGeometry: GeometryData;
+  /** #36: an edible mushroom and the stump that is left after picking. */
+  private mushroomGeometry: GeometryData;
+  private mushroomBareGeometry: GeometryData;
   private playerGeometry: GeometryData;
   private fireGeometry: GeometryData;
 
@@ -239,6 +246,9 @@ export class GameWorld implements WorldProvider {
     });
     this.bushGeometry = buildBox(1.1, 1.0, 1.1, [1, 1, 1]);
     this.bushBareGeometry = buildBox(0.7, 0.6, 0.7, [0.28, 0.30, 0.22]);
+    // #36: a small dome on a short stem reads as a mushroom next to a bush.
+    this.mushroomGeometry = buildBox(0.55, 0.45, 0.55, [1, 1, 1]);
+    this.mushroomBareGeometry = buildBox(0.22, 0.16, 0.22, [1, 1, 1]);
     this.playerGeometry = buildBox(0.6, 1.8, 0.6, [1, 1, 1]);
     // A low, wide pyramid of sticks: clearly not a player, clearly a fire.
     this.fireGeometry = buildBox(0.8, 0.5, 0.8, [1, 1, 1]);
@@ -360,16 +370,26 @@ export class GameWorld implements WorldProvider {
 
     // A guest draws the blended frame; a host (or solo player) draws the sim's
     // own state, which is already exact.
+    // #36: mushrooms only exist in autumn, so the rest of the year they are not
+    // drawn at all. The season comes from `(seed, tick)`, so a guest hides the
+    // same ones without anything travelling the wire.
+    const mushroomsOut = this.sim.weather.season !== Season.AUTUMN;
     const blended = this.view?.sample(this.clock);
     if (blended) {
-      for (const bush of blended.bushes) items.push(this.bushRenderable(bush));
+      for (const bush of blended.bushes) {
+        if (mushroomsOut && bush.kind === PlantKind.MUSHROOM) continue;
+        items.push(this.bushRenderable(bush));
+      }
       for (const animal of blended.animals) items.push(this.animalRenderable(animal));
       for (const player of blended.players) {
         if (player.slot === this.localSlot) continue;
         items.push(this.playerRenderable(player));
       }
     } else {
-      for (const bush of this.sim.bushStates) items.push(this.bushRenderable(bush));
+      for (const bush of this.sim.bushStates) {
+        if (mushroomsOut && bush.kind === PlantKind.MUSHROOM) continue;
+        items.push(this.bushRenderable(bush));
+      }
       for (const animal of this.sim.animalStates) items.push(this.animalRenderable(animal));
       for (const player of this.sim.playerList()) {
         if (player.slot === this.localSlot) continue;
@@ -401,11 +421,16 @@ export class GameWorld implements WorldProvider {
     const z = bush.z / 100;
     const y = this.sim.heightAt(x, z);
     const bare = bush.berries <= 0;
+    const mushroom = bush.kind === PlantKind.MUSHROOM;
     return {
       id: BUSH_BASE_ID + bush.id,
       lod: 0,
-      geometry: bare ? this.bushBareGeometry : this.bushGeometry,
-      materialKey: bare ? 'bush-bare' : 'bush',
+      geometry: mushroom
+        ? (bare ? this.mushroomBareGeometry : this.mushroomGeometry)
+        : (bare ? this.bushBareGeometry : this.bushGeometry),
+      materialKey: mushroom
+        ? (bare ? 'mushroom-bare' : 'mushroom')
+        : (bare ? 'bush-bare' : 'bush'),
       matrix: transformAt(x, y, z, 0),
     };
   }
@@ -442,6 +467,8 @@ export class GameWorld implements WorldProvider {
     const palette: Record<string, [number, number, number]> = {
       bush: BUSH_COLOR,
       'bush-bare': [0.30, 0.26, 0.18],
+      mushroom: MUSHROOM_COLOR,
+      'mushroom-bare': MUSHROOM_BARE_COLOR,
       player: PLAYER_COLOR,
       'player-dead': [0.35, 0.20, 0.20],
       fire: FIRE_COLOR,
