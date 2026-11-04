@@ -76,6 +76,10 @@ presentatie, het weer en de kou blijven hetzelfde.
   `.specs-fire/standards/adr/0001-de-naad-runtime-vs-wereld.md`.
 - **Besluit over delta-snapshots**: `.specs-fire/standards/adr/0002-snapshots-als-delta.md`.
 - **Besluit over `ensurePlayer`**: `.specs-fire/standards/adr/0004-ensure-player-in-de-naad.md`.
+- **Besluit over weer-effecten in de renderlaag**:
+  `.specs-fire/standards/adr/0005-weer-effecten-in-de-renderlaag.md`.
+- **Besluit over gladheid als snelheid in de sim**:
+  `.specs-fire/standards/adr/0006-gladheid-is-snelheid-in-de-sim.md`.
 - **De game**: `epics/04-de-game.md` (survival + utility-AI-natuur).
 - **Uitvoerbare contracten**: `contracts/` (TypeScript; `npm run check` = `tsc --noEmit`).
 - **Epics**: `epics/` — één GitHub-issue-body per epic.

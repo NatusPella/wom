@@ -3,6 +3,7 @@ import { createLink } from './memtransport.ts';
 import {
   Reliable, seqNewer, seqDiff, encode, decode, MsgType,
   makeHello, readHello, makeWelcome, readWelcome, PROTO_VERSION,
+  makeBye, readBye, ByeReason,
 } from './protocol.ts';
 
 let failures = 0;
@@ -94,6 +95,27 @@ check(seqDiff(65535, 0) === -1, 'seqDiff(65535,0) = -1');
   link.advance(1);
 
   check(welcomed, 'handshake: HELLO beantwoord met WELCOME');
+}
+
+// 5. BYE met een reden: één byte, en oud gedrag blijft heel
+{
+  const kicked = decode(makeBye(ByeReason.KICKED));
+  check(kicked !== null && readBye(kicked) === ByeReason.KICKED, 'een kick leest als kick');
+  const version = decode(makeBye(ByeReason.VERSION));
+  check(version !== null && readBye(version) === ByeReason.VERSION, 'een versieweigering leest als versie');
+  const full = decode(makeBye(ByeReason.FULL));
+  check(full !== null && readBye(full) === ByeReason.FULL, 'een volle kamer leest als vol');
+
+  // Wat een oudere host stuurde: een BYE zonder payload. Dat is een kick.
+  const bare = decode(encode(MsgType.BYE, 0, 0));
+  check(bare !== null && readBye(bare) === ByeReason.KICKED, 'een BYE zonder payload betekent kicked');
+
+  // Een onbekende reden valt terug op kicked, niet op "geen antwoord".
+  const weird = decode(encode(MsgType.BYE, 0, 0, new Uint8Array([99])));
+  check(weird !== null && readBye(weird) === ByeReason.KICKED, 'een onbekende reden telt als kicked');
+
+  const other = decode(encode(MsgType.PING, 0, 0));
+  check(other !== null && readBye(other) === null, 'readBye op een ander frame geeft null');
 }
 
 console.log(failures === 0 ? 'ALLE TESTS OK' : `${failures} TEST(S) GEFAALD`);

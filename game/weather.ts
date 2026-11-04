@@ -253,6 +253,52 @@ export function regrowMultiplier(w: WeatherState): number {
 }
 
 /**
+ * How slippery the ground is, 0 (grip) .. 1 (ice).
+ *
+ * Unlike wetness this is *not* presentation: it changes where the player ends
+ * up, so it is a game rule and it has to be a pure function of the weather that
+ * host and guest already share. That is also why it is derived from
+ * `(seed, tick)` rather than from `web/wet-ground.ts`: the ground can look wet
+ * for a moment after a shower, but a guest must never slide further than the
+ * host because his own puddles dried at a different rate.
+ *
+ * Rain alone is not the whole story: it wets the ground and cold keeps the water
+ * on the surface instead of letting it drain, so a wet winter morning is the
+ * worst case and a hot summer shower dries almost as fast as it falls.
+ */
+export function slipperiness(w: WeatherState): number {
+  let slip = 0;
+  if (w.kind === WeatherKind.RAIN) slip += 0.55 * w.intensity;
+  if (w.kind === WeatherKind.STORM) slip += 0.8 * w.intensity;
+  if (w.season === Season.WINTER) slip += 0.35;
+  if (w.season === Season.AUTUMN) slip += 0.1;
+  if (w.season === Season.SUMMER) slip *= 0.6;
+  return Math.min(1, Math.max(0, slip));
+}
+
+/** Above this, the player notices the ground slipping away under him. */
+export const SLIP_NOTICEABLE = 0.25;
+
+/** On dry ground the player comes to a stop in about a third of a second. */
+export const TRACTION = 3;
+
+/**
+ * How hard the ground brakes the player, as a rate per second: multiplied by the
+ * walking speed it gives a deceleration in cm/s², and the distance a slide
+ * covers is v²/(2a).
+ *
+ * Kept next to `slipperiness` on purpose: the two together are the whole rule,
+ * and splitting them over two files would let one change without the other. A
+ * linear falloff (not squared) because the interesting range is the wet end: a
+ * rain day has to brake in about a metre, a wet winter day in a few metres, and a
+ * squared curve would make that last one two dozen metres instead.
+ */
+export function tractionPerSecond(slip: number): number {
+  const s = Math.min(1, Math.max(0, slip));
+  return TRACTION * (1 - s);
+}
+
+/**
  * What falls from the sky, for a renderer that has to draw it.
  *
  * Kept here next to the weather itself so the HUD and the particles can never
@@ -300,4 +346,31 @@ export function needExplanation(w: WeatherState): string | null {
   if (rates.hunger > 1.05) return 'kou: je eet sneller';
   if (wet && rates.thirst < 0.95) return 'regen: je drinkt langzamer';
   return null;
+}
+
+/**
+ * Why the player slides, in his words (#25). Separate from `needExplanation`
+ * because it answers a different question: that one is about the bars, this one
+ * about the ground under his feet, and one line per subject reads better than
+ * one line that changes subject halfway.
+ *
+ * Same rule as the other: derived from `slipperiness`, the function the sim
+ * moves the player with, so the text and the movement can never disagree.
+ *
+ * The wording follows what is actually underfoot, not the calendar: snow packs
+ * under a boot, winter rain on frozen ground is ice, and a plain wet autumn day
+ * is just wet. A player who is told "bevroren" on a muddy November afternoon
+ * stops believing the next line too.
+ */
+export function slipExplanation(w: WeatherState): string | null {
+  if (slipperiness(w) < SLIP_NOTICEABLE) return null;
+  if (w.season === Season.WINTER) {
+    // Winter precipitation is always snow (see `precipitationOf`), so a winter
+    // day without it is frost: the ground is frozen, not wet.
+    return precipitationOf(w).kind === 'sneeuw'
+      ? 'glad: je glijdt door op de sneeuw'
+      : 'glad: je glijdt door op de bevroren grond';
+  }
+  if (w.kind === WeatherKind.STORM) return 'glad: je glijdt door op de natte grond';
+  return 'nat: je glijdt door';
 }

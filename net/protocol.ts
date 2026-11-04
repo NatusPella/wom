@@ -8,7 +8,18 @@
 // or a stuck handshake. Disconnect timeouts, handshake retry and slot
 // assignment are the session layer's job (wi-session).
 
-export const PROTO_VERSION = 1;
+// ---------------------------------------------------------------------------
+// Wire version
+//
+// The only payloads this kernel carries are the sim's own bytes (full state on
+// RELIABLE, deltas on SNAP). Any change to that format therefore changes what
+// this protocol means, and a peer that decodes it differently must never be let
+// in: the handshake succeeds, the full state is rejected, and both sides play on
+// in different worlds. That is why the wire version has to be at least the
+// game's STATE_VERSION, and why game/multiplayer_test.ts asserts it. When net
+// itself changes incompatibly (a new mandatory message), bump PROTO_VERSION
+// further; a state bump alone is enough to make older builds incompatible.
+export const PROTO_VERSION = 2;
 const MAGIC = 0x57; // 'W'
 
 export const MsgType = {
@@ -135,6 +146,22 @@ export class Reliable {
 export interface HelloInfo { version: number; token?: string; }
 export interface WelcomeInfo { version: number; slot: number; seed: number; }
 
+/**
+ * Why the host said no.
+ *
+ * A bare BYE means "removed"; the other reasons exist because a guest that is
+ * refused for a version mismatch would otherwise retry the handshake forever and
+ * look like a connection that is merely slow. The payload is one byte, so an
+ * older peer that ignores it still ends up in the same terminal "removed" state
+ * instead of hanging.
+ */
+export const ByeReason = {
+  KICKED: 0,
+  VERSION: 1,
+  FULL: 2,
+} as const;
+export type ByeReason = (typeof ByeReason)[keyof typeof ByeReason];
+
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
@@ -160,4 +187,16 @@ export function readWelcome(f: Frame): WelcomeInfo | null {
     if (o.slot < 0 || o.slot > 15) return null;
     return { version: o.version, slot: o.slot, seed: o.seed };
   } catch { return null; }
+}
+
+/** A BYE with a reason. No payload means KICKED, which is what old hosts sent. */
+export function makeBye(reason: ByeReason): Uint8Array {
+  return encode(MsgType.BYE, 0, 0, new Uint8Array([reason]));
+}
+
+/** Read a BYE's reason, or null when the frame is not a BYE. */
+export function readBye(f: Frame): ByeReason | null {
+  if (f.type !== MsgType.BYE) return null;
+  const raw = f.payload.length > 0 ? f.payload[0] : ByeReason.KICKED;
+  return raw === ByeReason.VERSION || raw === ByeReason.FULL ? raw : ByeReason.KICKED;
 }

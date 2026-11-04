@@ -38,7 +38,7 @@ import {
   PARTICLE_LEVELS, loadParticles, particleScale, saveParticles, type ParticleLevel,
 } from './particles-setting.ts';
 import { GameWorld } from '../game/world-game.ts';
-import { COLD_LIGHT, Season, WeatherKind, describeWeather, needExplanation, precipitationOf, type WeatherState } from '../game/weather.ts';
+import { COLD_LIGHT, Season, WeatherKind, describeWeather, needExplanation, precipitationOf, slipExplanation, slipperiness, type WeatherState } from '../game/weather.ts';
 import { describeSupply } from './nav.ts';
 import { FIXED_DT, Input, TerrainSim, encodeInput } from '../game/sim.ts';
 import type { PlayerState } from '../game/state.ts';
@@ -255,8 +255,8 @@ async function start(): Promise<void> {
   let yaw = 0;
   let pitch = -0.1;
   let guestSession: GuestSession | null = null;
-  /** Set once the removal notice has been shown, so it is not re-shown per frame. */
-  let kickedTold = false;
+  /** Set once the end-of-session notice has been shown, so it is not re-shown per frame. */
+  let endedTold = false;
   let hostSession: HostSession | null = null;
   let localSlot = SLOT_LOCAL;
   // How the two sides reach each other. Same-browser play uses the channel; two
@@ -433,6 +433,11 @@ async function start(): Promise<void> {
         sunColour: appliedLook.colour,
         sunStrength: appliedLook.strength,
         sky: appliedLook.sky,
+        // The two lines the HUD shows about the weather (#18/#25), read from the
+        // same functions that produce them so a check can prove the player is
+        // told *why* the ground is slipping under him.
+        why: [needExplanation(sim.weather), slipExplanation(sim.weather)].filter(Boolean).join(' - '),
+        slip: Number(slipperiness(sim.weather).toFixed(3)),
       },
     };
   };
@@ -509,14 +514,24 @@ async function start(): Promise<void> {
         hostSession?.tick(FIXED_DT);
       }
       guestSession?.tick(FIXED_DT);
-      if (guestSession && guestSession.status === 'kicked' && !kickedTold) {
-        kickedTold = true;
-        hudStatus.textContent = kickedNotice();
-        paintGuestWeather();
-        menu.hidden = false;
-        // The world is the host's; continuing to walk in a copy of it after being
-        // removed would look like the removal did not work.
-        document.exitPointerLock?.();
+      if (guestSession && !endedTold) {
+        // A refusal is an answer, not a hiccup: kicked, a build that cannot read
+        // this host's world, or a full room all end the session for good.
+        const message = guestSession.status === 'kicked' ? kickedNotice()
+          : guestSession.status === 'incompatible'
+            ? 'Deze versie van het spel past niet bij de host. Herlaad de pagina en probeer opnieuw.'
+            : guestSession.status === 'full'
+              ? 'De kamer is vol. Er kunnen geen spelers meer bij.'
+              : null;
+        if (message) {
+          endedTold = true;
+          hudStatus.textContent = message;
+          paintGuestWeather();
+          menu.hidden = false;
+          // The world is the host's; continuing to walk in a copy of it after
+          // being refused would look like the refusal did not work.
+          document.exitPointerLock?.();
+        }
       }
     },
     camera: eyeNow,
@@ -652,10 +667,11 @@ async function start(): Promise<void> {
     if (hudWeather.textContent !== line) hudWeather.textContent = line;
     // Why a need is moving faster, in the player's words (#18). The reason sits
     // next to the weather line rather than in the bars: a bar that is empty
-    // faster without saying why feels like an arbitrary punishment.
-    const why = needExplanation(weather);
-    const whyLine = why ?? '';
-    if (hudWhy.textContent !== whyLine) hudWhy.textContent = whyLine;
+    // faster without saying why feels like an arbitrary punishment. The ground
+    // slipping away (#25) goes on the same line, because it is the same kind of
+    // message - "this is why the world feels different right now".
+    const why = [needExplanation(weather), slipExplanation(weather)].filter(Boolean).join(' - ');
+    if (hudWhy.textContent !== why) hudWhy.textContent = why;
     // Winter nights are the dangerous combination: cold and dark at once.
     const seasonNight = weather.season === Season.WINTER && weather.light < COLD_LIGHT;
     hudWeather.classList.toggle('koud', seasonNight);

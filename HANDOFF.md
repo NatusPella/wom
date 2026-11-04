@@ -61,6 +61,14 @@ Alles hieronder is gepusht en getest.
   sim. De gast krijgt status `kicked` — een eindtoestand, geen `lost` — en leest
   in het menu dat hij verwijderd is in plaats van te wachten op een herverbinding
   die de host toch weigert.
+- **Een weigering is een antwoord** (`net/protocol.ts` + `net/session.ts`,
+  ADR 0009): de wire-versie dekt de stateversie, dus een gast van een oudere
+  build wordt bij de handshake geweigerd in plaats van toegelaten en daarna stil
+  op zijn eigen wereld door te spelen. De `BYE` draagt een reden — kick, versie,
+  volle kamer — en de gast maakt daar een eindtoestand met uitleg van in plaats
+  van te blijven herverbinden. `game/multiplayer_test.ts` eist
+  `PROTO_VERSION >= STATE_VERSION`, zodat een state-bump zonder wire-bump rood
+  wordt in plaats van stil terug te schuiven.
 - **Toestemming voor STUN** (`web/net-consent.ts`): het enige verkeer dat de
   machine verlaat is de STUN-lookup, dus de speler leest eerst welke twee servers
   het zijn, wat ze leren en wat niet — en pas daarna bestaat er een
@@ -134,10 +142,36 @@ Wat overblijft is inhoud, geen fundament:
 
 - **Terrein-look** verder afstemmen (vlakgrootte, helling, kleuren).
 - **Inhoud**: meer soorten, gereedschap, bouwen.
-- **Weer voelen in de besturing**: natte grond en kou zijn er, maar gladheid,
-  natte kleren of een vuur om bij te drogen nog niet. Dat is de logische volgende
-  stap binnen "weer dat je voelt"; het raakt de sim, dus het krijgt een
-  determinisme-test en een regel over Samen spelen.
+- **Weer voelen in de besturing**: natte grond en kou zijn er, en gladheid ook
+  (issue #25). Wat nog niet bestaat: natte kleren en een vuur om bij te drogen.
+
+### Gladheid (#25)
+
+Op natte of bevroren grond is de besturing niet meer onmiddellijk: de speler
+houdt zijn snelheid even vast. Snelheid is daarom **toestand** (`PlayerState.vx`
+en `vz`), geen renderertruc, want een gast moet dezelfde glijbaan zien als de
+host. De volledige afweging staat in ADR 0006.
+
+| wat | waar | hoe het getest is |
+|---|---|---|
+| de regel | `game/weather.ts`: `slipperiness(w)` en `tractionPerSecond(slip)` | `slip_test.ts`: 30 controles |
+| de beweging | `game/sim.ts`: `stepPlayer` begrenst de *verandering* van snelheid | `slip_test.ts` meet de remweg: 128 cm op regen, 367 cm op een natte winterdag, 0 op droog |
+| de uitleg | `slipExplanation(w)` + HUD-regel `#why` | `slip_test.ts` en de browsercontrole lezen dezelfde functie als de sim gebruikt |
+| de bytevorm | `STATE_VERSION = 2`, `SAVE_VERSION = 2` | `save-game_test.ts` laadt een echte v1-save; `slip_test.ts` leest een met de hand geschreven v1 |
+
+Drie dingen om niet opnieuw te doen:
+
+- **Demping per stap in plaats van wrijving.** Een factor `v *= k` kan alleen
+  "hij remt" uitdrukken; de remweg is dan een meetkundige reeks en blijft altijd
+  kort. Mijn eerste poging gaf 7 cm op een winterdag - onvoelbaar. Met een
+  vertraging in cm/s² is de remweg `v²/(2a)`, en één constante geeft zowel een
+  korte hop als een lange glijbaan.
+- **Altijd remmen in plaats van de verandering begrenzen.** Dan loopt de speler
+  in de regen langzamer (ik mat 367 in plaats van 460 cm/s). Regen hoort hem
+  glibberig te maken, niet traag.
+- **De gladheid uit de natte-grond-renderer halen.** Die droogt op de klok van de
+  renderer, dus twee clients zouden anders glijden. De gladheid komt uit
+  `(seed, tick)`, net als het weer zelf.
 
 ### Weer dat je voelt (epic #13)
 
@@ -221,12 +255,17 @@ Drie fouten die hier duur waren, staan in de commits en in PR #21 (gemerged als 
 - **Een nieuwe methode op de naad hoort een ADR.** `ensurePlayer` raakte
   `contracts/sim.ts`; zonder ADR 0004 wijkt de spec af van de code en vervalt
   epic #1's eis dat ze hetzelfde zeggen.
+- **Een versienummer dat niemand ophoogt is decoratie.** Drie state-bumps, één
+  protocolversie: de handshake zei "welkom" tegen een build die de wereld niet
+  kon lezen, en die speelde daarna rustig zijn eigen spel. Sinds ADR 0009 is
+  `PROTO_VERSION >= STATE_VERSION` een test, en een weigering krijgt een reden
+  mee in plaats van een dichte verbinding.
 
 ## Checks voor je begint
 
-`npm run check` + `npm run test` moeten groen zijn (43 testbestanden), en
+`npm run check` + `npm run test` moeten groen zijn (47 testbestanden), en
 `node scripts/browser-check.mjs` hoort te eindigen met "ALLE BROWSERCONTROLES OK"
-(128 controles). Draai die controle met een schone `/tmp` en zonder andere
+(156 controles). Draai die controle met een schone `/tmp` en zonder andere
 Chromium: achtergebleven `/tmp/wom-chrome-*`-profielen en een bezette
 poort 9333 laten de controle "Chromium startte niet" melden, wat op een codefout
 lijkt maar het niet is. Hetzelfde geldt voor een machine die krap bij geheugen

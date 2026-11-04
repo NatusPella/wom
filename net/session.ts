@@ -12,8 +12,8 @@
 import type { Transport } from '../contracts/transport.ts';
 import type { Sim } from '../contracts/sim.ts';
 import {
-  encode, decode, makeHello, readHello, makeWelcome, readWelcome,
-  PROTO_VERSION, MsgType, Reliable, seqNewer, type Frame,
+  encode, decode, makeHello, readHello, makeWelcome, readWelcome, makeBye, readBye,
+  PROTO_VERSION, ByeReason, MsgType, Reliable, seqNewer, type Frame,
 } from './protocol.ts';
 
 export const SNAP_HZ = 20;
@@ -85,7 +85,7 @@ export class HostSession {
     const g = this.guests.get(slot);
     if (!g) return false;
     this.kicked.add(g.token);
-    g.transport.send(encode(MsgType.BYE, 0, 0));
+    g.transport.send(makeBye(ByeReason.KICKED));
     g.transport.close();
     this.guests.delete(slot);
     this.freeSlots.add(slot);
@@ -158,11 +158,21 @@ export class HostSession {
 
   private onHello(transport: Transport, f: Frame): void {
     const hi = readHello(f);
-    if (!hi || hi.version !== PROTO_VERSION || !hi.token) return;
+    if (!hi) return;
+    if (hi.version !== PROTO_VERSION) {
+      // Another build's state bytes would decode to nothing here, so letting it
+      // in means a guest that looks joined while it plays on in its own world.
+      // Say why and close: silently dropping the HELLO leaves it retrying for as
+      // long as the tab is open, which looks like a slow connection.
+      transport.send(makeBye(ByeReason.VERSION));
+      transport.close();
+      return;
+    }
+    if (!hi.token) return;
     if (this.kicked.has(hi.token)) {
       // Tell it why, then let go: silently dropping the HELLO leaves the guest
       // retrying for as long as the tab is open.
-      transport.send(encode(MsgType.BYE, 0, 0));
+      transport.send(makeBye(ByeReason.KICKED));
       transport.close();
       return;
     }
@@ -186,7 +196,13 @@ export class HostSession {
       return;
     }
     const slot = this.allocSlot();
-    if (slot === null) { transport.close(); return; }
+    if (slot === null) {
+      // Not an error on the wire, but a dead end for the player: say so instead
+      // of closing a socket that will never produce anything.
+      transport.send(makeBye(ByeReason.FULL));
+      transport.close();
+      return;
+    }
     const g: GuestState = {
       slot, token: hi.token, transport, lastRecv: this.now,
       lastInputSeq: 0, hasInput: false, lost: false, lostAt: 0,
@@ -275,9 +291,9 @@ export class GuestSession {
   private sim: Sim | null;
   private reliable = new Reliable();
   private stateLoaded = false;
-  /** Set when the host removed us on purpose. Terminal: unlike 'lost' this does
-      not recover, because retrying would just be refused again. */
-  private wasKicked = false;
+  /** Set when the host said no. Terminal: unlike 'lost' this does not recover,
+      because retrying would just be refused again. */
+  private ended: 'kicked' | 'incompatible' | 'full' | null = null;
 
   constructor(transport: Transport, rand: () => number = Math.random, token?: string, sim?: Sim) {
     this.transport = transport;
@@ -289,8 +305,8 @@ export class GuestSession {
     };
   }
 
-  get status(): 'connecting' | 'active' | 'lost' | 'kicked' {
-    if (this.wasKicked) return 'kicked';
+  get status(): 'connecting' | 'active' | 'lost' | 'kicked' | 'incompatible' | 'full' {
+    if (this.ended) return this.ended;
     if (this.slot < 0) return 'connecting';
     if (this.now - this.lastRecv > LOST_AFTER) return 'lost';
     return 'active';
@@ -299,7 +315,7 @@ export class GuestSession {
   /** True once the full world from the host has been applied to `sim`. */
   get joined(): boolean { return this.stateLoaded; }
   /** True when a slot is assigned and the world is loaded: safe to render. */
-  get ready(): boolean { return !this.wasKicked && this.slot >= 0 && this.stateLoaded; }
+  get ready(): boolean { return this.ended === null && this.slot >= 0 && this.stateLoaded; }
   get sessionToken(): string { return this.token; }
   get snapshot(): Uint8Array | null { return this.lastSnap; }
 
@@ -307,9 +323,9 @@ export class GuestSession {
 
   tick(dt: number): void {
     this.now += dt;
-    // A kicked guest sends nothing, including HELLO: the host refuses the token,
-    // so retrying would be noise for both sides.
-    if (this.wasKicked) return;
+    // A guest that the host refused sends nothing, including HELLO: the decision
+    // is final, so retrying would be noise for both sides.
+    if (this.ended) return;
     if (this.slot < 0) {
       this.helloAccum += dt;
       if (this.helloAccum >= HELLO_RETRY) {
@@ -337,6 +353,11 @@ export class GuestSession {
       case MsgType.RELIABLE: {
         // The only reliable traffic on this channel is the full world.
         const ack = this.reliable.receive(f.seq, f.ack, f.payload, (body) => {
+          // Safe to call joined here because the handshake already refused a peer
+          // whose wire version differs, and PROTO_VERSION >= the sim's state
+          // version is enforced by game/multiplayer_test.ts (ADR 0009). Corrupt
+          // bytes are the one case this cannot see; `Sim.deserialize` has no way
+          // to say "I could not read that".
           this.sim?.deserialize(body);
           this.stateLoaded = true;
         });
@@ -344,9 +365,12 @@ export class GuestSession {
         break;
       }
       case MsgType.BYE: {
-        // Only the host sends BYE. It means "you were removed", not "you fell
-        // away": there is a human decision behind it, so stop trying.
-        this.wasKicked = true;
+        // Only the host sends BYE. It is a human decision or a refusal, never a
+        // drop: there is nothing to wait for, so this is terminal.
+        const reason = readBye(f);
+        this.ended = reason === ByeReason.VERSION ? 'incompatible'
+          : reason === ByeReason.FULL ? 'full'
+            : 'kicked';
         this.slot = -1;
         break;
       }

@@ -7,6 +7,8 @@
 // the host. Everything is byte-for-byte deterministic (seeded link).
 import { createLink } from '../net/memtransport.ts';
 import { HostSession, GuestSession } from '../net/session.ts';
+import { PROTO_VERSION } from '../net/protocol.ts';
+import { STATE_VERSION } from './state.ts';
 import { FIXED_DT, Input, STEP_HZ, TerrainSim, encodeInput } from './sim.ts';
 
 let failures = 0;
@@ -14,6 +16,13 @@ function check(cond: boolean, msg: string) {
   if (!cond) { console.error('FAIL:', msg); failures++; }
   else { console.log('ok:', msg); }
 }
+
+// 0. De wire-versie moet minstens de stateversie zijn (ADR 0009). De kernel
+//    vervoert alleen sim-bytes, dus een build die de state anders leest hoort bij
+//    de handshake geweigerd te worden; anders speelt hij door in zijn eigen
+//    wereld. Deze test is de grens: een state-bump zonder protocol-bump faalt.
+check(PROTO_VERSION >= STATE_VERSION,
+  `protocolversie dekt de stateversie (${PROTO_VERSION} >= ${STATE_VERSION})`);
 
 interface Rig {
   link: ReturnType<typeof createLink>;
