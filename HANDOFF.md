@@ -223,13 +223,18 @@ overdag), `web/render-three.ts` zet de lampen. De afweging staat in ADR 0008.
 | de flikkering | `fireFlicker(seconds)`, twee frequenties die elkaar niet delen | `fire-light_test.ts` meet de band (0,8..1,2) en de browsercontrole ziet twee metingen verschillen |
 | welke vuren | `planFireLights`: dichtstbij eerst, laagste id wint bij gelijke afstand | `fire-light_test.ts`: de tie-break hangt niet van de invoervolgorde af |
 | het daglicht | `fireLightVisibility(daylight)`: 1 's nachts, 0,25 overdag | `fire-light_test.ts`: de zon houdt overdag de scène |
-| de lampen | een vaste pool van `MAX_FIRE_LIGHTS` `PointLight`s, vanaf mount() donker | de browsercontrole: een vuur in de sim is een lamp met helderheid, en `lit <= fires` |
+| de lampen | een vaste pool van `MAX_FIRE_LIGHTS` zichtbare `PointLight`s, vanaf mount() op intensiteit 0 | de browsercontrole: een vuur in de sim is een lamp met helderheid, `lit <= fires`, en de pool telt zes *zichtbare* lampen |
 
-Drie dingen om niet opnieuw te doen:
+Vier dingen om niet opnieuw te doen:
 
 - **Een lamp per frame aanmaken.** Dat lekt een object per frame en laat de
   shader opnieuw compileren zodra het aantal lampen verandert. De pool bestaat
   vanaf `mount()` en blijft donker; een vuur zet hem aan.
+- **Een lamp verbergen om hem uit te zetten.** Three slaat onzichtbare lampen
+  over, dus `visible = false` verandert `NUM_POINT_LIGHTS` en dwingt alsnog de
+  recompile af die de pool moest voorkomen. Uit is intensiteit 0, nooit
+  zichtbaarheid. De browsercontrole telt daarom de zichtbare lampen en niet de
+  arraylengte; dat had de eerste versie niet gepakt.
 - **Het licht uit de natte-grond- of weerstand halen.** Het vuur staat al in
   `fireStates`; een tweede bron zou bij een gast kunnen afwijken van wat de host
   ziet.
@@ -328,7 +333,11 @@ Drie fouten die hier duur waren, staan in de commits en in PR #21 (gemerged als 
 
 `npm run check` + `npm run test` moeten groen zijn (49 testbestanden), en
 `node scripts/browser-check.mjs` hoort te eindigen met "ALLE BROWSERCONTROLES OK"
-(172 controles). Draai die controle met een schone `/tmp` en zonder andere
+(173 controles; het script print het aantal zelf, dus de docs kunnen niet
+stilletjes achterlopen). Het script zoekt `chromium` op de `PATH`; staat die er
+niet, zet dan `CHROME` naar je browser, bijvoorbeeld
+`CHROME="C:\Program Files\Google\Chrome\Application\chrome.exe"` op Windows.
+Draai die controle met een schone `/tmp` en zonder andere
 Chromium: achtergebleven `/tmp/wom-chrome-*`-profielen en een bezette
 poort 9333 laten de controle "Chromium startte niet" melden, wat op een codefout
 lijkt maar het niet is. Hetzelfde geldt voor een machine die krap bij geheugen

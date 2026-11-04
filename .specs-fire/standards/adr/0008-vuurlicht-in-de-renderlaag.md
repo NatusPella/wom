@@ -39,6 +39,11 @@ Concreet:
   verschillende flikkering en dat mag: de flikkering verandert geen regel.
 - De lampen zijn een vaste pool vanaf `mount()`, met intensiteit 0. Een vuur zet
   er een aan; het doven zet hem uit. Er wordt nooit een lamp per frame aangemaakt.
+- De pool blijft **zichtbaar**. Three slaat onzichtbare lampen over bij het
+  opbouwen van zijn lichtlijst, en het aantal point lights zit in de shader. Een
+  lamp verbergen om hem uit te zetten verandert dat aantal en dwingt precies de
+  recompile af die de pool moest voorkomen. "Uit" is intensiteit 0, nooit
+  `visible = false`.
 
 ## Waarom
 
@@ -68,6 +73,10 @@ Concreet:
 - **Lampen per frame aanmaken en weggooien.** Dat lekt een THREE-object per
   frame en dwingt een shader-recompile bij elke verandering in aantal. De pool
   bestaat vanaf de eerste frame.
+- **Een ongebruikte lamp verbergen in plaats van dimmen.** Dat lijkt gratis, maar
+  three laat onzichtbare lampen uit de lichtlijst en dan verandert
+  `NUM_POINT_LIGHTS` alsnog: hetzelfde probleem, alleen per ongeluk. Daarom
+  telt de browsercontrole de *zichtbare* lampen en niet de arraylengte.
 - **Het licht in de shader van het vuur-blok bakken (emissive).** Dat is wat er
   al was: het blok licht op, de grond eromheen niet. Precies het probleem dat
   #30 beschrijft.

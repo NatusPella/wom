@@ -68,6 +68,13 @@ export interface RenderBackend {
    * readable without a screenshot.
    */
   fireLightBrightness(): number;
+  /**
+   * How many fire lamps the renderer actually lights with. Three skips invisible
+   * lights when it builds its light list, and the shader variant depends on that
+   * count, so this must stay at MAX_FIRE_LIGHTS for the pool to be free: hiding
+   * a lamp to "switch it off" forces the recompile the pool exists to avoid.
+   */
+  fireLampCount(): number;
 }
 
 /**
@@ -225,7 +232,6 @@ export function createRenderBackend(palette: Record<string, Rgb> = {}): RenderBa
   const fireLamps: THREE.PointLight[] = [];
   /** The fires as last heard from the world, already in metres. */
   let fireSources: FireLightSource[] = [];
-  let lastFireLightsAt = 0;
   /**
    * The last sky handed to setSky, kept so a particle-scale change can be applied
    * without waiting for the weather to change. Without it, turning the rain off
@@ -300,7 +306,7 @@ export function createRenderBackend(palette: Record<string, Rgb> = {}): RenderBa
       const lamp = fireLamps[i];
       const fire = chosen[i];
       if (!fire) {
-        lamp.visible = false;
+        // Dark, not hidden: see the note at the pool in mount().
         lamp.intensity = 0;
         continue;
       }
@@ -308,7 +314,6 @@ export function createRenderBackend(palette: Record<string, Rgb> = {}): RenderBa
       // A fire that is out contributes nothing; `planFireLights` already dropped
       // them, so this is the fade in the last minute.
       lamp.intensity = FIRE_LIGHT_INTENSITY * fireLightFor(fire.remainingMs) * visibility * flicker;
-      lamp.visible = lamp.intensity > 0.01;
     }
   }
 
@@ -362,6 +367,10 @@ export function createRenderBackend(palette: Record<string, Rgb> = {}): RenderBa
       const gpuName = info ? String(gl.getParameter(info.UNMASKED_RENDERER_WEBGL)) : '';
       const software = /swiftshader|llvmpipe|software|angle \(google/i.test(gpuName);
       shadowsEnabled = !software;
+      // The fire lamps get no such brake. They are already in the scene from
+      // mount() and the shader counts them either way, so switching them off
+      // saves the light loop but not the variant - and it would make the one
+      // check that proves #30 fail on the only renderer CI has (#30).
       webgl.shadowMap.enabled = shadowsEnabled;
       // Cheap and soft enough for flat-shaded terrain; PCFSoft doubles the taps.
       webgl.shadowMap.type = THREE.PCFShadowMap;
@@ -417,9 +426,11 @@ export function createRenderBackend(palette: Record<string, Rgb> = {}): RenderBa
       world.add(ambient);
       ambientLight = ambient;
 
-      // Fire lamps exist from the first frame and start dark, so lighting a fire
-      // never recompiles the scene's shaders mid-game (#30). One per allowed
-      // lamp; a fire beyond that only keeps its glowing body.
+      // Fire lamps exist from the first frame and burn at intensity 0, so the
+      // scene's shaders are compiled once with all six point lights. They must
+      // stay *visible*: three's `traverseVisible` skips invisible lights, so
+      // hiding one changes NUM_POINT_LIGHTS and forces exactly the recompile
+      // that lighting a fire would otherwise cause (#30).
       for (let i = 0; i < MAX_FIRE_LIGHTS; i++) {
         const lamp = new THREE.PointLight(
           new THREE.Color(FIRE_LIGHT_COLOUR[0], FIRE_LIGHT_COLOUR[1], FIRE_LIGHT_COLOUR[2]).getHex(),
@@ -427,7 +438,6 @@ export function createRenderBackend(palette: Record<string, Rgb> = {}): RenderBa
           FIRE_LIGHT_DISTANCE,
           2,
         );
-        lamp.visible = false;
         lamp.castShadow = false;
         world.add(lamp);
         fireLamps.push(lamp);
@@ -519,14 +529,20 @@ export function createRenderBackend(palette: Record<string, Rgb> = {}): RenderBa
 
     litFireLights(): number {
       let count = 0;
-      for (const lamp of fireLamps) if (lamp.visible && lamp.intensity > 0) count++;
+      for (const lamp of fireLamps) if (lamp.intensity > 0) count++;
       return count;
     },
 
     fireLightBrightness(): number {
       let best = 0;
-      for (const lamp of fireLamps) if (lamp.visible && lamp.intensity > best) best = lamp.intensity;
+      for (const lamp of fireLamps) if (lamp.intensity > best) best = lamp.intensity;
       return best;
+    },
+
+    fireLampCount(): number {
+      let count = 0;
+      for (const lamp of fireLamps) if (lamp.visible) count++;
+      return count;
     },
 
     setIsoCamera(center: V3, zoom: number): void {

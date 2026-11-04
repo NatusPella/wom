@@ -34,7 +34,10 @@ const PORT = 9333;
 const CHROME = process.env.CHROME ?? 'chromium';
 
 let failures = 0;
+/** Total assertions run, so the docs can quote a number that cannot drift. */
+let checks = 0;
 const check = (cond, msg) => {
+  checks++;
   if (cond) console.log('ok:', msg);
   else { console.error('FAIL:', msg); failures++; }
 };
@@ -733,6 +736,14 @@ async function main() {
     check(lamps, 'een vuur in de sim is licht in de renderlaag');
     const lampNow = await solo.eval('window.__womFireLights()');
     check(lampNow.lit <= lampNow.fires, `niet meer lampen dan vuren (${lampNow.lit}/${lampNow.fires})`);
+    // De pool is vast vanaf mount(). Een lamp per frame zou objecten lekken, en
+    // een lamp verbergen om hem "uit" te zetten verandert NUM_POINT_LIGHTS -
+    // three slaat onzichtbare lampen over - waardoor elk materiaal opnieuw
+    // compileert. Dat is precies wat de pool moest voorkomen, dus de zichtbare
+    // lampen moeten op de bovengrens blijven staan.
+    const { MAX_FIRE_LIGHTS } = await import('../web/fire-light.ts');
+    check(lampNow.lamps === MAX_FIRE_LIGHTS,
+      `de lampenpool staat zichtbaar klaar (${lampNow.lamps}/${MAX_FIRE_LIGHTS})`);
     // De flikkering moet echt bewegen: twee metingen kort na elkaar verschillen.
     // Zonder dit zou een lamp met een vaste helderheid er ook door komen.
     const lampA = await solo.eval('window.__womFireLightBrightness()');
@@ -1239,10 +1250,10 @@ async function main() {
   }
 
   if (failures > 0) {
-    console.error(`\n${failures} browsercontrole(s) gefaald`);
+    console.error(`\n${failures} van ${checks} browsercontrole(s) gefaald`);
     process.exit(1);
   }
-  console.log('\nALLE BROWSERCONTROLES OK');
+  console.log(`\nALLE BROWSERCONTROLES OK (${checks})`);
 }
 
 main().catch((error) => {

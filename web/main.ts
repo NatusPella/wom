@@ -463,6 +463,7 @@ async function start(): Promise<void> {
   (window as any).__womFireLights = () => ({
     fires: sim.fireStates.length,
     lit: backend.litFireLights(),
+    lamps: backend.fireLampCount(),
   });
   /** The live brightness of the strongest lamp, so a check can see the flicker. */
   (window as any).__womFireLightBrightness = () => backend.fireLightBrightness();
