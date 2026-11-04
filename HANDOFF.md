@@ -138,13 +138,19 @@ fundament zelf, en zijn pas bij het nalezen van de acceptatiecriteria gevonden:
   volgorde. `engine/host.ts` (`WorldHost`) doet dat nu, met `engine/host_test.ts`
   dat de volgorde zelf test.
 
-Wat overblijft is inhoud, geen fundament:
+Wat overblijft is inhoud, geen fundament. Die inhoud is nu gepland als **epic
+#41 "Inhoud — vuur, levende wereld en bouwen"**, met acht werkitems:
 
-- **Terrein-look** verder afstemmen (vlakgrootte, helling, kleuren).
-- **Inhoud**: meer soorten, gereedschap, bouwen.
-- **Weer voelen in de besturing**: natte grond, kou en gladheid (#25) zijn er, en
-  natte kleren met een vuur om bij te drogen ook (#27, #28), en dat vuur geeft
-  licht (#30).
+- **Vuur afmaken**: #33 vuur doven en aanwakkeren, #34 warmte uit afstand en weer.
+- **Wereld levendiger**: #35 twee nieuwe diersoorten, #36 seizoensplanten, #37
+  terrein-look.
+- **Bouwen en gereedschap**: #38 bijl en hout hakken, #39 blokken plaatsen en
+  verwijderen, #40 schuilplaats die beschutting geeft.
+
+De volgorde, de Samen-spelen-regel per functie en de state-impact staan in
+`.specs-fire/intents/content-milestone/brief.md`. Alles wat een bytevorm raakt
+(#36, #38, #39) haalt `STATE_VERSION` en `PROTO_VERSION` samen op (ADR 0009), met
+een migratie en een lezer die de oude vorm nog kent.
 
 ### Gladheid (#25)
 
