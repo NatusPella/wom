@@ -63,7 +63,7 @@ uitnodigingscode, de host plakt die erin, geeft toestemming en geeft de
 antwoordcode terug. Die codes gaan met de hand (kopiëren/plakken) — er is geen
 signaleringsserver, dus er gaat niets naar buiten. Toetsen: WASD lopen, muis
 kijken, spatie springen, E drinken/bessen eten/hout sprokkelen, Q vuur maken,
-C een bijl maken van twee hout,
+C een bijl maken van twee hout, Z een blok plaatsen en X het breken,
 R/F grond omhoog/omlaag,
 M geluid aan/uit. Volume en dempen staan ook in het menu en worden onthouden.
 Het startmenu noemt het weer van de wereld die je binnengaat (seizoen, weer en
@@ -94,6 +94,8 @@ presentatie, het weer en de kou blijven hetzelfde.
   `.specs-fire/standards/adr/0010-planten-als-wereldstaat.md`.
 - **Besluit over gereedschap als spelerstoestand**:
   `.specs-fire/standards/adr/0011-gereedschap-is-spelerstoestand.md`.
+- **Besluit over blokken als wereldstaat**:
+  `.specs-fire/standards/adr/0012-blokken-als-wereldstaat.md`.
 - **De game**: `epics/04-de-game.md` (survival + utility-AI-natuur).
 - **Inhoud**: `epics/05-inhoud.md` (vuur, levende wereld en bouwen).
 - **Uitvoerbare contracten**: `contracts/` (TypeScript; `npm run check` = `tsc --noEmit`).
@@ -110,3 +112,4 @@ node scripts/browser-check.mjs    # speelt het spel echt na in Chromium
 De browsercontrole is de enige die "het werkt" mag zeggen: ze kiest het menu,
 loopt, springt, terraformt, leest de HUD, en draait daarna host + gast in twee
 tabs om te bewijzen dat de invoer van de gast het lichaam op de host beweegt.
+

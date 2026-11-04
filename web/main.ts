@@ -472,6 +472,9 @@ async function start(): Promise<void> {
       })(),
       // Proof that the fire reached the drawing and not only the sim (#28).
       drawnFires: world.renderables().filter((r) => r.materialKey === 'fire').length,
+      // Bouwen (#39): de blokken uit de sim en wat er getekend is.
+      blocks: sim.blockStates.length,
+      drawnBlocks: world.renderables().filter((r) => r.materialKey === 'block').length,
       status: player ? sim.statusLine(player.slot) : '',
       // How much fire heat reaches the player (#34), 0..1. Derived, so it proves
       // the distance-and-weather rule on the page and not only in a unit test.
@@ -658,6 +661,9 @@ async function start(): Promise<void> {
     if (input.isDown('fire')) b |= Input.FIRE;
     // #38: the tenth bit, in the same trailing byte.
     if (input.isDown('craft')) b |= Input.CRAFT;
+    // #39: blokken plaatsen en breken, elfde en twaalfde bit.
+    if (input.isDown('place')) b |= Input.PLACE;
+    if (input.isDown('break')) b |= Input.BREAK;
     return b;
   }
 
@@ -1294,7 +1300,7 @@ function wireTouch(input: InputState, enabled: boolean): () => void {
   for (const action of TOUCH_BUTTONS) {
     const el = document.createElement('button');
     el.className = `touch-btn touch-${action}`;
-    el.textContent = { jump: 'Spring', use: 'Gebruik', raise: 'Omhoog', lower: 'Omlaag', fire: 'Vuur', craft: 'Bijl' }[action];
+    el.textContent = { jump: 'Spring', use: 'Gebruik', raise: 'Omhoog', lower: 'Omlaag', fire: 'Vuur', craft: 'Bijl', place: 'Bouw', break: 'Breek' }[action];
     el.addEventListener('pointerdown', (event) => {
       event.preventDefault();
       input.setKey(`touch:${action}`, true);
@@ -1371,6 +1377,8 @@ const ACTION_LABELS: Record<string, string> = {
   jump: 'Springen', use: 'Gebruiken', raise: 'Grond omhoog', lower: 'Grond omlaag',
   fire: 'Vuur maken',
   craft: 'Bijl maken',
+  place: 'Blok plaatsen',
+  break: 'Blok breken',
 };
 
 function keyLabel(key: string): string {

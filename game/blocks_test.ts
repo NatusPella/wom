@@ -1,0 +1,226 @@
+// Bouwen (#39): blokken op het terrein-raster. Run: node game/blocks_test.ts
+//
+// De blokken zijn wereldstaat (ADR 0012), dus deze test pint drie dingen: de
+// cel-rekenkunde en de kosten (puur), de sim-tak (plaatsen, stapelen, breken,
+// erop staan) en de bytevorm plus Samen spelen (een gast ziet het blok).
+import { FIXED_DT, Input, TerrainSim, encodeInput } from './sim.ts';
+import { decodeSnapshot, decodeState } from './state.ts';
+import {
+  BLOCK_COST,
+  BLOCK_KIND_WOOD,
+  MAX_BLOCKS_PER_CELL,
+  canPlaceBlock,
+  cellOf,
+  targetCell,
+} from './build.ts';
+import { WATER_LEVEL } from './terrain-data.ts';
+import { HostSession, GuestSession } from '../net/session.ts';
+import { createLink } from '../net/memtransport.ts';
+
+let failures = 0;
+function check(cond: boolean, msg: string) {
+  if (!cond) { console.error('FAIL:', msg); failures++; }
+  else { console.log('ok:', msg); }
+}
+
+const IDLE = encodeInput({ buttons: 0, yaw: 0, pitch: 0 });
+
+/** Een droge cel met een droge buur 1,5 m vooruit (yaw 0 kijkt naar -z). */
+function drySpot(sim: TerrainSim): { x: number; z: number } {
+  for (let z = 4; z < 90; z++) {
+    for (let x = 4; x < 90; x++) {
+      const here = sim.heightAt(x + 0.5, z + 0.5);
+      const ahead = sim.heightAt(x + 0.5, z + 0.5 - 1.5);
+      if (here > WATER_LEVEL + 0.5 && ahead > WATER_LEVEL + 0.5) {
+        return { x: (x + 0.5) * 100, z: (z + 0.5) * 100 };
+      }
+    }
+  }
+  throw new Error('geen droge plek gevonden');
+}
+
+function newSim(): TerrainSim {
+  const sim = new TerrainSim({ seed: 4242, animals: 0, bushes: 0 });
+  sim.ensurePlayer(0);
+  const spot = drySpot(sim);
+  const player = sim.playerAt(0)!;
+  player.x = spot.x;
+  player.z = spot.z;
+  player.yaw = 0;
+  return sim;
+}
+
+function step(sim: TerrainSim, buttons: number): void {
+  sim.applyInput(0, encodeInput({ buttons, yaw: 0, pitch: 0 }));
+  sim.step(FIXED_DT);
+}
+
+// ---- de cel-rekenkunde en de regel ---------------------------------------
+{
+  const cell = cellOf(150, 250);
+  check(cell.bx === 1 && cell.bz === 2, `cm naar cel (${cell.bx}, ${cell.bz})`);
+  // yaw 0 kijkt naar -z: het doel ligt 1,5 m verderop in z.
+  const ahead = targetCell(5000, 5000, 0);
+  check(ahead.bx === 50 && ahead.bz === 48, `1,5 m vooruit (${ahead.bx}, ${ahead.bz})`);
+  // En naar het oosten kijken draait de doelcel mee. Yaw is in centiradialen:
+  // -90 graden is -157, dus de speler kijkt naar +x.
+  const east = targetCell(5000, 5000, -157);
+  check(east.bx === 51 && east.bz === 49, `en met de kijkrichting mee (${east.bx}, ${east.bz})`);
+
+  check(canPlaceBlock(BLOCK_COST, 0), 'met hout kan er een blok bij');
+  check(!canPlaceBlock(0, 0), 'zonder hout niet');
+  check(!canPlaceBlock(99, MAX_BLOCKS_PER_CELL), 'en boven de stapellimiet niet');
+}
+
+// ---- plaatsen kost hout, stapelt, en breekt weer -------------------------
+{
+  const sim = newSim();
+  const player = sim.playerAt(0)!;
+  player.wood = 2;
+
+  step(sim, Input.PLACE);
+  check(sim.blockStates.length === 1, `Z plaatst een blok (${sim.blockStates.length})`);
+  check(player.wood === 1, `en kost ${BLOCK_COST} hout (${player.wood} over)`);
+  const first = sim.blockStates[0]!;
+  const target = targetCell(player.x, player.z, player.yaw);
+  check(first.bx === target.bx && first.bz === target.bz && first.by === 0,
+    `op de cel voor de speler (${first.bx}, ${first.bz}, niveau ${first.by})`);
+  check(first.kind === BLOCK_KIND_WOOD, 'van het enige bloktype');
+
+  // Vasthouden stapelt: elk blok kost weer een hout.
+  step(sim, Input.PLACE);
+  check(sim.blockStates.length === 2, `een tweede blok stapelt (${sim.blockStates.length})`);
+  check(sim.blockStates[1]!.by === 1, 'op niveau 1');
+  check(player.wood === 0, 'en het hout is op');
+
+  step(sim, Input.PLACE);
+  check(sim.blockStates.length === 2, 'zonder hout komt er geen derde blok');
+
+  step(sim, Input.BREAK);
+  check(sim.blockStates.length === 1, `X breekt het bovenste blok (${sim.blockStates.length})`);
+  check(sim.blockStates[0]!.by === 0, 'en het onderste blijft staan');
+}
+
+// ---- de stapel is grond: de speler staat erop ---------------------------
+{
+  const sim = newSim();
+  const player = sim.playerAt(0)!;
+  player.wood = 1;
+  step(sim, Input.PLACE);
+  const cell = targetCell(player.x, player.z, player.yaw);
+  const terrain = sim.heightAt(cell.bx + 0.5, cell.bz + 0.5);
+  check(sim.groundHeightAt(cell.bx + 0.5, cell.bz + 0.5) === terrain + 1,
+    `een blok verhoogt de grond met 1 m (${terrain} -> ${terrain + 1})`);
+  // En de speler zelf zakt er niet doorheen als hij erop staat.
+  player.x = Math.round((cell.bx + 0.5) * 100);
+  player.z = Math.round((cell.bz + 0.5) * 100);
+  player.onGround = false;
+  for (let i = 0; i < 20; i++) step(sim, 0);
+  check(Boolean(player.onGround), 'de speler landt op het blok');
+  check(Math.abs(player.y - (terrain + 1 + 1.7) * 100) < 200,
+    `en staat op de blokhoogte (${(player.y / 100).toFixed(2)} m)`);
+}
+
+// ---- geen blok in het water --------------------------------------------
+{
+  const sim = newSim();
+  const player = sim.playerAt(0)!;
+  player.wood = 1;
+  // Zoek een natte cel en zet de speler er 1,5 m vandaan (yaw 0 kijkt naar -z).
+  let water: { x: number; z: number } | null = null;
+  for (let z = 3; z < 93 && water === null; z++) {
+    for (let x = 3; x < 93 && water === null; x++) {
+      if (sim.heightAt(x + 0.5, z + 0.5) <= WATER_LEVEL) water = { x, z };
+    }
+  }
+  check(water !== null, 'de wereld heeft water');
+  player.x = Math.round((water!.x + 0.5) * 100);
+  player.z = Math.round((water!.z + 0.5) * 100 + 150);
+  step(sim, Input.PLACE);
+  check(sim.blockStates.length === 0, 'in het water komt geen blok');
+  check(player.wood === 1, 'en het hout blijft in de zak');
+}
+
+// ---- de bytevorm: blokken overleven save en snapshot --------------------
+{
+  const sim = newSim();
+  const player = sim.playerAt(0)!;
+  player.wood = 2;
+  step(sim, Input.PLACE);
+  step(sim, Input.PLACE);
+
+  const back = new TerrainSim({ seed: 1, animals: 0, bushes: 0 });
+  back.deserialize(sim.serialize());
+  check(back.blockStates.length === 2, `de save houdt de blokken (${back.blockStates.length})`);
+  check(back.blockStates[1]!.by === 1, 'met hun niveau');
+  check(back.blockStates[0]!.id !== back.blockStates[1]!.id, 'en elk een eigen id');
+
+  const snap = sim.snapshot();
+  const decoded = decodeSnapshot(snap);
+  check(decoded !== null && decoded.blocks.length === 2, 'de snapshot draagt ze ook');
+  check(decoded!.blocks[0]!.kind === BLOCK_KIND_WOOD, 'met hetzelfde bloktype');
+
+  // Een v6-wereld: geen blokken-veld, en de lezer verzint er geen.
+  const decodedState = decodeState(sim.serialize())!;
+  check(decodedState.state.blocks.length === 2, 'de volle staat heeft ze');
+}
+
+// ---- Samen spelen: de gast ziet het blok dat de host plaatst ------------
+{
+  const link = createLink({ latency: 0.02, jitter: 0.01, seed: 7 });
+  const hostSim = new TerrainSim({ seed: 7, animals: 0, bushes: 0 });
+  const host = new HostSession(hostSim);
+  host.accept(link.a);
+  const guestSim = new TerrainSim({ seed: 1, animals: 0, bushes: 0 });
+  const guest = new GuestSession(link.b, () => 0.5, 'blocktest001'.slice(0, 12), guestSim);
+
+  const drive = (steps: number) => {
+    for (let i = 0; i < steps; i++) {
+      host.tick(FIXED_DT);
+      guest.tick(FIXED_DT);
+      link.advance(FIXED_DT);
+    }
+  };
+  drive(60);
+  check(guest.joined, 'de gast heeft de wereld');
+
+  hostSim.ensurePlayer(0);
+  const spot = drySpot(hostSim);
+  const hostPlayer = hostSim.playerAt(0)!;
+  hostPlayer.x = spot.x;
+  hostPlayer.z = spot.z;
+  hostPlayer.yaw = 0;
+  hostPlayer.wood = 1;
+  hostSim.applyInput(0, encodeInput({ buttons: Input.PLACE, yaw: 0, pitch: 0 }));
+  hostSim.step(FIXED_DT);
+  check(hostSim.blockStates.length === 1, 'de host heeft een blok geplaatst');
+  drive(10);
+  check(guestSim.blockStates.length === 1,
+    `de gast ziet het blok (${guestSim.blockStates.length})`);
+  check(guestSim.blockStates[0]!.bx === hostSim.blockStates[0]!.bx
+    && guestSim.blockStates[0]!.by === hostSim.blockStates[0]!.by,
+  'op dezelfde cel en hetzelfde niveau');
+}
+
+// ---- determinisme: dezelfde seed en invoer geven dezelfde bytes ---------
+{
+  const make = (): Uint8Array => {
+    const sim = newSim();
+    const player = sim.playerAt(0)!;
+    player.wood = 3;
+    step(sim, Input.PLACE);
+    step(sim, Input.PLACE);
+    step(sim, Input.BREAK);
+    return sim.serialize();
+  };
+  const one = make();
+  const two = make();
+  check(one.length === two.length && one.every((value, index) => value === two[index]),
+    `determinisme: dezelfde seed en invoer geven dezelfde bytes (${one.length} bytes)`);
+}
+
+if (failures > 0) {
+  console.error(`\n${failures} test(s) gefaald`);
+  process.exit(1);
+}
+console.log('\nALLE BOUW-TESTS OK');

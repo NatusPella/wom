@@ -21,6 +21,7 @@ import {
   encodeSnapshot,
   encodeState,
   type AnimalState,
+  type BlockState,
   type BushState,
   type FireState,
   type PlayerState,
@@ -28,6 +29,14 @@ import {
   type WorldState,
 } from './state.ts';
 import { plantCapacity, plantExplanation } from './plants.ts';
+import {
+  BLOCK_COST,
+  BLOCK_KIND_WOOD,
+  blockExplanation,
+  canPlaceBlock,
+  cellOf,
+  targetCell,
+} from './build.ts';
 import {
   AXE_WOOD_COST,
   Tool,
@@ -119,6 +128,10 @@ export const Input = {
    * frame does not grow, and an older peer reads it as "not pressed".
    */
   CRAFT: 512,
+  /** Plaats een blok voor de speler (#39). Elfde bit, zelfde staartbyte. */
+  PLACE: 1024,
+  /** Breek het bovenste blok voor de speler (#39). Twaalfde bit. */
+  BREAK: 2048,
 } as const;
 
 /** A nearby resource, as the HUD needs it: how far and in which direction. */
@@ -197,6 +210,9 @@ export class TerrainSim implements Sim {
   private animals: AnimalState[] = [];
   private bushes: BushState[] = [];
   private fires: FireState[] = [];
+  private blocks: BlockState[] = [];
+  /** Next block id; a block keeps its id, so a renderable never swaps identity. */
+  private nextBlockId = 0;
   /**
    * Next fire id; a fire keeps its id for its whole life, so it is never reused.
    * Ids wrap at 65536 because the wire and the save give them two bytes; that
@@ -268,6 +284,7 @@ export class TerrainSim implements Sim {
       animals: this.animals,
       bushes: this.bushes,
       fires: this.fires,
+      blocks: this.blocks,
       terrain: this.tracker.drain(),
     };
     return encodeSnapshot(snap);
@@ -281,6 +298,7 @@ export class TerrainSim implements Sim {
       animals: this.animals,
       bushes: this.bushes,
       fires: this.fires,
+      blocks: this.blocks,
       rngState: this.rngState,
     };
     const heights = new Uint8Array(this.map.heights.length);
@@ -303,8 +321,10 @@ export class TerrainSim implements Sim {
     this.animals = state.animals.map(restoreAnimal);
     this.bushes = state.bushes;
     this.fires = state.fires;
+    this.blocks = state.blocks;
     // A restored fire keeps its id, so the next new one must not collide with it.
     this.nextFireId = this.fires.reduce((max, f) => Math.max(max, f.id + 1), 0);
+    this.nextBlockId = this.blocks.reduce((max, b) => Math.max(max, b.id + 1), 0);
     this.pending.clear();
     this.weatherCache = null;
     // A joining guest already has the full state, so only real edits travel as
@@ -322,7 +342,9 @@ export class TerrainSim implements Sim {
     this.animals = snap.animals.map(restoreAnimal);
     this.bushes = snap.bushes;
     this.fires = snap.fires;
+    this.blocks = snap.blocks;
     this.nextFireId = this.fires.reduce((max, f) => Math.max(max, f.id + 1), 0);
+    this.nextBlockId = this.blocks.reduce((max, b) => Math.max(max, b.id + 1), 0);
     if (snap.terrain.nodes.length > 0) {
       for (const node of snap.terrain.nodes) {
         const index = node.iz * TERRAIN_SAMPLES + node.ix;
@@ -508,7 +530,7 @@ export class TerrainSim implements Sim {
     // Gravity + landing on the terrain surface (positions are in cm, vy in
     // cm/s). vy is a velocity, so it has to be scaled by the fixed step before
     // it is added to a position; adding it raw made a jump 80 m high.
-    const ground = (this.map.heightAt(player.x / 100, player.z / 100) + EYE_CM / 100) * 100;
+    const ground = (this.groundHeightAt(player.x / 100, player.z / 100) + EYE_CM / 100) * 100;
     if (!player.onGround) player.vy -= Math.round(GRAVITY * FIXED_DT);
     player.y += Math.round(player.vy * FIXED_DT);
     if (player.y <= ground) {
@@ -577,6 +599,8 @@ export class TerrainSim implements Sim {
     }
 
     if (frame !== null && (frame.buttons & Input.CRAFT) !== 0) this.tryCraftAxe(player);
+    if (frame !== null && (frame.buttons & Input.PLACE) !== 0) this.tryPlaceBlock(player);
+    if (frame !== null && (frame.buttons & Input.BREAK) !== 0) this.tryBreakBlock(player);
 
     const starving = player.thirst >= NEED_MAX || player.hunger >= NEED_MAX;
     if (starving) {
@@ -761,6 +785,54 @@ export class TerrainSim implements Sim {
     player.tool = Tool.AXE;
   }
 
+  // ---- bouwen (#39) --------------------------------------------------------
+
+  /** Hoeveel blokken er op deze cel liggen; dat is ook het volgende niveau. */
+  private blockLevelAt(bx: number, bz: number): number {
+    let level = 0;
+    for (const block of this.blocks) {
+      if (block.bx === bx && block.bz === bz && block.by >= level) level = block.by + 1;
+    }
+    return level;
+  }
+
+  /**
+   * De grond onder een positie: het terrein plus de blokken die er liggen (#39).
+   * Eén regel, zodat de speler op zijn bouwwerk staat en er niet doorheen zakt.
+   */
+  groundHeightAt(x: number, z: number): number {
+    const cell = cellOf(x * 100, z * 100);
+    return this.map.heightAt(x, z) + this.blockLevelAt(cell.bx, cell.bz);
+  }
+
+  /** Plaats een blok in de cel 1,5 m voor de speler, op de stapel daar. */
+  private tryPlaceBlock(player: PlayerState): void {
+    const cell = targetCell(player.x, player.z, player.yaw);
+    const level = this.blockLevelAt(cell.bx, cell.bz);
+    if (!canPlaceBlock(player.wood, level)) return;
+    // Geen blok in het water: een blok hoort op de grond te staan.
+    if (this.map.heightAt(cell.bx + 0.5, cell.bz + 0.5) <= WATER_LEVEL) return;
+    player.wood -= BLOCK_COST;
+    this.blocks.push({ id: this.nextBlockId, bx: cell.bx, bz: cell.bz, by: level, kind: BLOCK_KIND_WOOD });
+    this.nextBlockId = (this.nextBlockId + 1) & 0xffff;
+  }
+
+  /** Breek het bovenste blok in de cel 1,5 m voor de speler. Geen teruggave. */
+  private tryBreakBlock(player: PlayerState): void {
+    const cell = targetCell(player.x, player.z, player.yaw);
+    let topIndex = -1;
+    let top = -1;
+    for (let i = 0; i < this.blocks.length; i++) {
+      const block = this.blocks[i];
+      if (block.bx !== cell.bx || block.bz !== cell.bz) continue;
+      if (block.by > top) {
+        top = block.by;
+        topIndex = i;
+      }
+    }
+    if (topIndex >= 0) this.blocks.splice(topIndex, 1);
+  }
+
   /**
    * How much of a fire's heat this player feels, 0..1 (#34). The HUD and the
    * drying rule both read this, so the number on screen and the number the sim
@@ -776,6 +848,11 @@ export class TerrainSim implements Sim {
   /** The fires as the renderer and the tests want them (read-only). */
   get fireStates(): ReadonlyArray<FireState> {
     return this.fires;
+  }
+
+  /** The placed blocks as the renderer and the tests want them (read-only). */
+  get blockStates(): ReadonlyArray<BlockState> {
+    return this.blocks;
   }
 
   /** How much the cold bites this player right now, for the HUD explanation. */
@@ -813,8 +890,13 @@ export class TerrainSim implements Sim {
     // Gereedschap (#38): alleen als de bijl nog gemaakt kan worden.
     const tool = toolExplanation(player.tool, player.wood);
     if (tool !== null) return tool;
-    const advice = fireExplanation(player.wood, false, false);
-    if (advice !== null) return advice;
+    // Vuur en bouwen (#28, #39) zijn twee bestedingen van hetzelfde hout, dus ze
+    // staan samen op de regel: eerst het vuur (overleven), dan de bouw-hint.
+    const hints = [
+      fireExplanation(player.wood, false, false),
+      blockExplanation(player.wood),
+    ].filter((hint): hint is string => hint !== null);
+    if (hints.length > 0) return hints.join(' - ');
     // Last hint: what is actually edible here, from the same seasonal rule the
     // eating uses (#36). Nothing else to say means there is room for it.
     const food = this.nearestEdiblePlant(player.x, player.z);
@@ -1174,3 +1256,7 @@ function clamp(value: number, min: number, max: number): number {
 function clampCm(value: number, worldSize: number): number {
   return Math.round(clamp(value, 0, worldSize * 100));
 }
+
+
+
+
