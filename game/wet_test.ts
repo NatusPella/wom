@@ -38,6 +38,7 @@ import {
   warms,
 } from './fire.ts';
 import { SAVE_VERSION, SAVE_MIGRATIONS } from '../web/save-game.ts';
+import { Tool } from './tools.ts';
 
 let failed = 0;
 function check(ok: boolean, message: string): void {
@@ -433,7 +434,11 @@ function run(sim: TerrainSim, steps: number, buttons = 0): number {
   check(sim.statusLine(0) === '' || typeof sim.statusLine(0) === 'string', 'de statusregel is altijd tekst, nooit undefined');
 
   player.wood = FIRE_WOOD_COST;
-  check(sim.statusLine(0).includes('vuur'), 'met genoeg hout vertelt de HUD dat je kunt aanleggen');
+  // #38: met twee hout en geen bijl is het eerste advies de bijl; de vuurregel
+  // komt pas als er niets beters te doen is.
+  check(sim.statusLine(0).includes('bijl'), 'met genoeg hout vertelt de HUD dat C een bijl maakt');
+  player.tool = Tool.AXE;
+  check(sim.statusLine(0).includes('vuur'), 'en met gereedschap dat je een vuur kunt aanleggen');
   player.wood = 1;
   check(fireExplanation(1, false, false)?.includes('te weinig') === true, 'met te weinig hout zegt hij dat ook');
   check(canLightFire(FIRE_WOOD_COST) && !canLightFire(FIRE_WOOD_COST - 1), 'de grens voor genoeg hout klopt');
@@ -496,11 +501,12 @@ function run(sim: TerrainSim, steps: number, buttons = 0): number {
 // ---- oude saves blijven leesbaar -----------------------------------------
 
 {
-  check(SAVE_VERSION === 5, `de saveversie is opgehoogd (${SAVE_VERSION})`);
+  check(SAVE_VERSION === 6, `de saveversie is opgehoogd (${SAVE_VERSION})`);
   check(SAVE_MIGRATIONS[2] !== undefined, 'en er is een migratie van v2 naar v3');
   check(SAVE_MIGRATIONS[3] !== undefined, 'en een van v3 naar v4');
   check(SAVE_MIGRATIONS[4] !== undefined, 'en een van v4 naar v5');
-  check(STATE_VERSION === 5, `de staatsversie is opgehoogd (${STATE_VERSION})`);
+  check(SAVE_MIGRATIONS[5] !== undefined, 'en een van v5 naar v6');
+  check(STATE_VERSION === 6, `de staatsversie is opgehoogd (${STATE_VERSION})`);
 
   // Bouw met de hand een v2-save na: precies de kop die v2 schreef, zonder
   // natheid, hout en vuren. Die moet leesbaar zijn en "droog, geen vuur"
@@ -616,3 +622,4 @@ function run(sim: TerrainSim, steps: number, buttons = 0): number {
 
 console.log(failed === 0 ? 'alle nat-en-vuur-controles ok' : `${failed} controle(s) gefaald`);
 process.exit(failed === 0 ? 0 : 1);
+
