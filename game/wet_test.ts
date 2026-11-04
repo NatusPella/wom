@@ -25,9 +25,11 @@ import {
 } from './weather.ts';
 import {
   FIRE_BURN_MS,
+  FIRE_STOKE_BELOW_MS,
   FIRE_WARMTH_CM,
   FIRE_WOOD_COST,
   canLightFire,
+  canStoke,
   fireExplanation,
   isBurning,
   nearestBurning,
@@ -262,7 +264,52 @@ function run(sim: TerrainSim, steps: number, buttons = 0): number {
   check(sim.fireStates.length === 1, 'op het droge land lukt het wel');
 }
 
-// ---- warmte: binnen bereik wel, erbuiten niet ------------------------------
+// ---- een vuur onderhouden: doven en aanwakkeren (#33) ----------------------
+
+{
+  // De regel zelf, zonder wereld: hij is de bron voor de sim, de HUD en deze test.
+  check(canStoke(1, FIRE_STOKE_BELOW_MS - 1), 'een laag vuur met hout kun je aanwakkeren');
+  check(!canStoke(0, FIRE_STOKE_BELOW_MS - 1), 'zonder hout niet');
+  check(!canStoke(1, FIRE_STOKE_BELOW_MS + 1), 'een vol vuur niet');
+  check(!canStoke(1, 0), 'een gedoofd vuur niet');
+  check(fireExplanation(0, true, false) === 'vuur: USE dooft het',
+    'de HUD zegt alleen "USE dooft" als aanwakkeren niets zou doen');
+  check(fireExplanation(1, true, true)?.includes('wakkert aan') === true,
+    'en noemt het aanwakkeren als het kan');
+
+  const sim = newSim();
+  const player = sim.playerAt(0)!;
+  player.wood = FIRE_WOOD_COST + 1;
+  sim.applyInput(0, encodeInput({ buttons: Input.FIRE, yaw: 0, pitch: 0 }));
+  sim.step(FIXED_DT);
+  check(sim.fireStates.length === 1, 'een vuur om te onderhouden');
+  const woodAfterLight = player.wood;
+  check(woodAfterLight === 1, `en er is één hout over (${woodAfterLight})`);
+
+  // Op een vol vuur doet FIRE niets: geen hout weg, geen tweede vuur.
+  sim.applyInput(0, encodeInput({ buttons: Input.FIRE, yaw: 0, pitch: 0 }));
+  for (let i = 0; i < 5; i++) sim.step(FIXED_DT);
+  check(player.wood === woodAfterLight, `op een vol vuur kost aanwakkeren niets (${player.wood})`);
+  check(sim.fireStates.length === 1, 'en er komt geen tweede vuur');
+
+  // Laag vuur: één hout, en de volle brandduur terug. De knop blijft ingedrukt,
+  // dus de volgende stappen mogen niets extra kosten.
+  sim.fireStates[0]!.remainingMs = FIRE_STOKE_BELOW_MS - 1000;
+  sim.applyInput(0, encodeInput({ buttons: Input.FIRE, yaw: 0, pitch: 0 }));
+  for (let i = 0; i < 10; i++) sim.step(FIXED_DT);
+  check(sim.fireStates.length === 1 && sim.fireStates[0]!.remainingMs > FIRE_BURN_MS - 1000,
+    `aanwakkeren zet het vuur op de volle brandduur (${Math.round(sim.fireStates[0]!.remainingMs)} ms)`);
+  check(player.wood === woodAfterLight - 1,
+    `en kost precies één hout, ook als je de knop vasthoudt (${player.wood})`);
+
+  // USE bij het vuur dooft het, en de warmte is meteen weg.
+  check(sim.warmthAt(0), 'het vuur warmt nog voor het doven');
+  sim.applyInput(0, encodeInput({ buttons: Input.USE, yaw: 0, pitch: 0 }));
+  sim.step(FIXED_DT);
+  check(sim.fireStates.length === 0, 'USE dooft het vuur');
+  check(!sim.warmthAt(0), 'en de warmte is weg');
+}
+
 
 {
   check(warms(0, 0, FIRE_WARMTH_CM - 1, 0), 'net binnen bereik is warm');

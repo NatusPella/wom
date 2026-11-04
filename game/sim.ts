@@ -44,10 +44,12 @@ import {
 import {
   FIRE_BURN_MS,
   FIRE_DRY_UNITS,
+  FIRE_STOKE_WOOD_COST,
   FIRE_WOOD_COST,
   WOOD_MAX,
   WOOD_PER_PICKUP,
   canLightFire,
+  canStoke,
   fireExplanation,
   isBurning,
   nearestBurning,
@@ -533,15 +535,28 @@ export class TerrainSim implements Sim {
     const x = player.x / 100;
     const z = player.z / 100;
     if (frame !== null && (frame.buttons & Input.USE) !== 0) {
-      // Drinking works in the shallows; otherwise USE eats the nearest bush.
-      const atWater = !this.map.isUnderWater(x, z) && this.map.heightAt(x, z) <= WATER_LEVEL + 0.3;
-      if (atWater) player.thirst = Math.max(0, player.thirst - DRINK_STEP);
-      else this.eatNearby(player, x, z);
+      // A fire in reach is what the player is looking at, so USE puts it out
+      // (#33): eating or drinking next to a fire would otherwise make the one
+      // button that can extinguish it unreachable while you are warm.
+      const fire = nearestBurning(this.fires, player.x, player.z);
+      if (fire !== null) {
+        this.extinguishFire(fire.id);
+      } else {
+        // Drinking works in the shallows; otherwise USE eats the nearest bush.
+        const atWater = !this.map.isUnderWater(x, z) && this.map.heightAt(x, z) <= WATER_LEVEL + 0.3;
+        if (atWater) player.thirst = Math.max(0, player.thirst - DRINK_STEP);
+        else this.eatNearby(player, x, z);
+      }
     }
 
     this.stepWetness(player);
 
-    if (frame !== null && (frame.buttons & Input.FIRE) !== 0) this.tryLightFire(player, x, z);
+    if (frame !== null && (frame.buttons & Input.FIRE) !== 0) {
+      // FIRE on a burning fire tends it; on bare ground it lights a new one.
+      const fire = nearestBurning(this.fires, player.x, player.z);
+      if (fire !== null) this.tryStokeFire(player, fire);
+      else this.tryLightFire(player, x, z);
+    }
 
     const starving = player.thirst >= NEED_MAX || player.hunger >= NEED_MAX;
     if (starving) {
@@ -684,6 +699,29 @@ export class TerrainSim implements Sim {
   }
 
   /**
+   * Put a fire out (#33). The id comes from `nearestBurning`, so this is the same
+   * fire the HUD is talking about; removing by id rather than by index keeps a
+   * stale index from deleting a neighbour after the array shrank.
+   */
+  private extinguishFire(id: number): void {
+    const index = this.fires.findIndex((fire) => fire.id === id);
+    if (index >= 0) this.fires.splice(index, 1);
+  }
+
+  /**
+   * Feed a fire that is burning low (#33). `canStoke` is the single rule the HUD
+   * and the test use too, so "nothing happened" always has the same cause.
+   */
+  private tryStokeFire(player: PlayerState, fire: FireState): void {
+    if (!canStoke(player.wood, fire.remainingMs)) return;
+    player.wood -= FIRE_STOKE_WOOD_COST;
+    // Back to a full burn: stoking is "make this fire last", not "add sixty
+    // seconds". A single bundle buying five minutes is also what makes the
+    // threshold safe: the next stoke is minutes away, never the next frame.
+    fire.remainingMs = FIRE_BURN_MS;
+  }
+
+  /**
    * Is this player close enough to a burning fire to feel it? The HUD asks; the
    * answer comes from the same helper the drying rule uses, so the text cannot
    * promise warmth the sim is not giving.
@@ -719,10 +757,11 @@ export class TerrainSim implements Sim {
   statusLine(slot: number): string {
     const player = this.players.get(slot);
     if (!player) return '';
-    const nearFire = nearestBurning(this.fires, Math.round(player.x), Math.round(player.z)) !== null;
-    const wet = wetExplanation(this.weather, player.wetness, nearFire);
+    const fire = nearestBurning(this.fires, Math.round(player.x), Math.round(player.z));
+    const wet = wetExplanation(this.weather, player.wetness, fire !== null);
     if (wet !== null) return wet;
-    return fireExplanation(player.wood, nearFire, this.fires.length > 0) ?? '';
+    const stokable = fire !== null && canStoke(player.wood, fire.remainingMs);
+    return fireExplanation(player.wood, fire !== null, stokable) ?? '';
   }
 
   // ---- animals -------------------------------------------------------------

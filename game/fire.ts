@@ -18,6 +18,19 @@ export const FIRE_WARMTH_CM = 300;
 /** Hout per vuur: one fire costs this much wood. */
 export const FIRE_WOOD_COST = 2;
 
+/** Hout om een vuur aan te wakkeren: one bundle (#33). */
+export const FIRE_STOKE_WOOD_COST = 1;
+
+/**
+ * Stoking only works on a fire that has burned down below this (#33).
+ *
+ * Without a threshold, holding FIRE would spend the whole stack in a second: the
+ * input frame is re-applied every step while the key is down. "Only when it is
+ * low" means one press can cost at most one bundle, and holding the key costs one
+ * bundle about every three minutes - which is exactly what tending a fire is.
+ */
+export const FIRE_STOKE_BELOW_MS = 2 * 60 * 1000;
+
 /** How much wood one bundle from a bush gives. */
 export const WOOD_PER_PICKUP = 1;
 
@@ -38,6 +51,15 @@ export function isBurning(remainingMs: number): boolean {
 /** Can the player light a fire with what he is carrying? */
 export function canLightFire(wood: number): boolean {
   return wood >= FIRE_WOOD_COST;
+}
+
+/**
+ * Can this fire be stoked right now (#33)? It has to be burning, low enough to
+ * matter, and the player has to carry a bundle. One predicate for the sim, the
+ * HUD and the test, so "the button does nothing" always has the same reason.
+ */
+export function canStoke(wood: number, remainingMs: number): boolean {
+  return wood >= FIRE_STOKE_WOOD_COST && isBurning(remainingMs) && remainingMs < FIRE_STOKE_BELOW_MS;
 }
 
 /**
@@ -91,9 +113,18 @@ export function nearestBurning(
   return best;
 }
 
-/** What the fire is doing, in the player's words. */
-export function fireExplanation(wood: number, nearFire: boolean, burning: boolean): string | null {
-  if (nearFire && burning) return 'vuur: je droogt op';
+/**
+ * What the fire is doing, in the player's words.
+ *
+ * `nearFire` means a burning fire is within reach, `stokable` means it has burned
+ * low enough to take another bundle (#33). A full fire says only that USE puts it
+ * out - promising "wakkert aan" while the button would do nothing is the kind of
+ * hint that teaches a player the wrong rule.
+ */
+export function fireExplanation(wood: number, nearFire: boolean, stokable: boolean): string | null {
+  if (nearFire) {
+    return stokable ? 'vuur: FIRE wakkert aan, USE dooft het' : 'vuur: USE dooft het';
+  }
   if (wood >= FIRE_WOOD_COST) return 'hout: je kunt een vuur aanleggen';
   if (wood > 0) return 'hout: nog te weinig voor een vuur';
   return null;
