@@ -34,6 +34,7 @@ export const PAD_BUTTONS = {
   raise: 3, // Y / triangle
   lower: 1, // B / circle
   fire: 4, // LB: a shoulder button, so it is never next to "use" by accident
+  craft: 5, // RB: the other shoulder, for making the axe (#38)
 } as const;
 
 /** Which action an axis direction drives. Axis 0 = left stick X, 1 = left stick Y. */
@@ -109,13 +110,13 @@ export function applyStick(input: InputState, v: { x: number; y: number }): void
 
 /** Release every touch key. Called when the finger lifts. */
 export function releaseTouch(input: InputState): void {
-  for (const action of ['left', 'right', 'forward', 'back', 'jump', 'use', 'fire', 'raise', 'lower']) {
+  for (const action of ['left', 'right', 'forward', 'back', 'jump', 'use', 'fire', 'craft', 'raise', 'lower']) {
     input.setKey(`touch:${action}`, false);
   }
 }
 
 /** The touch action buttons, as `[action, synthetic key suffix]`. */
-export const TOUCH_BUTTONS = ['jump', 'use', 'fire', 'raise', 'lower'] as const;
+export const TOUCH_BUTTONS = ['jump', 'use', 'fire', 'craft', 'raise', 'lower'] as const;
 
 // ---- rebinding ------------------------------------------------------------
 
@@ -138,6 +139,9 @@ export function defaultBindings(): Bindings {
     // #28: light a fire from carried wood. Q is free (R/F already own the ground
     // tools) and sits next to E, the button it belongs to in spirit.
     fire: ['q', 'Q', 'pad:fire', 'touch:fire'],
+    // #38: make the axe from two wood. C sits next to E and Q, the buttons it
+    // belongs to in spirit, and RB mirrors it on a gamepad.
+    craft: ['c', 'C', 'pad:craft', 'touch:craft'],
   };
 }
 

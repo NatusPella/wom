@@ -242,6 +242,29 @@ async function makeAutumnSave() {
   return { version: SAVE_VERSION, data: Buffer.from(bytes).toString('base64') };
 }
 
+/**
+ * A save with the player standing on a bare bush and four wood in hand.
+ *
+ * Walking a real player onto a real bush would test the camera, not the axe; the
+ * save puts him there so the browser can do the part that is in question: press
+ * USE, press C, press USE again and count the wood (#38).
+ */
+async function makeAxeSave() {
+  const { TerrainSim } = await import('../game/sim.ts');
+  const { SAVE_VERSION } = await import('../web/save-game.ts');
+  const sim = new TerrainSim({ seed: 4242 });
+  sim.ensurePlayer(0);
+  const player = sim.playerAt(0);
+  // All plants bare, so USE goes to the wood path and not to eating.
+  for (const plant of sim.bushStates) plant.berries = 0;
+  const bush = sim.bushStates.find((plant) => plant.kind === 0);
+  player.x = bush.x;
+  player.z = bush.z;
+  player.wood = 4;
+  const bytes = sim.serialize();
+  return { version: SAVE_VERSION, data: Buffer.from(bytes).toString('base64') };
+}
+
 async function main() {
   const chrome = spawn(CHROME, [
     '--headless=new',
@@ -578,10 +601,13 @@ async function main() {
     await solo.send('Page.navigate', { url: BASE + '?mode=solo&touch' });
     await solo.waitFor("!!window.__womStats && window.__womStats().mode === 'solo'", 25000, 'de touchpagina');
     const touchButtons = await solo.eval("document.querySelectorAll('.touch-btn').length");
-    check(touchButtons === 5, `?touch toont vijf knoppen (${touchButtons})`);
+    check(touchButtons === 6, `?touch toont zes knoppen (${touchButtons})`);
     // #28: the fire button must be reachable on a phone too, not only on Q.
     check((await solo.eval("!!document.querySelector('.touch-fire')")) === true,
       'de knop Vuur staat er ook');
+    // #38: en de bijl, want craften is een gewone handeling.
+    check((await solo.eval("!!document.querySelector('.touch-craft')")) === true,
+      'en de knop Bijl');
     const touchTarget = await solo.eval("(() => { const r = document.querySelector('.touch-jump').getBoundingClientRect(); return Math.min(r.width, r.height); })()");
     check(touchTarget >= 44, `de touchknoppen zijn groot genoeg voor een duim (${touchTarget}px)`);
 
@@ -831,6 +857,45 @@ async function main() {
     check(autumnPlants.edibleMushrooms > 0,
       `in de herfst zijn paddenstoelen eetbaar (${autumnPlants.edibleMushrooms})`);
     check(autumnPlants.drawnMushrooms > 0, 'en worden ze getekend');
+    await solo.eval("localStorage.removeItem('wom-save-v1'); true");
+
+    // ---- gereedschap: de bijl (#38) --------------------------------------
+    // De speler staat op een kale struik met vier hout. Zonder bijl levert USE
+    // één hout, daarna maakt C een bijl van twee, en dan levert dezelfde struik
+    // er drie. Zo telt de check het verschil in opbrengst, niet de knop.
+    const axeSave = await makeAxeSave();
+    await solo.eval(`localStorage.setItem('wom-save-v1', ${JSON.stringify(JSON.stringify(axeSave))})`);
+    await solo.send('Page.navigate', { url: BASE });
+    await solo.waitFor("window.__womMode === 'menu'", 15000, 'het menu met het gereedschapswereldje');
+    await solo.eval("document.getElementById('start-solo').click()");
+    await solo.waitFor('!!window.__womStats && window.__womStats().frames > 10', 30000, 'de gereedschapswereld die laadt');
+    const beforeAxe = await solo.eval('window.__womStats().player');
+    check(beforeAxe.tool === 0, `de speler begint zonder bijl (tool ${beforeAxe.tool})`);
+    await press(solo, 'e', 'KeyE', 69);
+    await sleep(250);
+    const woodBare = await solo.eval('window.__womStats().player.wood');
+    // Zonder bijl is elke stap één hout; hoeveel stappen een toetsaanslag duurt
+    // hangt van de framerate af, dus alleen "minstens één" is eerlijk te eisen.
+    const gainBare = woodBare - beforeAxe.wood;
+    check(gainBare >= 1, `zonder bijl levert hout sprokkelen één per stap (${gainBare})`);
+    const whyAxe = await solo.eval("document.getElementById('why').textContent");
+    check(/bijl: C maakt/.test(whyAxe), `de HUD zegt dat C een bijl maakt (${whyAxe})`);
+    await press(solo, 'c', 'KeyC', 67);
+    await sleep(250);
+    const crafted = await solo.eval('window.__womStats().player');
+    check(crafted.tool === 1, `C maakt een bijl (tool ${crafted.tool})`);
+    check(crafted.wood === woodBare - 2, `en kost twee hout (${woodBare} -> ${crafted.wood})`);
+    // Met de bijl is elke stap drie hout, dus een positieve opbrengst is een
+    // veelvoud van drie. Een aanslag kan nul frames raken; daarom een paar keer.
+    let gainAxe = 0;
+    for (let attempt = 0; attempt < 3 && gainAxe === 0; attempt++) {
+      const before = await solo.eval('window.__womStats().player.wood');
+      await press(solo, 'e', 'KeyE', 69);
+      await sleep(250);
+      gainAxe = (await solo.eval('window.__womStats().player.wood')) - before;
+    }
+    check(gainAxe >= 3 && gainAxe % 3 === 0,
+      `met de bijl levert elke stap drie hout (${gainAxe})`);
     await solo.eval("localStorage.removeItem('wom-save-v1'); true");
 
     await solo.send('Page.navigate', { url: BASE + '?mode=solo&weer=sneeuw' });

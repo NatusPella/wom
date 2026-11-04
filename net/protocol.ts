@@ -19,7 +19,7 @@
 // game's STATE_VERSION, and why game/multiplayer_test.ts asserts it. When net
 // itself changes incompatibly (a new mandatory message), bump PROTO_VERSION
 // further; a state bump alone is enough to make older builds incompatible.
-export const PROTO_VERSION = 5;
+export const PROTO_VERSION = 6;
 const MAGIC = 0x57; // 'W'
 
 export const MsgType = {
@@ -200,3 +200,4 @@ export function readBye(f: Frame): ByeReason | null {
   const raw = f.payload.length > 0 ? f.payload[0] : ByeReason.KICKED;
   return raw === ByeReason.VERSION || raw === ByeReason.FULL ? raw : ByeReason.KICKED;
 }
+

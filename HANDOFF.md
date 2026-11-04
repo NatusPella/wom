@@ -255,6 +255,25 @@ Eén ding om niet opnieuw te doen: de warmte uit de lampen halen. Het vuurlicht 
 presentatie (ADR 0008); de warmte hoort bij de regel die honger en natheid
 verandert, en die moet voor host en gast identiek zijn.
 
+### Gereedschap: de bijl (#38)
+
+Van twee hout maak je met `C` een bijl; daarna levert een kale struik drie hout
+in plaats van één. De bijl is **spelerstoestand** (`PlayerState.tool`, één byte),
+dus hij reist mee in de snapshot en de save en een gast ziet en gebruikt zijn
+eigen bijl. `STATE_VERSION`/`SAVE_VERSION` 6 met migratie, `PROTO_VERSION` 6
+(ADR 0009); een v5-save leest als "geen gereedschap".
+
+- De tiende knop (`Input.CRAFT = 512`) reist in dezelfde staartbyte als `FIRE`:
+  het inputframe wordt niet langer, en een oudere gast leest de bit als 0.
+- `game/tools.ts` is de ene regel: `canCraftAxe`, `woodPerPickup` en
+  `toolExplanation`; de sim en de HUD lezen hem.
+- Pariteit: `C`, RB op de gamepad en een `Bijl`-knop op touch; hij staat in de
+  herbindlijst.
+- De bijl blijft na de dood (gereedschap); hout en natheid niet
+  (verbruiksmateriaal).
+- Geen slijtage en geen inventory: ADR 0011 legt uit waarom dat een eigen issue
+  is en geen bijproduct van dit werkitem.
+
 ### Nieuwe dieren (#35)
 
 De natuur had drie soorten die hetzelfde deden met andere getallen. Er zijn er
@@ -441,9 +460,9 @@ Drie fouten die hier duur waren, staan in de commits en in PR #21 (gemerged als 
 
 ## Checks voor je begint
 
-`npm run check` + `npm run test` moeten groen zijn (50 testbestanden), en
+`npm run check` + `npm run test` moeten groen zijn (51 testbestanden), en
 `node scripts/browser-check.mjs` hoort te eindigen met "ALLE BROWSERCONTROLES OK"
-(184 controles; het script print het aantal zelf, dus de docs kunnen niet
+(191 controles; het script print het aantal zelf, dus de docs kunnen niet
 stilletjes achterlopen). Het script zoekt `chromium` op de `PATH`; staat die er
 niet, zet dan `CHROME` naar je browser, bijvoorbeeld
 `CHROME="C:\Program Files\Google\Chrome\Application\chrome.exe"` op Windows.
@@ -454,6 +473,8 @@ lijkt maar het niet is. Hetzelfde geldt voor een machine die krap bij geheugen
 zit: dan start Chromium wel, maar vallen de audio- en springcontroles om. Kijk
 eerst naar `free -m` en `ps aux | grep chrom` voor je code gaat zoeken. De controle gebruikt bewust `127.0.0.1` en niet
 `localhost` (zie `scripts/browser-check.mjs`).
+
+
 
 
 

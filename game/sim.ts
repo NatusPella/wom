@@ -28,6 +28,13 @@ import {
   type WorldState,
 } from './state.ts';
 import { plantCapacity, plantExplanation } from './plants.ts';
+import {
+  AXE_WOOD_COST,
+  Tool,
+  canCraftAxe,
+  toolExplanation,
+  woodPerPickup,
+} from './tools.ts';
 import { Reader, Writer } from './codec.ts';
 import { FIXED_DT, STEP_HZ } from './step.ts';
 import {
@@ -107,6 +114,11 @@ export const Input = {
    * end of the frame (see `encodeInput`).
    */
   FIRE: 256,
+  /**
+   * Craft the axe (#38). The tenth bit, in the same trailing byte as FIRE: the
+   * frame does not grow, and an older peer reads it as "not pressed".
+   */
+  CRAFT: 512,
 } as const;
 
 /** A nearby resource, as the HUD needs it: how far and in which direction. */
@@ -426,6 +438,7 @@ export class TerrainSim implements Sim {
       vz: 0,
       wetness: 0,
       wood: 0,
+      tool: Tool.NONE,
     });
   }
 
@@ -563,6 +576,8 @@ export class TerrainSim implements Sim {
       else this.tryLightFire(player, x, z);
     }
 
+    if (frame !== null && (frame.buttons & Input.CRAFT) !== 0) this.tryCraftAxe(player);
+
     const starving = player.thirst >= NEED_MAX || player.hunger >= NEED_MAX;
     if (starving) {
       if (this.tickCount % STARVE_EVERY_STEPS === 0) {
@@ -602,7 +617,8 @@ export class TerrainSim implements Sim {
     player.hunger = 0;
     player.thirst = 0;
     // A fresh body starts dry and empty-handed: the wood that was in the old
-    // one is gone with it, which is the cost of dying (#28).
+    // one is gone with it, which is the cost of dying (#28). The axe stays: it is
+    // equipment, not consumables (#38).
     player.wetness = 0;
     player.wood = 0;
     player.alive = true;
@@ -647,7 +663,8 @@ export class TerrainSim implements Sim {
       }
     }
     if (!near) return;
-    player.wood = Math.min(WOOD_MAX, player.wood + WOOD_PER_PICKUP);
+    // An axe turns branches into a bundle: three wood instead of one (#38).
+    player.wood = Math.min(WOOD_MAX, player.wood + woodPerPickup(player.tool));
   }
 
   // ---- nat en vuur (#27, #28) ----------------------------------------------
@@ -734,6 +751,17 @@ export class TerrainSim implements Sim {
   }
 
   /**
+   * Make the axe from carried wood (#38). `canCraftAxe` is the same predicate the
+   * HUD uses, and holding the key cannot craft twice: once there is an axe, the
+   * answer is no.
+   */
+  private tryCraftAxe(player: PlayerState): void {
+    if (!canCraftAxe(player.tool, player.wood)) return;
+    player.wood -= AXE_WOOD_COST;
+    player.tool = Tool.AXE;
+  }
+
+  /**
    * How much of a fire's heat this player feels, 0..1 (#34). The HUD and the
    * drying rule both read this, so the number on screen and the number the sim
    * uses cannot drift. Derived from the fires and the weather the client already
@@ -775,8 +803,17 @@ export class TerrainSim implements Sim {
     const fire = nearestBurning(this.fires, Math.round(player.x), Math.round(player.z));
     const wet = wetExplanation(this.weather, player.wetness, this.warmthAt(slot));
     if (wet !== null) return wet;
-    const stokable = fire !== null && canStoke(player.wood, fire.remainingMs);
-    const advice = fireExplanation(player.wood, fire !== null, stokable);
+    // Near a burning fire the fire advice comes first: that is where the player
+    // is standing, and "make an axe" would be advice for somewhere else.
+    if (fire !== null) {
+      const stokable = canStoke(player.wood, fire.remainingMs);
+      const near = fireExplanation(player.wood, true, stokable);
+      if (near !== null) return near;
+    }
+    // Gereedschap (#38): alleen als de bijl nog gemaakt kan worden.
+    const tool = toolExplanation(player.tool, player.wood);
+    if (tool !== null) return tool;
+    const advice = fireExplanation(player.wood, false, false);
     if (advice !== null) return advice;
     // Last hint: what is actually edible here, from the same seasonal rule the
     // eating uses (#36). Nothing else to say means there is room for it.

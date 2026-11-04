@@ -14,7 +14,7 @@ import type { Sim } from '../contracts/sim.ts';
 import { decodeState } from '../game/state.ts';
 
 /** Bumped whenever the meaning of a serialized Sim changes. */
-export const SAVE_VERSION = 5;
+export const SAVE_VERSION = 6;
 
 /**
  * Upgrades for saves written by older builds. The shape of each entry is
@@ -36,12 +36,16 @@ export const SAVE_VERSION = 5;
  *
  * v4 -> v5 (#36): plants gained a kind, so autumn can grow mushrooms. A v4 plant
  * reads as a berry bush, which is what it was.
+ *
+ * v5 -> v6 (#38): a player gained a carried tool. A v5 player reads as
+ * empty-handed, which is what he was.
  */
 export const SAVE_MIGRATIONS: Record<number, Migration> = {
   1: (data) => data,
   2: (data) => data,
   3: (data) => data,
   4: (data) => data,
+  5: (data) => data,
 };
 
 /** base64 for a byte array, in chunks (String.fromCharCode(...bytes) overflows the argument limit). */
@@ -125,3 +129,4 @@ export function browserStorage(): Storage {
     };
   }
 }
+

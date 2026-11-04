@@ -444,7 +444,7 @@ async function start(): Promise<void> {
         slot: p.slot, x: p.x / 100, z: p.z / 100, health: p.health, alive: p.alive,
       })),
       player: player
-        ? { x: player.x / 100, y: player.y / 100, z: player.z / 100, health: player.health, hunger: player.hunger, thirst: player.thirst, alive: player.alive, wetness: player.wetness, wood: player.wood }
+        ? { x: player.x / 100, y: player.y / 100, z: player.z / 100, health: player.health, hunger: player.hunger, thirst: player.thirst, alive: player.alive, wetness: player.wetness, wood: player.wood, tool: player.tool }
         : null,
       // Fires and the wet-clothes line (#27, #28): read from the sim, so a check
       // proves what the player actually feels, not a copy the HUD made up.
@@ -656,6 +656,8 @@ async function start(): Promise<void> {
     // #28: the ninth bit does not fit in this byte; the frame carries it in a
     // trailing byte (see encodeInput in game/sim.ts).
     if (input.isDown('fire')) b |= Input.FIRE;
+    // #38: the tenth bit, in the same trailing byte.
+    if (input.isDown('craft')) b |= Input.CRAFT;
     return b;
   }
 
@@ -1292,7 +1294,7 @@ function wireTouch(input: InputState, enabled: boolean): () => void {
   for (const action of TOUCH_BUTTONS) {
     const el = document.createElement('button');
     el.className = `touch-btn touch-${action}`;
-    el.textContent = { jump: 'Spring', use: 'Gebruik', raise: 'Omhoog', lower: 'Omlaag', fire: 'Vuur' }[action];
+    el.textContent = { jump: 'Spring', use: 'Gebruik', raise: 'Omhoog', lower: 'Omlaag', fire: 'Vuur', craft: 'Bijl' }[action];
     el.addEventListener('pointerdown', (event) => {
       event.preventDefault();
       input.setKey(`touch:${action}`, true);
@@ -1368,6 +1370,7 @@ const ACTION_LABELS: Record<string, string> = {
   forward: 'Vooruit', back: 'Achteruit', left: 'Links', right: 'Rechts',
   jump: 'Springen', use: 'Gebruiken', raise: 'Grond omhoog', lower: 'Grond omlaag',
   fire: 'Vuur maken',
+  craft: 'Bijl maken',
 };
 
 function keyLabel(key: string): string {
