@@ -496,10 +496,11 @@ function run(sim: TerrainSim, steps: number, buttons = 0): number {
 // ---- oude saves blijven leesbaar -----------------------------------------
 
 {
-  check(SAVE_VERSION === 4, `de saveversie is opgehoogd (${SAVE_VERSION})`);
+  check(SAVE_VERSION === 5, `de saveversie is opgehoogd (${SAVE_VERSION})`);
   check(SAVE_MIGRATIONS[2] !== undefined, 'en er is een migratie van v2 naar v3');
   check(SAVE_MIGRATIONS[3] !== undefined, 'en een van v3 naar v4');
-  check(STATE_VERSION === 4, `de staatsversie is opgehoogd (${STATE_VERSION})`);
+  check(SAVE_MIGRATIONS[4] !== undefined, 'en een van v4 naar v5');
+  check(STATE_VERSION === 5, `de staatsversie is opgehoogd (${STATE_VERSION})`);
 
   // Bouw met de hand een v2-save na: precies de kop die v2 schreef, zonder
   // natheid, hout en vuren. Die moet leesbaar zijn en "droog, geen vuur"

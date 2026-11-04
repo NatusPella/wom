@@ -274,6 +274,30 @@ Waarom geen vliegende reiger: `AnimalState` heeft geen hoogte, dus echt opstijge
 vraagt een stateveld en daarmee een versiebump. Hij wacht en vlucht over de
 grond; vliegen staat in #35 als buiten scope.
 
+### Seizoensplanten (#36)
+
+Een struik draagt nu per seizoen: lente en zomer drie bessen, herfst twee, winter
+niets. Paddenstoelen bestaan alleen in de herfst (twee per plek) en zijn dan
+eetbaar; de rest van het jaar staan ze niet in de wereld.
+
+- `BushState.kind` (één byte) maakt van de plantenlijst één lijst met twee
+  soorten. `STATE_VERSION` en `SAVE_VERSION` gaan naar 5 met een migratie, en
+  `PROTO_VERSION` mee (ADR 0009). Een v4-save leest als "alles struiken", wat
+  voor die wereld waar was.
+- De seizoensregel staat puur in `game/plants.ts` (`plantCapacity`), zodat de sim
+  en de HUD hetzelfde antwoord hebben; de HUD noemt wat er te eten is, en de
+  capaciteit is dezelfde waarde die het eten gebruikt.
+- De tekening volgt de staat: `world-game.ts` tekent paddenstoelen alleen in de
+  herfst (het seizoen komt uit `(seed, tick)`, dus een gast verbergt dezelfde
+  exemplaren zonder dat er iets over de lijn gaat). Een kale struik is de
+  bestaande `bush-bare`-vorm.
+- Hout sprokkelen werkt alleen bij struiken; een paddenstoel geeft geen takken.
+
+Waarom geen tweede plantenlijst, en waarom geen paddenstoel-als-kleurvariant:
+ADR 0010. Kort: één lijst is één telling, één delta en één plek in de save; en
+een paddenstoel die aan een struik groeit en in de zomer bestaat, leert de speler
+een verkeerde regel.
+
 ### Terrein-look (#37)
 
 Het terrein had al een palet per hoogte (gras, strand, zeebodem, aarde op
@@ -417,9 +441,9 @@ Drie fouten die hier duur waren, staan in de commits en in PR #21 (gemerged als 
 
 ## Checks voor je begint
 
-`npm run check` + `npm run test` moeten groen zijn (49 testbestanden), en
+`npm run check` + `npm run test` moeten groen zijn (50 testbestanden), en
 `node scripts/browser-check.mjs` hoort te eindigen met "ALLE BROWSERCONTROLES OK"
-(179 controles; het script print het aantal zelf, dus de docs kunnen niet
+(184 controles; het script print het aantal zelf, dus de docs kunnen niet
 stilletjes achterlopen). Het script zoekt `chromium` op de `PATH`; staat die er
 niet, zet dan `CHROME` naar je browser, bijvoorbeeld
 `CHROME="C:\Program Files\Google\Chrome\Application\chrome.exe"` op Windows.
@@ -430,6 +454,7 @@ lijkt maar het niet is. Hetzelfde geldt voor een machine die krap bij geheugen
 zit: dan start Chromium wel, maar vallen de audio- en springcontroles om. Kijk
 eerst naar `free -m` en `ps aux | grep chrom` voor je code gaat zoeken. De controle gebruikt bewust `127.0.0.1` en niet
 `localhost` (zie `scripts/browser-check.mjs`).
+
 
 
 

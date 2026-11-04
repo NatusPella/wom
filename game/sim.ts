@@ -15,6 +15,7 @@ import { AnimalAction, SPECIES, decideAction, type Needs, type Perception, type 
 import {
   HEALTH_MAX,
   NEED_MAX,
+  PlantKind,
   decodeSnapshot,
   decodeState,
   encodeSnapshot,
@@ -26,6 +27,7 @@ import {
   type Snapshot,
   type WorldState,
 } from './state.ts';
+import { plantCapacity, plantExplanation } from './plants.ts';
 import { Reader, Writer } from './codec.ts';
 import { FIXED_DT, STEP_HZ } from './step.ts';
 import {
@@ -82,10 +84,12 @@ const EAT_STEP = 17;
 // Starving costs one health point every N steps (~1.2/s): about a minute and a
 // half to react once a need bottoms out, not an instant death.
 const STARVE_EVERY_STEPS = 25;
-/** Reach (cm) within which a bush can be eaten from. */
+/** Reach (cm) within which a plant can be eaten from. */
 const REACH = 220;
-/** Berries per bush and their regrow interval in ms. */
-const BUSH_CAPACITY = 3;
+/**
+ * How long one berry takes to grow back, in ms. The capacity per season lives in
+ * `game/plants.ts` (#36); this is the interval, and the weather scales it.
+ */
 const BUSH_REGROW_MS = 2000;
 
 export const Input = {
@@ -607,13 +611,16 @@ export class TerrainSim implements Sim {
   }
 
   private eatNearby(player: PlayerState, x: number, z: number): void {
+    const weather = this.weather;
     let best: BushState | null = null;
     let bestDistance = Infinity;
-    for (const bush of this.bushes) {
-      if (bush.berries <= 0) continue;
-      const distance = Math.hypot(bush.x / 100 - x, bush.z / 100 - z) * 100;
+    for (const plant of this.bushes) {
+      // Only what the season actually puts there is food (#36): a berry left in
+      // the state after the season turned is not a meal.
+      if (plant.berries <= 0 || plantCapacity(plant.kind, weather) === 0) continue;
+      const distance = Math.hypot(plant.x / 100 - x, plant.z / 100 - z) * 100;
       if (distance <= REACH && distance < bestDistance) {
-        best = bush;
+        best = plant;
         bestDistance = distance;
       }
     }
@@ -631,8 +638,10 @@ export class TerrainSim implements Sim {
   private pickUpWood(player: PlayerState, x: number, z: number): void {
     if (player.wood >= WOOD_MAX) return;
     let near = false;
-    for (const bush of this.bushes) {
-      if (Math.hypot(bush.x / 100 - x, bush.z / 100 - z) * 100 <= REACH) {
+    for (const plant of this.bushes) {
+      // Branches come from bushes, not from mushrooms (#36).
+      if (plant.kind !== PlantKind.BUSH) continue;
+      if (Math.hypot(plant.x / 100 - x, plant.z / 100 - z) * 100 <= REACH) {
         near = true;
         break;
       }
@@ -767,7 +776,28 @@ export class TerrainSim implements Sim {
     const wet = wetExplanation(this.weather, player.wetness, this.warmthAt(slot));
     if (wet !== null) return wet;
     const stokable = fire !== null && canStoke(player.wood, fire.remainingMs);
-    return fireExplanation(player.wood, fire !== null, stokable) ?? '';
+    const advice = fireExplanation(player.wood, fire !== null, stokable);
+    if (advice !== null) return advice;
+    // Last hint: what is actually edible here, from the same seasonal rule the
+    // eating uses (#36). Nothing else to say means there is room for it.
+    const food = this.nearestEdiblePlant(player.x, player.z);
+    return food !== null ? plantExplanation(food.kind) : '';
+  }
+
+  /** The closest plant with something to eat on it, within reach (cm inputs). */
+  private nearestEdiblePlant(x: number, z: number): BushState | null {
+    const weather = this.weather;
+    let best: BushState | null = null;
+    let bestDistance = Infinity;
+    for (const plant of this.bushes) {
+      if (plant.berries <= 0 || plantCapacity(plant.kind, weather) === 0) continue;
+      const distance = Math.hypot(plant.x - x, plant.z - z);
+      if (distance <= REACH && distance < bestDistance) {
+        best = plant;
+        bestDistance = distance;
+      }
+    }
+    return best;
   }
 
   // ---- animals -------------------------------------------------------------
@@ -983,17 +1013,27 @@ export class TerrainSim implements Sim {
   private stepBushes(): void {
     // Wet weather and spring speed growth up; winter nearly stops it. The
     // counter stays an integer by adding a rounded step instead of a float.
-    const speed = regrowMultiplier(this.weather);
+    const weather = this.weather;
+    const speed = regrowMultiplier(weather);
     const stepMs = Math.max(1, Math.round((1000 / STEP_HZ) * speed));
-    for (const bush of this.bushes) {
-      if (bush.berries >= BUSH_CAPACITY) {
-        bush.regrowMs = 0;
+    for (const plant of this.bushes) {
+      // How much this plant can carry is a rule of the season (#36): a bush is
+      // bare in winter, a mushroom only exists in autumn. Picking it is state.
+      const capacity = plantCapacity(plant.kind, weather);
+      if (capacity === 0) {
+        plant.berries = 0;
+        plant.regrowMs = 0;
         continue;
       }
-      bush.regrowMs += stepMs;
-      if (bush.regrowMs >= BUSH_REGROW_MS) {
-        bush.regrowMs = 0;
-        bush.berries += 1;
+      if (plant.berries > capacity) plant.berries = capacity;
+      if (plant.berries >= capacity) {
+        plant.regrowMs = 0;
+        continue;
+      }
+      plant.regrowMs += stepMs;
+      if (plant.regrowMs >= BUSH_REGROW_MS) {
+        plant.regrowMs = 0;
+        plant.berries += 1;
       }
     }
   }
@@ -1003,11 +1043,15 @@ export class TerrainSim implements Sim {
   private spawnBushes(count: number): void {
     for (let i = 0; i < count; i++) {
       const spot = this.findLand(0.05 + i * 0.07);
+      // Every fourth plant is a mushroom (#36). The kind is state, so a guest
+      // sees the same plant; the season decides whether it is edible.
+      const kind = i % 4 === 3 ? PlantKind.MUSHROOM : PlantKind.BUSH;
       this.bushes.push({
         id: i,
+        kind,
         x: Math.round(spot.x * 100),
         z: Math.round(spot.z * 100),
-        berries: BUSH_CAPACITY,
+        berries: plantCapacity(kind, this.weather),
         regrowMs: 0,
       });
     }
