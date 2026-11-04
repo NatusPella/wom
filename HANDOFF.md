@@ -61,6 +61,14 @@ Alles hieronder is gepusht en getest.
   sim. De gast krijgt status `kicked` — een eindtoestand, geen `lost` — en leest
   in het menu dat hij verwijderd is in plaats van te wachten op een herverbinding
   die de host toch weigert.
+- **Een weigering is een antwoord** (`net/protocol.ts` + `net/session.ts`,
+  ADR 0009): de wire-versie dekt de stateversie, dus een gast van een oudere
+  build wordt bij de handshake geweigerd in plaats van toegelaten en daarna stil
+  op zijn eigen wereld door te spelen. De `BYE` draagt een reden — kick, versie,
+  volle kamer — en de gast maakt daar een eindtoestand met uitleg van in plaats
+  van te blijven herverbinden. `game/multiplayer_test.ts` eist
+  `PROTO_VERSION >= STATE_VERSION`, zodat een state-bump zonder wire-bump rood
+  wordt in plaats van stil terug te schuiven.
 - **Toestemming voor STUN** (`web/net-consent.ts`): het enige verkeer dat de
   machine verlaat is de STUN-lookup, dus de speler leest eerst welke twee servers
   het zijn, wat ze leren en wat niet — en pas daarna bestaat er een
@@ -247,6 +255,11 @@ Drie fouten die hier duur waren, staan in de commits en in PR #21 (gemerged als 
 - **Een nieuwe methode op de naad hoort een ADR.** `ensurePlayer` raakte
   `contracts/sim.ts`; zonder ADR 0004 wijkt de spec af van de code en vervalt
   epic #1's eis dat ze hetzelfde zeggen.
+- **Een versienummer dat niemand ophoogt is decoratie.** Drie state-bumps, één
+  protocolversie: de handshake zei "welkom" tegen een build die de wereld niet
+  kon lezen, en die speelde daarna rustig zijn eigen spel. Sinds ADR 0009 is
+  `PROTO_VERSION >= STATE_VERSION` een test, en een weigering krijgt een reden
+  mee in plaats van een dichte verbinding.
 
 ## Checks voor je begint
 

@@ -1,6 +1,9 @@
 // Tests for session.ts (HostSession + GuestSession). Run: node net/session_test.ts
 import { createLink } from './memtransport.ts';
-import { HostSession, GuestSession } from './session.ts';
+import { HostSession, GuestSession, MAX_PLAYERS } from './session.ts';
+import {
+  makeHello, makeBye, readBye, decode, PROTO_VERSION, ByeReason, MsgType,
+} from './protocol.ts';
 import type { Sim } from '../contracts/sim.ts';
 
 let failures = 0;
@@ -152,6 +155,69 @@ function drive(host: HostSession, guest: GuestSession, link: ReturnType<typeof c
   // Daarna acht seconden stilte: 'lost' is voor wegvallen, niet voor weggestuurd.
   for (let i = 0; i < 800; i++) { guest.tick(0.01); }
   check(guest.status === 'kicked', 'na 8 s stilte nog steeds kicked, niet lost');
+}
+
+// 7. een gast met een andere wire-versie komt er niet in, en hoort waarom
+{
+  const link = createLink();
+  const host = new HostSession(new CounterSim());
+  host.accept(link.a);
+  const received: Uint8Array[] = [];
+  link.b.onmessage = (b) => received.push(b);
+  link.b.send(makeHello({ version: PROTO_VERSION - 1, token: 'oude-tab' }));
+  for (let i = 0; i < 3; i++) { link.advance(0.01); host.tick(0.01); }
+
+  const frames = received.map((b) => decode(b)).filter((f) => f !== null);
+  check(frames.length > 0, `de oude gast krijgt antwoord (${frames.length} frames)`);
+  const bye = frames.find((f) => f.type === MsgType.BYE);
+  check(!!bye, 'de host antwoordt met een BYE');
+  check(bye !== undefined && readBye(bye) === ByeReason.VERSION,
+    `met de reden 'versie' (${bye ? readBye(bye) : 'geen'})`);
+  check(host.guestCount === 0, 'de host heeft de oude gast niet toegelaten');
+  check(!frames.some((f) => f.type === MsgType.WELCOME), 'en geeft hem geen slot');
+}
+
+// 8. de gast die zo'n weigering krijgt, eindigt in 'incompatible' en stopt
+{
+  const link = createLink();
+  const guest = new GuestSession(link.b);
+  // De host antwoordt meteen met een weigering wegens versieverschil.
+  link.a.send(makeBye(ByeReason.VERSION));
+  link.advance(0.01);
+  check(guest.status === 'incompatible', `de gast leest de weigering (${guest.status})`);
+  check(!guest.ready, 'een geweigerde gast rendert niet door');
+  check(!guest.joined, 'en is niet joined');
+
+  let frames = 0;
+  const original = link.b.send.bind(link.b);
+  link.b.send = (b: Uint8Array) => { frames++; return original(b); };
+  for (let i = 0; i < 300; i++) { guest.tick(0.01); link.advance(0.01); }
+  check(frames === 0, `een geweigerde gast blijft niet aandringen (${frames} frames in 3 s)`);
+  check(guest.status === 'incompatible', 'incompatible is een eindtoestand');
+}
+
+// 9. een volle kamer zegt dat, in plaats van de verbinding stil te sluiten
+{
+  const link = createLink();
+  const host = new HostSession(new CounterSim());
+  host.accept(link.a);
+  const guests: GuestSession[] = [];
+  for (let i = 0; i < MAX_PLAYERS - 1; i++) {
+    const l = createLink();
+    host.accept(l.a);
+    const g = new GuestSession(l.b);
+    for (let k = 0; k < 100; k++) { host.tick(0.01); g.tick(0.01); l.advance(0.01); }
+    guests.push(g);
+  }
+  check(host.guestCount === MAX_PLAYERS - 1, `de kamer zit vol (${host.guestCount})`);
+
+  const extraLink = createLink();
+  host.accept(extraLink.a);
+  const extra = new GuestSession(extraLink.b);
+  for (let i = 0; i < 200; i++) { host.tick(0.01); extra.tick(0.01); extraLink.advance(0.01); }
+  check(extra.status === 'full', `de zestiende gast hoort dat de kamer vol is (${extra.status})`);
+  check(extra.assignedSlot < 0, 'en krijgt geen slot');
+  check(host.guestCount === MAX_PLAYERS - 1, 'de kamer speelt door met de bestaande spelers');
 }
 
 console.log(failures === 0 ? 'ALLE TESTS OK' : `${failures} TEST(S) GEFAALD`);

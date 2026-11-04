@@ -255,8 +255,8 @@ async function start(): Promise<void> {
   let yaw = 0;
   let pitch = -0.1;
   let guestSession: GuestSession | null = null;
-  /** Set once the removal notice has been shown, so it is not re-shown per frame. */
-  let kickedTold = false;
+  /** Set once the end-of-session notice has been shown, so it is not re-shown per frame. */
+  let endedTold = false;
   let hostSession: HostSession | null = null;
   let localSlot = SLOT_LOCAL;
   // How the two sides reach each other. Same-browser play uses the channel; two
@@ -514,14 +514,24 @@ async function start(): Promise<void> {
         hostSession?.tick(FIXED_DT);
       }
       guestSession?.tick(FIXED_DT);
-      if (guestSession && guestSession.status === 'kicked' && !kickedTold) {
-        kickedTold = true;
-        hudStatus.textContent = kickedNotice();
-        paintGuestWeather();
-        menu.hidden = false;
-        // The world is the host's; continuing to walk in a copy of it after being
-        // removed would look like the removal did not work.
-        document.exitPointerLock?.();
+      if (guestSession && !endedTold) {
+        // A refusal is an answer, not a hiccup: kicked, a build that cannot read
+        // this host's world, or a full room all end the session for good.
+        const message = guestSession.status === 'kicked' ? kickedNotice()
+          : guestSession.status === 'incompatible'
+            ? 'Deze versie van het spel past niet bij de host. Herlaad de pagina en probeer opnieuw.'
+            : guestSession.status === 'full'
+              ? 'De kamer is vol. Er kunnen geen spelers meer bij.'
+              : null;
+        if (message) {
+          endedTold = true;
+          hudStatus.textContent = message;
+          paintGuestWeather();
+          menu.hidden = false;
+          // The world is the host's; continuing to walk in a copy of it after
+          // being refused would look like the refusal did not work.
+          document.exitPointerLock?.();
+        }
       }
     },
     camera: eyeNow,
