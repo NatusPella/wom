@@ -53,6 +53,7 @@ import {
   fireExplanation,
   isBurning,
   nearestBurning,
+  warmthFromFires,
 } from './fire.ts';
 
 export { STEP_HZ, FIXED_DT } from './step.ts';
@@ -650,12 +651,14 @@ export class TerrainSim implements Sim {
    */
   private stepWetness(player: PlayerState): void {
     const weather = this.weather;
-    const fire = nearestBurning(this.fires, Math.round(player.x), Math.round(player.z));
-    if (fire !== null) {
+    // How much of the fire's heat actually arrives, not merely "is one near"
+    // (#34). Rounding to whole units keeps the stored wetness an exact integer.
+    const drying = Math.round(FIRE_DRY_UNITS * this.warmthAt(player.slot));
+    if (drying > 0) {
       // A fire does not stop the rain, but it stops the rain from winning: while
-      // the player is close enough to feel it, he is drying, not soaking. Without
-      // this a fire in a downpour would be useless exactly when it matters most.
-      player.wetness = Math.max(0, player.wetness - FIRE_DRY_UNITS);
+      // the player can feel enough heat, he is drying, not soaking. Without this
+      // a fire in a downpour would be useless exactly when it matters most.
+      player.wetness = Math.max(0, player.wetness - drying);
       return;
     }
     const soak = soakSteps(weather);
@@ -722,14 +725,15 @@ export class TerrainSim implements Sim {
   }
 
   /**
-   * Is this player close enough to a burning fire to feel it? The HUD asks; the
-   * answer comes from the same helper the drying rule uses, so the text cannot
-   * promise warmth the sim is not giving.
+   * How much of a fire's heat this player feels, 0..1 (#34). The HUD and the
+   * drying rule both read this, so the number on screen and the number the sim
+   * uses cannot drift. Derived from the fires and the weather the client already
+   * has: it never travels the wire.
    */
-  warmthAt(slot: number): boolean {
+  warmthAt(slot: number): number {
     const player = this.players.get(slot);
-    if (!player) return false;
-    return nearestBurning(this.fires, Math.round(player.x), Math.round(player.z)) !== null;
+    if (!player) return 0;
+    return warmthFromFires(this.fires, player.x, player.z, this.weather);
   }
 
   /** The fires as the renderer and the tests want them (read-only). */
@@ -741,8 +745,10 @@ export class TerrainSim implements Sim {
   chillFor(slot: number): number {
     const player = this.players.get(slot);
     if (!player) return 1;
-    if (nearestBurning(this.fires, Math.round(player.x), Math.round(player.z)) !== null) return 1;
-    return chillFactor(this.weather, player.wetness);
+    const base = chillFactor(this.weather, player.wetness);
+    // Heat takes the edge off instead of switching the cold off (#34): full
+    // warmth eats all of the extra hunger, half warmth only half of it.
+    return 1 + (base - 1) * (1 - this.warmthAt(slot));
   }
 
   /**
@@ -758,7 +764,7 @@ export class TerrainSim implements Sim {
     const player = this.players.get(slot);
     if (!player) return '';
     const fire = nearestBurning(this.fires, Math.round(player.x), Math.round(player.z));
-    const wet = wetExplanation(this.weather, player.wetness, fire !== null);
+    const wet = wetExplanation(this.weather, player.wetness, this.warmthAt(slot));
     if (wet !== null) return wet;
     const stokable = fire !== null && canStoke(player.wood, fire.remainingMs);
     return fireExplanation(player.wood, fire !== null, stokable) ?? '';

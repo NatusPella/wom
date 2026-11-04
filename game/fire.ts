@@ -9,6 +9,8 @@
 // game/weather.ts: a rule that is only reachable through a whole simulated
 // world is a rule nobody tests on its own.
 
+import { isCold, rainIntensity, type WeatherState } from './weather.ts';
+
 /** How long one fire burns, in milliseconds. Five minutes: long enough to matter. */
 export const FIRE_BURN_MS = 5 * 60 * 1000;
 
@@ -73,6 +75,40 @@ export function warms(fx: number, fz: number, px: number, pz: number): boolean {
   const dx = fx - px;
   const dz = fz - pz;
   return dx * dx + dz * dz <= FIRE_WARMTH_CM * FIRE_WARMTH_CM;
+}
+
+/**
+ * How much of a fire's heat arrives at `distanceCm`, 0..1 (#34).
+ *
+ * `warms` answers "is it in reach"; this answers "how much of it reaches me".
+ * The distance term is linear to zero at the edge of the warmth radius, so the
+ * drying rate and the chill it takes away fade out instead of switching off.
+ * Rain steals heat and a cold winter night does too; a fire still helps in a
+ * storm, just less. It is a pure function of the weather both clients already
+ * derive from `(seed, tick)`, so nothing extra travels the wire.
+ */
+export function fireWarmthAt(distanceCm: number, w: WeatherState): number {
+  if (!Number.isFinite(distanceCm) || distanceCm >= FIRE_WARMTH_CM) return 0;
+  const near = Math.max(0, 1 - distanceCm / FIRE_WARMTH_CM);
+  const rain = 1 - 0.4 * rainIntensity(w);
+  const cold = isCold(w) ? 0.75 : 1;
+  return near * rain * cold;
+}
+
+/** The strongest warmth any burning fire gives at (x, z); 0 when none is in reach. */
+export function warmthFromFires(
+  fires: ReadonlyArray<{ x: number; z: number; remainingMs: number }>,
+  x: number,
+  z: number,
+  w: WeatherState,
+): number {
+  let best = 0;
+  for (const fire of fires) {
+    if (!isBurning(fire.remainingMs)) continue;
+    const value = fireWarmthAt(Math.hypot(fire.x - x, fire.z - z), w);
+    if (value > best) best = value;
+  }
+  return best;
 }
 
 /**

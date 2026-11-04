@@ -329,14 +329,16 @@ export function chillFactor(w: WeatherState, wetness: number): number {
 /**
  * What the wet clothes are doing to the player, in his words.
  *
- * `nearFire` comes from the world (game/fire.ts), not from the weather: a fire
- * is a thing standing somewhere, not a property of the sky. It is passed in
- * rather than looked up so this stays pure and the HUD and the sim still read
- * one function.
+ * `warmth` is how much of a fire's heat reaches him, 0..1 (#34), computed by the
+ * world from the same fires and weather the sim uses. It is passed in rather
+ * than looked up so this stays pure and the HUD and the sim still read one
+ * function; a weak fire (far away, or rained on) dries him, but "zwak" says so
+ * instead of promising a warm hearth.
  */
-export function wetExplanation(w: WeatherState, wetness: number, nearFire: boolean): string | null {
+export function wetExplanation(w: WeatherState, wetness: number, warmth: number): string | null {
   if (wetness < WET_NOTICEABLE) return null;
-  if (nearFire) return 'vuur: je kleren drogen';
+  if (warmth >= 0.75) return 'vuur: je kleren drogen';
+  if (warmth > 0) return 'vuur: je kleren drogen, maar zwak';
   if (isCold(w) && wetness >= WET_MAX / 2) return 'nat en koud: je kleren koelen je af';
   if (w.kind === WeatherKind.STORM) return 'nat: je kleren zijn doorweekt';
   return 'nat: je kleren zijn nat';
