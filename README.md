@@ -76,6 +76,8 @@ presentatie, het weer en de kou blijven hetzelfde.
 - **Besluit over de grens runtime vs wereld**:
   `.specs-fire/standards/adr/0001-de-naad-runtime-vs-wereld.md`.
 - **Besluit over delta-snapshots**: `.specs-fire/standards/adr/0002-snapshots-als-delta.md`.
+- **Besluit over weer als pure functie**:
+  `.specs-fire/standards/adr/0003-weer-als-pure-functie.md`.
 - **Besluit over `ensurePlayer`**: `.specs-fire/standards/adr/0004-ensure-player-in-de-naad.md`.
 - **Besluit over weer-effecten in de renderlaag**:
   `.specs-fire/standards/adr/0005-weer-effecten-in-de-renderlaag.md`.
@@ -83,6 +85,10 @@ presentatie, het weer en de kou blijven hetzelfde.
   `.specs-fire/standards/adr/0006-gladheid-is-snelheid-in-de-sim.md`.
 - **Besluit over natheid en vuur als toestand**:
   `.specs-fire/standards/adr/0007-natheid-en-vuur-als-toestand.md`.
+- **Besluit over het licht van een vuur in de renderlaag**:
+  `.specs-fire/standards/adr/0008-vuurlicht-in-de-renderlaag.md`.
+- **Besluit over de wire-versie en een weigering met reden**:
+  `.specs-fire/standards/adr/0009-wire-versie-dekt-de-stateversie.md`.
 - **De game**: `epics/04-de-game.md` (survival + utility-AI-natuur).
 - **Uitvoerbare contracten**: `contracts/` (TypeScript; `npm run check` = `tsc --noEmit`).
 - **Epics**: `epics/` — één GitHub-issue-body per epic.
