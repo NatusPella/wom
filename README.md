@@ -90,6 +90,7 @@ presentatie, het weer en de kou blijven hetzelfde.
 - **Besluit over de wire-versie en een weigering met reden**:
   `.specs-fire/standards/adr/0009-wire-versie-dekt-de-stateversie.md`.
 - **De game**: `epics/04-de-game.md` (survival + utility-AI-natuur).
+- **Inhoud**: `epics/05-inhoud.md` (vuur, levende wereld en bouwen).
 - **Uitvoerbare contracten**: `contracts/` (TypeScript; `npm run check` = `tsc --noEmit`).
 - **Epics**: `epics/` — één GitHub-issue-body per epic.
 - **Planning en wat er nog open is**: `HANDOFF.md`.
