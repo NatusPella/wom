@@ -201,6 +201,25 @@ async function makeWinterSave() {
   return { version: SAVE_VERSION, data: Buffer.from(bytes).toString('base64') };
 }
 
+/**
+ * A save of a world where the player already carries enough wood for a fire.
+ *
+ * Wood is picked up in the world, and walking a real player onto a real bush
+ * from here would test the camera, not the fire. So the save is built with the
+ * sim that owns the rule (`FIRE_WOOD_COST`), and the browser then has to do the
+ * only thing that is really in question: press Q and see a fire.
+ */
+async function makeWoodSave() {
+  const { TerrainSim } = await import('../game/sim.ts');
+  const { FIRE_WOOD_COST } = await import('../game/fire.ts');
+  const { SAVE_VERSION } = await import('../web/save-game.ts');
+  const sim = new TerrainSim({ seed: 4242 });
+  sim.ensurePlayer(0);
+  sim.playerAt(0).wood = FIRE_WOOD_COST;
+  const bytes = sim.serialize();
+  return { version: SAVE_VERSION, data: Buffer.from(bytes).toString('base64') };
+}
+
 async function main() {
   const chrome = spawn(CHROME, [
     '--headless=new',
@@ -322,6 +341,15 @@ async function main() {
     check(/%$/.test(hud.thirst) && /%$/.test(hud.hunger), `de HUD toont dorst en honger (${hud.thirst}, ${hud.hunger})`);
     check(/·/.test(hud.weather) && /°/.test(hud.weather), `de HUD toont het weer (${hud.weather})`);
     check(hud.status.length > 0, `de statusregel leeft (${hud.status})`);
+    // #27: wetness is a need-like value the player must be able to read, so it
+    // gets a bar with its own accessible value, not only a line of text.
+    const wetHud = await solo.eval(`({
+      text: document.getElementById('wet').textContent,
+      now: document.getElementById('wet-meter').getAttribute('aria-valuenow'),
+    })`);
+    check(/%$/.test(wetHud.text), `de HUD toont hoe nat je bent (${wetHud.text})`);
+    check(wetHud.now === String(parseInt(wetHud.text, 10)),
+      `en de meter voor slechtzienden leest hetzelfde (${wetHud.now})`);
 
     // The needs must visibly drain: leave the game running.
     const t0 = await solo.eval('window.__womStats()');
@@ -510,7 +538,10 @@ async function main() {
     await solo.send('Page.navigate', { url: BASE + '?mode=solo&touch' });
     await solo.waitFor("!!window.__womStats && window.__womStats().mode === 'solo'", 25000, 'de touchpagina');
     const touchButtons = await solo.eval("document.querySelectorAll('.touch-btn').length");
-    check(touchButtons === 4, `?touch toont vier knoppen (${touchButtons})`);
+    check(touchButtons === 5, `?touch toont vijf knoppen (${touchButtons})`);
+    // #28: the fire button must be reachable on a phone too, not only on Q.
+    check((await solo.eval("!!document.querySelector('.touch-fire')")) === true,
+      'de knop Vuur staat er ook');
     const touchTarget = await solo.eval("(() => { const r = document.querySelector('.touch-jump').getBoundingClientRect(); return Math.min(r.width, r.height); })()");
     check(touchTarget >= 44, `de touchknoppen zijn groot genoeg voor een duim (${touchTarget}px)`);
 
@@ -652,6 +683,49 @@ async function main() {
     // vorige sessie of een andere pagina kan komen aanwaaien.
     const dryWet = await solo.eval('window.__womStats().weather.wetness');
     check(dryWet === 0, `en de grond is kurkdroog (${dryWet})`);
+
+    // ---- een vuur maken (#28) --------------------------------------------
+    // De hele keten in de browser: hout in de hand, Q indrukken, een vuur in de
+    // sim, een vuur in beeld, en een regel die zegt dat je erbij droogt. De save
+    // wordt vooraf gebouwd zodat dit over het vuur gaat en niet over lopen naar
+    // een struik.
+    const woodSave = await makeWoodSave();
+    await solo.eval(`localStorage.setItem('wom-save-v1', ${JSON.stringify(JSON.stringify(woodSave))})`);
+    await solo.send('Page.navigate', { url: BASE });
+    await solo.waitFor("window.__womMode === 'menu'", 15000, 'het menu met de wereld met hout');
+    await solo.eval("document.getElementById('start-solo').click()");
+    await solo.waitFor('window.__womStats().frames > 5', 30000, 'de wereld met hout');
+    const woodBefore = await solo.eval('window.__womStats().player');
+    check(woodBefore.wood >= 2, `de speler heeft hout (${woodBefore.wood})`);
+    check(/hout/.test(await solo.eval("document.getElementById('why').textContent")),
+      'en de HUD zegt dat een vuur kan');
+
+    await press(solo, 'q', 'KeyQ', 81);
+    const fireLit = await solo.waitFor('window.__womStats().fires.length === 1', 5000, 'een vuur in de sim');
+    check(fireLit, 'Q legt een vuur aan');
+    const fireStats = await solo.eval('window.__womStats()');
+    check(fireStats.player.wood < woodBefore.wood,
+      `en dat kost hout (${woodBefore.wood} -> ${fireStats.player.wood})`);
+    check(fireStats.fires[0].remainingMs > 0, `het vuur brandt (${fireStats.fires[0].remainingMs} ms)`);
+    check(Math.hypot(fireStats.fires[0].x - fireStats.player.x, fireStats.fires[0].z - fireStats.player.z) < 0.05,
+      'op de plek waar de speler staat');
+
+    // The sim having a fire is not the same as the fire being drawn: this is the
+    // seam (#28 + ADR 0005), so both sides are checked.
+    const drawnFires = await solo.waitFor('window.__womStats().drawnFires === 1', 5000, 'een getekend vuur');
+    check(drawnFires, `en het vuur wordt getekend (${fireStats.drawnFires})`);
+    const fireWhy = await solo.eval("document.getElementById('why').textContent");
+    check(/vuur: je droogt op/.test(fireWhy), `de HUD zegt wat het vuur doet (${fireWhy})`);
+
+    // A second press on the same spot must not burn a whole stack: the sim
+    // refuses a fire on top of a fire, and the browser proves the rule holds
+    // through the real key path rather than only in the unit test.
+    await press(solo, 'q', 'KeyQ', 81);
+    await sleep(300);
+    const stillOne = await solo.eval('window.__womStats()');
+    check(stillOne.fires.length === 1, `een tweede Q op dezelfde plek maakt geen tweede vuur (${stillOne.fires.length})`);
+
+    await solo.eval("localStorage.removeItem('wom-save-v1'); true");
 
     await solo.send('Page.navigate', { url: BASE + '?mode=solo&weer=sneeuw' });
     await solo.waitFor("!!window.__womStats && window.__womStats().mode === 'solo'", 25000, 'de sneeuwpagina');

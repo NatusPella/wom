@@ -21,13 +21,37 @@ import {
   encodeState,
   type AnimalState,
   type BushState,
+  type FireState,
   type PlayerState,
   type Snapshot,
   type WorldState,
 } from './state.ts';
 import { Reader, Writer } from './codec.ts';
 import { FIXED_DT, STEP_HZ } from './step.ts';
-import { needRates, regrowMultiplier, slipperiness, tractionPerSecond, weatherAt, type WeatherState } from './weather.ts';
+import {
+  WET_MAX,
+  chillFactor,
+  drySteps,
+  needRates,
+  regrowMultiplier,
+  slipperiness,
+  soakSteps,
+  tractionPerSecond,
+  weatherAt,
+  wetExplanation,
+  type WeatherState,
+} from './weather.ts';
+import {
+  FIRE_BURN_MS,
+  FIRE_DRY_UNITS,
+  FIRE_WOOD_COST,
+  WOOD_MAX,
+  WOOD_PER_PICKUP,
+  canLightFire,
+  fireExplanation,
+  isBurning,
+  nearestBurning,
+} from './fire.ts';
 
 export { STEP_HZ, FIXED_DT } from './step.ts';
 
@@ -70,9 +94,14 @@ export const Input = {
   USE: 32,
   RAISE: 64,
   LOWER: 128,
+  /**
+   * Light a fire from the wood the player carries (#28). This is the ninth bit,
+   * so it does not fit in the buttons byte; it travels in a trailing byte at the
+   * end of the frame (see `encodeInput`).
+   */
+  FIRE: 256,
 } as const;
 
-/** One decoded input frame: the buttons plus the view direction. */
 /** A nearby resource, as the HUD needs it: how far and in which direction. */
 export interface Supply {
   /** Distance in metres. */
@@ -81,24 +110,40 @@ export interface Supply {
   bearing: number;
 }
 
+/** One decoded input frame: the buttons plus the view direction. */
 export interface InputFrame {
   buttons: number;
   yaw: number;
   pitch: number;
 }
 
+/**
+ * The buttons plus the view direction.
+ *
+ * A ninth button bit (#28, FIRE) does not fit in the buttons byte, so it travels
+ * as one extra byte at the END of the frame (6 bytes instead of 5). Appending
+ * rather than inserting keeps the first five bytes exactly where they were: a
+ * reader that does not know about the extra byte reads the same buttons and view
+ * it always did and simply never sees the new bit.
+ */
 export function encodeInput(frame: InputFrame): Uint8Array {
-  const w = new Writer(6);
-  w.u8(frame.buttons);
+  const w = new Writer(7);
+  w.u8(frame.buttons & 0xff);
   w.i16(frame.yaw);
   w.i16(frame.pitch);
+  w.u8((frame.buttons >>> 8) & 0xff);
   return w.finish();
 }
 
 export function decodeInput(bytes: Uint8Array): InputFrame | null {
   try {
     const r = new Reader(bytes);
-    return { buttons: r.u8(), yaw: r.i16(), pitch: r.i16() };
+    const low = r.u8();
+    const yaw = r.i16();
+    const pitch = r.i16();
+    // A frame from before #28 ends here; the new bit is simply absent.
+    const high = r.remaining >= 1 ? r.u8() : 0;
+    return { buttons: low | (high << 8), yaw, pitch };
   } catch {
     return null;
   }
@@ -132,6 +177,13 @@ export class TerrainSim implements Sim {
   private players = new Map<number, PlayerState>();
   private animals: AnimalState[] = [];
   private bushes: BushState[] = [];
+  private fires: FireState[] = [];
+  /**
+   * Next fire id; a fire keeps its id for its whole life, so it is never reused.
+   * Ids wrap at 65536 because the wire and the save give them two bytes; that
+   * cannot collide with a live fire, since a fire burns for five minutes.
+   */
+  private nextFireId = 0;
   private tracker = new TerrainTracker();
   /** Pending local inputs per slot, applied on the next step. */
   private pending = new Map<number, InputFrame>();
@@ -187,6 +239,7 @@ export class TerrainSim implements Sim {
 
     this.stepAnimals();
     this.stepBushes();
+    this.stepFires();
   }
 
   snapshot(): Uint8Array {
@@ -195,6 +248,7 @@ export class TerrainSim implements Sim {
       players: this.playerList(),
       animals: this.animals,
       bushes: this.bushes,
+      fires: this.fires,
       terrain: this.tracker.drain(),
     };
     return encodeSnapshot(snap);
@@ -207,6 +261,7 @@ export class TerrainSim implements Sim {
       players: this.playerList(),
       animals: this.animals,
       bushes: this.bushes,
+      fires: this.fires,
       rngState: this.rngState,
     };
     const heights = new Uint8Array(this.map.heights.length);
@@ -228,6 +283,9 @@ export class TerrainSim implements Sim {
     this.players = new Map(state.players.map((p) => [p.slot, p]));
     this.animals = state.animals.map(restoreAnimal);
     this.bushes = state.bushes;
+    this.fires = state.fires;
+    // A restored fire keeps its id, so the next new one must not collide with it.
+    this.nextFireId = this.fires.reduce((max, f) => Math.max(max, f.id + 1), 0);
     this.pending.clear();
     this.weatherCache = null;
     // A joining guest already has the full state, so only real edits travel as
@@ -244,6 +302,8 @@ export class TerrainSim implements Sim {
     this.players = new Map(snap.players.map((p) => [p.slot, p]));
     this.animals = snap.animals.map(restoreAnimal);
     this.bushes = snap.bushes;
+    this.fires = snap.fires;
+    this.nextFireId = this.fires.reduce((max, f) => Math.max(max, f.id + 1), 0);
     if (snap.terrain.nodes.length > 0) {
       for (const node of snap.terrain.nodes) {
         const index = node.iz * TERRAIN_SAMPLES + node.ix;
@@ -357,6 +417,8 @@ export class TerrainSim implements Sim {
       onGround: true,
       vx: 0,
       vz: 0,
+      wetness: 0,
+      wood: 0,
     });
   }
 
@@ -460,7 +522,7 @@ export class TerrainSim implements Sim {
     // Weather scales the *interval*, not the amount: one whole milli-need per
     // period keeps the stored state an exact integer, so a deserialized world
     // continues identically without carrying fractional state around.
-    const rates = needRates(this.weather);
+    const rates = needRates(this.weather, player.wetness);
     if (this.tickCount % scaledEvery(THIRST_EVERY_STEPS, rates.thirst) === 0) {
       player.thirst = Math.min(NEED_MAX, player.thirst + 1);
     }
@@ -476,6 +538,10 @@ export class TerrainSim implements Sim {
       if (atWater) player.thirst = Math.max(0, player.thirst - DRINK_STEP);
       else this.eatNearby(player, x, z);
     }
+
+    this.stepWetness(player);
+
+    if (frame !== null && (frame.buttons & Input.FIRE) !== 0) this.tryLightFire(player, x, z);
 
     const starving = player.thirst >= NEED_MAX || player.hunger >= NEED_MAX;
     if (starving) {
@@ -515,6 +581,10 @@ export class TerrainSim implements Sim {
     player.health = HEALTH_MAX;
     player.hunger = 0;
     player.thirst = 0;
+    // A fresh body starts dry and empty-handed: the wood that was in the old
+    // one is gone with it, which is the cost of dying (#28).
+    player.wetness = 0;
+    player.wood = 0;
     player.alive = true;
     player.onGround = true;
     this.deaths.delete(player.slot);
@@ -531,9 +601,128 @@ export class TerrainSim implements Sim {
         bestDistance = distance;
       }
     }
-    if (!best) return;
+    if (!best) {
+      // A bush that has been picked bare still has branches. Without this the
+      // only way to get wood would be to wait for berries, which turns "make a
+      // fire before you freeze" into a waiting game (#28).
+      this.pickUpWood(player, x, z);
+      return;
+    }
     player.hunger = Math.max(0, player.hunger - EAT_STEP);
     if (this.tickCount % STEP_HZ === 0) best.berries = Math.max(0, best.berries - 1);
+  }
+
+  private pickUpWood(player: PlayerState, x: number, z: number): void {
+    if (player.wood >= WOOD_MAX) return;
+    let near = false;
+    for (const bush of this.bushes) {
+      if (Math.hypot(bush.x / 100 - x, bush.z / 100 - z) * 100 <= REACH) {
+        near = true;
+        break;
+      }
+    }
+    if (!near) return;
+    player.wood = Math.min(WOOD_MAX, player.wood + WOOD_PER_PICKUP);
+  }
+
+  // ---- nat en vuur (#27, #28) ----------------------------------------------
+
+  /**
+   * Wet clothes: rain soaks them, a fire dries them, and a dry sky does the rest.
+   *
+   * Integer arithmetic throughout: the state has to survive a round trip through
+   * the save byte for byte, and a float accumulator would drift away from it.
+   */
+  private stepWetness(player: PlayerState): void {
+    const weather = this.weather;
+    const fire = nearestBurning(this.fires, Math.round(player.x), Math.round(player.z));
+    if (fire !== null) {
+      // A fire does not stop the rain, but it stops the rain from winning: while
+      // the player is close enough to feel it, he is drying, not soaking. Without
+      // this a fire in a downpour would be useless exactly when it matters most.
+      player.wetness = Math.max(0, player.wetness - FIRE_DRY_UNITS);
+      return;
+    }
+    const soak = soakSteps(weather);
+    if (soak !== null) {
+      if (this.tickCount % soak === 0) {
+        player.wetness = Math.min(WET_MAX, player.wetness + 1);
+      }
+      return;
+    }
+    if (this.tickCount % drySteps(weather) === 0) {
+      player.wetness = Math.max(0, player.wetness - 1);
+    }
+  }
+
+  /**
+   * Light a fire where the player stands, from the wood he carries.
+   *
+   * No fire on top of a fire: a player who holds the button down would otherwise
+   * burn his whole stack on one spot in a second, and the second fire would be
+   * invisible under the first. And no fire at or below the waterline: a fire has
+   * to stand on dry land.
+   */
+  private tryLightFire(player: PlayerState, x: number, z: number): void {
+    if (!canLightFire(player.wood)) return;
+    if (this.map.heightAt(x, z) <= WATER_LEVEL) return;
+    const px = Math.round(player.x);
+    const pz = Math.round(player.z);
+    if (nearestBurning(this.fires, px, pz) !== null) return;
+    player.wood -= FIRE_WOOD_COST;
+    this.fires.push({ id: this.nextFireId, x: px, z: pz, remainingMs: FIRE_BURN_MS });
+    this.nextFireId = (this.nextFireId + 1) & 0xffff;
+  }
+
+  /** Burn every fire down by one step; an extinguished fire leaves the world. */
+  private stepFires(): void {
+    const stepMs = 1000 / STEP_HZ;
+    for (const fire of this.fires) {
+      fire.remainingMs = Math.max(0, fire.remainingMs - stepMs);
+    }
+    this.fires = this.fires.filter((fire) => isBurning(fire.remainingMs));
+  }
+
+  /**
+   * Is this player close enough to a burning fire to feel it? The HUD asks; the
+   * answer comes from the same helper the drying rule uses, so the text cannot
+   * promise warmth the sim is not giving.
+   */
+  warmthAt(slot: number): boolean {
+    const player = this.players.get(slot);
+    if (!player) return false;
+    return nearestBurning(this.fires, Math.round(player.x), Math.round(player.z)) !== null;
+  }
+
+  /** The fires as the renderer and the tests want them (read-only). */
+  get fireStates(): ReadonlyArray<FireState> {
+    return this.fires;
+  }
+
+  /** How much the cold bites this player right now, for the HUD explanation. */
+  chillFor(slot: number): number {
+    const player = this.players.get(slot);
+    if (!player) return 1;
+    if (nearestBurning(this.fires, Math.round(player.x), Math.round(player.z)) !== null) return 1;
+    return chillFactor(this.weather, player.wetness);
+  }
+
+  /**
+   * The one line that explains what is happening to this player's body (#27,
+   * #28): wet clothes, a fire, or the need for a fire.
+   *
+   * Built here rather than in web/main.ts because it needs the weather, the
+   * fires and the player at once; the HUD only has to print it. Order matters:
+   * something that is hurting the player comes before advice about what he could
+   * do, or the warning is buried under a hint.
+   */
+  statusLine(slot: number): string {
+    const player = this.players.get(slot);
+    if (!player) return '';
+    const nearFire = nearestBurning(this.fires, Math.round(player.x), Math.round(player.z)) !== null;
+    const wet = wetExplanation(this.weather, player.wetness, nearFire);
+    if (wet !== null) return wet;
+    return fireExplanation(player.wood, nearFire, this.fires.length > 0) ?? '';
   }
 
   // ---- animals -------------------------------------------------------------

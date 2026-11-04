@@ -1,9 +1,11 @@
 // Tests for world-game.ts (the WorldProvider on the survival sim).
 // Run: node game/world-game_test.ts
-import { GameWorld } from './world-game.ts';
+import { GameWorld, playerLook, playerMaterialKey } from './world-game.ts';
 import { FIXED_DT, Input, STEP_HZ, TerrainSim, encodeInput } from './sim.ts';
 import { WORLD_SIZE } from './terrain-data.ts';
 import { workerMesher, type TerrainRequest, meshFromHeights, toGeometry } from './terrain-mesh.ts';
+import { FIRE_WOOD_COST } from './fire.ts';
+import { WET_MAX } from './weather.ts';
 
 let failures = 0;
 function check(cond: boolean, msg: string) {
@@ -167,7 +169,98 @@ function check(cond: boolean, msg: string) {
 }
 
 
-// ---- terrain mesh offload -------------------------------------------------
+// ---- vuur en natte kleren in de wereld (#27, #28) -------------------------
+
+// A fire is a world object, so it must be drawn at the spot the sim put it, on
+// the ground, for host and guest alike.
+{
+  const sim = new TerrainSim({ seed: 61, animals: 0, bushes: 3 });
+  sim.ensurePlayer(0);
+  const player = sim.playerAt(0)!;
+  player.wood = FIRE_WOOD_COST;
+  sim.applyInput(0, encodeInput({ buttons: Input.FIRE, yaw: 0, pitch: 0 }));
+  sim.step(FIXED_DT);
+  check(sim.fireStates.length === 1, `de sim heeft een vuur (${sim.fireStates.length})`);
+
+  const world = new GameWorld(sim);
+  await world.load();
+  const fires = world.renderables().filter((i) => i.materialKey === 'fire');
+  check(fires.length === 1, `het vuur wordt getekend (${fires.length})`);
+  const fire = sim.fireStates[0];
+  const m = fires[0].matrix!;
+  check(Math.abs(m[12] - fire.x / 100) < 1e-4 && Math.abs(m[14] - fire.z / 100) < 1e-4,
+    'op de plek waar de sim hem neerzette');
+  check(Math.abs(m[13] - sim.heightAt(fire.x / 100, fire.z / 100)) < 0.05,
+    'en op de grond, niet erboven of eronder');
+  check(GameWorld.palette().fire !== undefined, 'het vuur heeft een eigen kleur');
+
+  // A guest that never saw the fire being lit still draws it, from the snapshot.
+  const guest = new GameWorld(sim, { localSlot: 1 });
+  await guest.load();
+  guest.feedSnapshot(sim.snapshot());
+  guest.update(FIXED_DT, { x: 0, y: 0, z: 0 });
+  check(guest.renderables().filter((i) => i.materialKey === 'fire').length === 1,
+    'een gast ziet het vuur via de snapshot');
+}
+
+// A fire that burned out disappears from the drawing, not just from the sim.
+{
+  const sim = new TerrainSim({ seed: 62, animals: 0, bushes: 2 });
+  sim.ensurePlayer(0);
+  sim.playerAt(0)!.wood = FIRE_WOOD_COST;
+  sim.applyInput(0, encodeInput({ buttons: Input.FIRE, yaw: 0, pitch: 0 }));
+  sim.step(FIXED_DT);
+  const world = new GameWorld(sim);
+  await world.load();
+  check(world.renderables().some((i) => i.materialKey === 'fire'), 'het vuur brandt en is zichtbaar');
+
+  const fire = sim.fireStates[0];
+  fire.remainingMs = 0;
+  sim.step(FIXED_DT);
+  world.update(FIXED_DT, { x: 0, y: 0, z: 0 });
+  check(sim.fireStates.length === 0, 'een gedoofd vuur wordt opgeruimd in de sim');
+  check(!world.renderables().some((i) => i.materialKey === 'fire'), 'en verdwijnt uit beeld');
+}
+
+// Wet clothes: dry is the old colour exactly, soaked is visibly darker, and the
+// buckets are monotone so the body cannot flicker while it dries.
+{
+  const dry = playerLook(0);
+  check(dry[0] === GameWorld.palette().player[0] && dry[1] === GameWorld.palette().player[1]
+    && dry[2] === GameWorld.palette().player[2], 'droge kleren houden precies de oude kleur');
+
+  const soaked = playerLook(WET_MAX);
+  check(soaked[0] < dry[0] && soaked[1] < dry[1] && soaked[2] < dry[2],
+    `doorweekte kleren zijn donkerder (${soaked.map((v) => v.toFixed(2)).join(', ')})`);
+  // Every shade is darker than dry; the deep ones sit in the 0.55-0.8 band, so
+  // the soak reads clearly without turning the player into a black box.
+  const shadeRatio = (shade: number): number => playerLook((shade / 3) * WET_MAX)[2] / dry[2];
+  check(shadeRatio(1) < 1, `de eerste spat regen is al zichtbaar donkerder (${shadeRatio(1).toFixed(2)}x)`);
+  for (const shade of [2, 3]) {
+    check(shadeRatio(shade) >= 0.55 && shadeRatio(shade) <= 0.8,
+      `natte kleur ${shade} blijft zichtbaar maar donker (${shadeRatio(shade).toFixed(2)}x)`);
+  }
+
+  let monotone = true;
+  let previous = Infinity;
+  for (let w = 0; w <= WET_MAX; w += 50) {
+    const value = playerLook(w)[2];
+    if (value > previous + 1e-9) monotone = false;
+    previous = value;
+  }
+  check(monotone, 'en droogt monotoon op, dus geen geflikker');
+
+  check(playerMaterialKey(true, 0) === 'player', 'een droge speler houdt de bestaande key');
+  check(playerMaterialKey(false, WET_MAX) === 'player-dead', 'een dood lichaam blijft dood, ook als het nat is');
+  check(playerMaterialKey(true, WET_MAX) === 'player-wet-3', `doorweekt is de donkerste stand (${playerMaterialKey(true, WET_MAX)})`);
+  check(playerMaterialKey(true, 10) === 'player-wet-1', 'een spat regen is de lichtste stand');
+
+  const palette = GameWorld.palette();
+  for (let shade = 1; shade <= 3; shade++) {
+    check(palette[`player-wet-${shade}`] !== undefined, `en stand ${shade} heeft een kleur in het palet`);
+  }
+}
+
 // A mesher that runs the real meshing code but on a timer, to prove the provider
 // waits for the answer instead of assuming it is instant.
 {

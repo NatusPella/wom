@@ -127,6 +127,17 @@ function createMaterial(key: string, vertexColors: boolean, palette: Record<stri
         depthWrite: false,
         side: THREE.DoubleSide,
       });
+    case 'fire': {
+      // A fire is the only thing that glows: without emissive it is an orange
+      // box that turns black at night, which is exactly when a fire matters
+      // (#28). Lambert keeps it cheap and flat like the rest of the bodies.
+      const rgb = palette.fire;
+      return new THREE.MeshLambertMaterial({
+        color: new THREE.Color(rgb[0], rgb[1], rgb[2]),
+        emissive: new THREE.Color(0.85, 0.35, 0.08),
+        flatShading: true,
+      });
+    }
     default: {
       // Everything else is a small body (animal, bush, player): flat and cheap,
       // coloured by the palette key so a new species needs no engine change.
