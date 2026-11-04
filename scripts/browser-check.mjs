@@ -718,7 +718,7 @@ async function main() {
     const drawnFires = await solo.waitFor('window.__womStats().drawnFires === 1', 5000, 'een getekend vuur');
     check(drawnFires, `en het vuur wordt getekend (${fireStats.drawnFires})`);
     const fireWhy = await solo.eval("document.getElementById('why').textContent");
-    check(/vuur: je droogt op/.test(fireWhy), `de HUD zegt wat het vuur doet (${fireWhy})`);
+    check(/vuur: USE dooft het/.test(fireWhy), `de HUD zegt wat het vuur doet (${fireWhy})`);
 
     // A second press on the same spot must not burn a whole stack: the sim
     // refuses a fire on top of a fire, and the browser proves the rule holds
@@ -751,6 +751,20 @@ async function main() {
     const lampB = await solo.eval('window.__womFireLightBrightness()');
     check(typeof lampA === 'number' && lampA > 0, `de lamp heeft een helderheid (${lampA})`);
     check(Math.abs(lampA - lampB) > 1e-6, `en de vlam flikkert (${lampA} -> ${lampB})`);
+
+    // ---- het vuur onderhouden (#33) --------------------------------------
+    // Een vol vuur mag geen hout kosten; USE dooft het en de warmte is weg. De
+    // drempel voor aanwakkeren (pas onder twee minuten) staat in de unittest;
+    // hier telt of het echte toetsenpad doet wat de HUD belooft.
+    const woodFull = await solo.eval('window.__womStats().player.wood');
+    await press(solo, 'q', 'KeyQ', 81);
+    await sleep(250);
+    const stoked = await solo.eval('window.__womStats()');
+    check(stoked.fires.length === 1 && stoked.player.wood === woodFull,
+      `op een vol vuur kost aanwakkeren geen hout (${woodFull} -> ${stoked.player.wood})`);
+    await press(solo, 'e', 'KeyE', 69);
+    const putOut = await solo.waitFor('window.__womStats().fires.length === 0', 5000, 'een gedoofd vuur');
+    check(putOut, 'USE dooft het vuur');
 
     await solo.eval("localStorage.removeItem('wom-save-v1'); true");
 

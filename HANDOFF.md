@@ -196,7 +196,7 @@ zien. De afweging staat in ADR 0007.
 | de bytevorm | `STATE_VERSION = 4`, `SAVE_VERSION = 4`, `Input.FIRE = 256` | `wet_test.ts`: v1/v2/v3-saves blijven leesbaar, 300 vuren overleven state én snapshot, een vijf-byte inputframe ook |
 | de tekening | `game/world-game.ts` (`playerLook`, vuur-renderable) + `web/render-three.ts` | `world-game_test.ts` en de browsercontrole: een vuur in de sim is een vuur in beeld |
 
-Vier dingen om niet opnieuw te doen:
+Vijf dingen om niet opnieuw te doen:
 
 - **Natheid in de renderlaag.** Natte grond mag daar wonen (ADR 0005); natte
   kleren niet, want daar hangen honger en leven aan. Twee clients zouden anders
@@ -209,12 +209,32 @@ Vier dingen om niet opnieuw te doen:
   in de branding mocht en een vuur op de oever niet. Nu is de grens
   `heightAt <= WATER_LEVEL`, en `wet_test.ts` zoekt zelf een natte en een droge
   tegel op.
-<<<<<<< HEAD
 - **Een telling of id op één byte zetten zonder grens.** De vuurtelling en het
   vuur-id waren `u8`; met 256 brandende vuren liep de telling om naar 0 en at de
   lezer de vuur-bytes als terrein op. Geen fout, een wereld die verkeerd
   terugkwam - en datzelfde gold voor de save. Sinds v4 zijn het twee bytes, met
   een test die 300 vuren door state én snapshot haalt.
+- **Een ingedrukte toets is geen klik.** De sim ziet elke stap hetzelfde frame,
+  dus een actie die hout kost moet een drempel of een randdetectie hebben. Het
+  vuur aanwakkeren heeft daarom `FIRE_STOKE_BELOW_MS`; zonder dat kostte één
+  seconde vasthouden de hele houthoop.
+
+### Vuur onderhouden (#33)
+
+Een vuur is geen schakelaar meer. `USE` binnen `FIRE_WARMTH_CM` dooft het, en
+`FIRE` op een laag vuur kost één hout en zet het terug op de volle vijf minuten.
+De HUD leest `fireExplanation` en `canStoke`, dezelfde functies als de sim, dus
+hij belooft "wakkert aan" alleen als de knop echt iets doet.
+
+De drempel (`FIRE_STOKE_BELOW_MS`, twee minuten) is geen sfeerkeuze: de besturing
+herhaalt een ingedrukte toets elke stap, dus zonder drempel kostte één seconde
+vasthouden de hele houthoop. Met de drempel kost vasthouden hoogstens één bundel
+per drie minuten - precies wat vuur onderhouden is.
+
+`USE` bij een vuur dooft en eet niet, ook al is `USE` ook de eet- en drinktoets:
+een vuur binnen bereik is wat de speler voor zich heeft, en de enige knop die het
+kan doven zou anders onbereikbaar zijn terwijl je warm staat. Wie wil eten doet
+een stap achteruit.
 
 ### Licht van het vuur (#30)
 
@@ -339,7 +359,7 @@ Drie fouten die hier duur waren, staan in de commits en in PR #21 (gemerged als 
 
 `npm run check` + `npm run test` moeten groen zijn (49 testbestanden), en
 `node scripts/browser-check.mjs` hoort te eindigen met "ALLE BROWSERCONTROLES OK"
-(173 controles; het script print het aantal zelf, dus de docs kunnen niet
+(175 controles; het script print het aantal zelf, dus de docs kunnen niet
 stilletjes achterlopen). Het script zoekt `chromium` op de `PATH`; staat die er
 niet, zet dan `CHROME` naar je browser, bijvoorbeeld
 `CHROME="C:\Program Files\Google\Chrome\Application\chrome.exe"` op Windows.
