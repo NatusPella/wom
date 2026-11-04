@@ -424,6 +424,9 @@ async function start(): Promise<void> {
       // Fires and the wet-clothes line (#27, #28): read from the sim, so a check
       // proves what the player actually feels, not a copy the HUD made up.
       fires: sim.fireStates.map((f) => ({ id: f.id, x: f.x / 100, z: f.z / 100, remainingMs: f.remainingMs })),
+      // Which species are in the world (#35). The list, not a count, so a check
+      // can prove the two new ones are actually there.
+      animalSpecies: sim.animalStates.map((a) => a.species),
       // Proof that the fire reached the drawing and not only the sim (#28).
       drawnFires: world.renderables().filter((r) => r.materialKey === 'fire').length,
       status: player ? sim.statusLine(player.slot) : '',

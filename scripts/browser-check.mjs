@@ -303,6 +303,13 @@ async function main() {
     check(start.renderables > 0, `de wereld rendert iets (${start.renderables} objecten)`);
     check(await solo.eval("document.getElementById('menu').hidden"), 'het menu is weg');
 
+    // #35: de wereld heeft vijf soorten, niet drie. De soortenlijst komt uit de
+    // sim (species-index per dier), dus dit bewijst dat de nieuwe soorten echt
+    // spawnen en niet alleen in SPECIES staan.
+    const species = await solo.eval('window.__womStats().animalSpecies');
+    check(Array.isArray(species) && new Set(species).size >= 5,
+      `de wereld heeft vijf diersoorten (${Array.isArray(species) ? [...new Set(species)].sort().join(', ') : species})`);
+
     // Walking must actually move the player.
     await solo.send('Page.bringToFront');
     await sleep(300);

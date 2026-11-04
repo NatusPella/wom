@@ -13,6 +13,8 @@ import {
 } from './sim.ts';
 import { decodeSnapshot, decodeState } from './state.ts';
 import { decodeState as decodeStateAgain } from './state.ts';
+import { AnimalAction, SPECIES } from './nature.ts';
+import { NEED_MAX } from './state.ts';
 
 let failures = 0;
 function check(cond: boolean, msg: string) {
@@ -280,6 +282,46 @@ function findShallow(sim: TerrainSim): { x: number; z: number } {
   }
   return best;
 }
+
+// ---- twee nieuwe soorten met eigen gedrag (#35) ---------------------------
+{
+  const sim = new TerrainSim({ seed: 4242, animals: 10, bushes: 6 });
+  const species = new Set(sim.animalStates.map((a) => a.species));
+  check(species.size >= 5, `alle vijf soorten spawnen (${[...species].sort().join(', ')})`);
+
+  // Het everzwijn: hongerig en zonder struik in de buurt wroet het waar het staat
+  // in plaats van te blijven lopen. De staat ervan is gewone dierenstaat, dus dit
+  // is de sim-tak die de utility-AI in gang zet.
+  const boar = sim.animalStates[0]!;
+  boar.species = Object.keys(SPECIES).indexOf('everzwijn');
+  boar.hunger = NEED_MAX;
+  boar.thirst = 0;
+  boar.energy = NEED_MAX;
+  boar.decideMs = 0;
+  sim.step(FIXED_DT);
+  check(boar.action === AnimalAction.WROET || boar.action === AnimalAction.GRAZE,
+    `het hongerige everzwijn eet waar het staat (actie ${boar.action})`);
+  check(boar.action === AnimalAction.WROET, 'en dat is wroeten, niet grazen');
+
+  // De reiger: tevreden en bij het water staat hij stil en herstelt energie.
+  const heron = sim.animalStates[1]!;
+  heron.species = Object.keys(SPECIES).indexOf('reiger');
+  const shallows = findShallow(sim);
+  heron.x = Math.round(shallows.x * 100);
+  heron.z = Math.round(shallows.z * 100);
+  heron.thirst = 0;
+  heron.hunger = 0;
+  // Uitgerust genoeg om niet te gaan liggen (REST wint bij echte uitputting),
+  // maar niet vol, zodat het wachten zichtbaar energie oplevert.
+  heron.energy = Math.round(NEED_MAX * 0.7);
+  heron.decideMs = 0;
+  sim.step(FIXED_DT);
+  check(heron.action === AnimalAction.WAK, `de reiger wacht bij het water (actie ${heron.action})`);
+  const energyBefore = heron.energy;
+  sim.step(FIXED_DT);
+  check(heron.energy > energyBefore, 'en herstelt energie terwijl hij wacht');
+}
+
 
 if (failures > 0) {
   console.error(`\n${failures} test(s) gefaald`);

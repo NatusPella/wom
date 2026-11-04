@@ -15,6 +15,10 @@ export const AnimalAction = {
   GRAZE: 2,
   FLEE: 3,
   REST: 4,
+  /** Rooting for food in the ground (#35). */
+  WROET: 5,
+  /** Waiting at the water's edge (#35). */
+  WAK: 6,
 } as const;
 export type AnimalAction = (typeof AnimalAction)[keyof typeof AnimalAction];
 
@@ -55,6 +59,16 @@ export interface Species {
   alertRange: number;
   /** Seconds between two decisions. */
   decisionInterval: number;
+  /**
+   * Roots for food in the ground instead of only at a bush (#35). A boar that
+   * cannot find a bush eats where it stands; a deer has to walk.
+   */
+  root?: boolean;
+  /**
+   * Waits at the water's edge when nothing is urgent (#35). A heron stands
+   * still, recovers energy and lets its large alert range do the watching.
+   */
+  wade?: boolean;
 }
 
 export const SPECIES: Record<string, Species> = {
@@ -72,6 +86,16 @@ export const SPECIES: Record<string, Species> = {
     name: 'geit', thirstRate: 0.010, hungerRate: 0.011, restRate: 0.09,
     walkCost: 0.005, walkSpeed: 1.7, fleeSpeed: 4.6, alertRange: 11,
     decisionInterval: 0.7,
+  },
+  everzwijn: {
+    name: 'everzwijn', thirstRate: 0.012, hungerRate: 0.013, restRate: 0.11,
+    walkCost: 0.008, walkSpeed: 1.5, fleeSpeed: 4.1, alertRange: 8,
+    decisionInterval: 0.8, root: true,
+  },
+  reiger: {
+    name: 'reiger', thirstRate: 0.018, hungerRate: 0.010, restRate: 0.12,
+    walkCost: 0.007, walkSpeed: 2.1, fleeSpeed: 7.0, alertRange: 16,
+    decisionInterval: 0.5, wade: true,
   },
 };
 
@@ -124,6 +148,14 @@ export function decideAction(needs: Needs, perception: Perception, species: Spec
     drink: needUtility(thirst, 0.3, 0.85) * (0.55 + 0.45 * proximityUtility(perception.waterDistance, 4, 34)) * (1 - danger),
     // Grazing needs a bush with food within reach.
     graze: needUtility(hunger, 0.3, 0.85) * (0.55 + 0.45 * proximityUtility(perception.foodDistance, 4, 34)) * (1 - danger * 0.8),
+    // Rooting is grazing without the bush (#35): the ground always has something.
+    // Slightly below a bush within reach, clearly above the long walk to one.
+    wroet: species.root ? needUtility(hunger, 0.25, 0.85) * 0.85 * (1 - danger) : 0,
+    // A heron waits at the water when no need is pressing (#35). Flat score, and
+    // below every real need: standing still is the default, not a priority.
+    wak: species.wade
+      ? proximityUtility(perception.waterDistance, 2, 8) * 0.45 * (1 - danger)
+      : 0,
     // Resting matters only when the animal is tired and not in danger.
     rest: needUtility(1 - energy, 0.35, 0.9) * (1 - danger) * 0.7,
     // Wandering is the baseline: never zero, so an idle animal still moves.
@@ -134,10 +166,12 @@ export function decideAction(needs: Needs, perception: Perception, species: Spec
     AnimalAction.FLEE,
     AnimalAction.DRINK,
     AnimalAction.GRAZE,
+    AnimalAction.WROET,
+    AnimalAction.WAK,
     AnimalAction.REST,
     AnimalAction.WANDER,
   ];
-  const names = ['flee', 'drink', 'graze', 'rest', 'wander'];
+  const names = ['flee', 'drink', 'graze', 'wroet', 'wak', 'rest', 'wander'];
 
   let best = 0;
   let bestScore = -1;

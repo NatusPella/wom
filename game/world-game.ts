@@ -18,6 +18,7 @@ import type {
 } from '../contracts/world-provider.ts';
 import type { AnimalState, BushState, FireState, PlayerState } from './state.ts';
 import { LatestWins, type TerrainMesher } from './terrain-mesh.ts';
+import { SPECIES } from './nature.ts';
 import type { TerrainSim } from './sim.ts';
 import { WET_MAX } from './weather.ts';
 import { InterpolatedView, type ViewAnimal, type ViewBush, type ViewPlayer } from './interp-view.ts';
@@ -125,11 +126,20 @@ function transformAt(x: number, y: number, z: number, yaw: number, scale = 1): F
   return out;
 }
 
-const ANIMAL_COLORS: Record<number, [number, number, number]> = {
-  0: [0.52, 0.36, 0.22], // hert: warm brown
-  1: [0.72, 0.70, 0.66], // konijn: pale grey
-  2: [0.80, 0.78, 0.70], // geit: off-white
+/**
+ * How each species looks (#35): colour and body box, keyed by the name in
+ * `SPECIES` so a palette entry and a geometry cannot get out of step with the
+ * species list. A species without an entry still draws as the default body, which
+ * the world-game test would catch as a missing palette entry.
+ */
+const ANIMAL_LOOKS: Record<string, { colour: [number, number, number]; size: [number, number, number] }> = {
+  hert: { colour: [0.52, 0.36, 0.22], size: [0.9, 0.9, 1.5] }, // warm brown
+  konijn: { colour: [0.72, 0.70, 0.66], size: [0.5, 0.5, 0.8] }, // pale grey, small
+  geit: { colour: [0.80, 0.78, 0.70], size: [0.7, 0.8, 1.2] }, // off-white
+  everzwijn: { colour: [0.33, 0.28, 0.24], size: [0.9, 0.7, 1.3] }, // dark, low
+  reiger: { colour: [0.70, 0.72, 0.74], size: [0.4, 1.3, 0.5] }, // tall, thin
 };
+const ANIMAL_DEFAULT_LOOK = { colour: [0.6, 0.5, 0.4] as [number, number, number], size: [0.9, 0.9, 1.5] as [number, number, number] };
 const BUSH_COLOR: [number, number, number] = [0.20, 0.42, 0.24];
 const BUSH_BERRY_COLOR: [number, number, number] = [0.55, 0.13, 0.20];
 const PLAYER_COLOR: [number, number, number] = [0.24, 0.36, 0.58];
@@ -205,7 +215,7 @@ export class GameWorld implements WorldProvider {
   private view: InterpolatedView | null = null;
   private clock = 0;
 
-  private animalGeometry: GeometryData;
+  private animalGeometries: GeometryData[];
   private bushGeometry: GeometryData;
   private bushBareGeometry: GeometryData;
   private playerGeometry: GeometryData;
@@ -220,7 +230,13 @@ export class GameWorld implements WorldProvider {
     this.water = buildWaterGeometry();
     this.heightsSeen = this.heightSignature();
 
-    this.animalGeometry = buildBox(0.9, 0.9, 1.5, [1, 1, 1]);
+    // One body per species (#35). The geometry is shared by every animal of that
+    // species, so a new animal costs no meshing; the look table is keyed by name
+    // so the species list stays the single source of truth.
+    this.animalGeometries = Object.keys(SPECIES).map((name) => {
+      const look = ANIMAL_LOOKS[name] ?? ANIMAL_DEFAULT_LOOK;
+      return buildBox(look.size[0], look.size[1], look.size[2], [1, 1, 1]);
+    });
     this.bushGeometry = buildBox(1.1, 1.0, 1.1, [1, 1, 1]);
     this.bushBareGeometry = buildBox(0.7, 0.6, 0.7, [0.28, 0.30, 0.22]);
     this.playerGeometry = buildBox(0.6, 1.8, 0.6, [1, 1, 1]);
@@ -401,7 +417,7 @@ export class GameWorld implements WorldProvider {
     return {
       id: ANIMAL_BASE_ID + animal.id,
       lod: 0,
-      geometry: this.animalGeometry,
+      geometry: this.animalGeometries[animal.species % this.animalGeometries.length],
       materialKey: `animal-${animal.species}`,
       matrix: transformAt(x, y, z, animal.yaw / 100),
     };
@@ -426,13 +442,15 @@ export class GameWorld implements WorldProvider {
     const palette: Record<string, [number, number, number]> = {
       bush: BUSH_COLOR,
       'bush-bare': [0.30, 0.26, 0.18],
-      'animal-0': ANIMAL_COLORS[0],
-      'animal-1': ANIMAL_COLORS[1],
-      'animal-2': ANIMAL_COLORS[2],
       player: PLAYER_COLOR,
       'player-dead': [0.35, 0.20, 0.20],
       fire: FIRE_COLOR,
     };
+    // Animal colours come from the same species list the renderable indexes, so a
+    // new species cannot ship without a colour (#35).
+    Object.keys(SPECIES).forEach((name, index) => {
+      palette[`animal-${index}`] = (ANIMAL_LOOKS[name] ?? ANIMAL_DEFAULT_LOOK).colour;
+    });
     // The wet shades come from the same function the renderable asks, so a key
     // can never exist without a colour (#27).
     for (let shade = 1; shade <= WET_SHADES; shade++) {
