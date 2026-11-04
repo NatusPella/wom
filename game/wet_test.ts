@@ -8,7 +8,10 @@
 // over de wereld.
 
 import { FIXED_DT, Input, STEP_HZ, TerrainSim, encodeInput, decodeInput } from './sim.ts';
-import { decodeState, encodeState, STATE_VERSION } from './state.ts';
+import {
+  decodeSnapshot, decodeState, encodeSnapshot, encodeState, STATE_VERSION,
+  type FireState,
+} from './state.ts';
 import {
   Season,
   WeatherKind,
@@ -376,9 +379,10 @@ function run(sim: TerrainSim, steps: number, buttons = 0): number {
 // ---- oude saves blijven leesbaar -----------------------------------------
 
 {
-  check(SAVE_VERSION === 3, `de saveversie is opgehoogd (${SAVE_VERSION})`);
+  check(SAVE_VERSION === 4, `de saveversie is opgehoogd (${SAVE_VERSION})`);
   check(SAVE_MIGRATIONS[2] !== undefined, 'en er is een migratie van v2 naar v3');
-  check(STATE_VERSION === 3, `de staatsversie is opgehoogd (${STATE_VERSION})`);
+  check(SAVE_MIGRATIONS[3] !== undefined, 'en een van v3 naar v4');
+  check(STATE_VERSION === 4, `de staatsversie is opgehoogd (${STATE_VERSION})`);
 
   // Bouw met de hand een v2-save na: precies de kop die v2 schreef, zonder
   // natheid, hout en vuren. Die moet leesbaar zijn en "droog, geen vuur"
@@ -398,6 +402,60 @@ function run(sim: TerrainSim, steps: number, buttons = 0): number {
   check(decoded !== null, 'een v2-save wordt nog gelezen');
   check(decoded!.state.fires.length === 0, 'en heeft geen vuren, zoals het geval was');
   check(decoded!.state.tick === 77, `met dezelfde tick als vroeger (${decoded!.state.tick})`);
+
+  // En een v3-save met één vuur: de oude vorm had één byte voor de telling en
+  // één voor het id. Die moet nog steeds een vuur op dezelfde plek opleveren.
+  const v3Bytes = new Uint8Array([
+    3, // versie
+    1, 0, 0, 0, // seed
+    5, 0, 0, 0, // tick
+    7, 0, 0, 0, // rng-cursor
+    0, 0, // geen hoogtes
+    0, // geen spelers
+    0, // geen dieren
+    0, // geen struiken
+    1, // één vuur
+    9, // id (één byte in v3)
+    0x64, 0x00, // x = 100 cm
+    0x38, 0xff, // z = -200 cm
+    0x39, 0x30, 0x00, 0x00, // 12345 ms
+  ]);
+  const v3 = decodeState(v3Bytes);
+  check(v3 !== null, 'een v3-save wordt nog gelezen');
+  check(v3!.state.fires.length === 1, 'met zijn vuur');
+  check(v3!.state.fires[0]!.id === 9 && v3!.state.fires[0]!.x === 100 && v3!.state.fires[0]!.z === -200,
+    `op dezelfde plek met hetzelfde id (${v3!.state.fires[0]!.id}, ${v3!.state.fires[0]!.x}, ${v3!.state.fires[0]!.z})`);
+  check(v3!.state.fires[0]!.remainingMs === 12345, 'en dezelfde resttijd');
+}
+
+// ---- de grens van de vuurtelling: 256 vuren mogen niet stil verdwijnen ------
+//
+//v3 schreef de telling en het id als één byte. Met 256 brandende vuren liep de
+// telling om naar 0 en at de lezer de vuur-bytes als terrein op: geen fout, een
+// wereld die verkeerd terugkwam. v4 geeft beide twee bytes; deze test gaat over
+// de grens heen, met een marge.
+{
+  const fires: FireState[] = Array.from({ length: 300 }, (_, i) => ({
+    id: i, x: i * 3, z: -i * 2, remainingMs: 60_000 + i,
+  }));
+  const bytes = encodeState(
+    { seed: 4242, tick: 9, players: [], animals: [], bushes: [], fires, rngState: 5 },
+    new Uint8Array(0),
+  );
+  const back = decodeState(bytes);
+  check(back !== null, 'een wereld met 300 vuren wordt gelezen');
+  check(back!.state.fires.length === 300, `en houdt ze allemaal (${back!.state.fires.length})`);
+  check(back!.state.fires[299]!.id === 299 && back!.state.fires[299]!.x === 897
+    && back!.state.fires[299]!.z === -598 && back!.state.fires[299]!.remainingMs === 60_299,
+    'inclusief het laatste vuur, boven de oude grens van 255');
+
+  const snap = encodeSnapshot({
+    tick: 9, players: [], animals: [], bushes: [], fires, terrain: { nodes: [] },
+  });
+  const snapBack = decodeSnapshot(snap);
+  check(snapBack !== null, 'en een snapshot met 300 vuren wordt gelezen');
+  check(snapBack!.fires.length === 300, `met alle vuren (${snapBack!.fires.length})`);
+  check(snapBack!.fires[299]!.id === 299, 'en dezelfde ids, ook boven 255');
 }
 
 // ---- determinisme: dezelfde seed en invoer geven dezelfde bytes ----------

@@ -35,8 +35,9 @@ const BUSH_BASE_ID = 100;
 const ANIMAL_BASE_ID = 500;
 const PLAYER_BASE_ID = 1000;
 /**
- * Fires get their own group above the players (#28). A fire id is a byte in the
- * save, so a base of 2000 keeps the groups apart without ever colliding.
+ * Fires get their own group above the players (#28). The fire id is two bytes
+ * since state v4 (#29), but the other groups are far below 2000, so the base
+ * still keeps the groups apart.
  */
 const FIRE_BASE_ID = 2000;
 

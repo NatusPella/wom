@@ -12,13 +12,15 @@
 import { Reader, Writer } from './codec.ts';
 import type { TerrainDelta, TerrainNode } from './terrain-delta.ts';
 
-export const STATE_VERSION = 3;
+export const STATE_VERSION = 4;
 /**
  * Older formats stay readable. A save is a player's world; adding a field must
  * never make it vanish from the menu.
  *
  *  - v1 had no horizontal velocity (#25).
  *  - v2 had no wet clothes and no fires (#27, #28).
+ *  - v3 gave a fire a one-byte count and a one-byte id, so a world with 256
+ *    live fires silently lost them all. v4 gives both two bytes (#29).
  *
  * The reader is therefore "present since vN" per field, not one branch per
  * version: a fourth field later only touches its own line.
@@ -141,7 +143,7 @@ export function encodeSnapshot(snap: Snapshot): Uint8Array {
   w.u8(snap.bushes.length);
   for (const b of snap.bushes) writeBush(w, b);
 
-  w.u8(snap.fires.length);
+  w.u16(snap.fires.length);
   for (const f of snap.fires) writeFire(w, f);
 
   writeTerrainDelta(w, snap.terrain);
@@ -169,8 +171,8 @@ export function decodeSnapshot(bytes: Uint8Array): Snapshot | null {
 
     const fires: FireState[] = [];
     if (version >= 3) {
-      const fireCount = r.u8();
-      for (let i = 0; i < fireCount; i++) fires.push(readFire(r));
+      const fireCount = readFireCount(r, version);
+      for (let i = 0; i < fireCount; i++) fires.push(readFire(r, version));
     }
 
     const terrain = readTerrainDelta(r);
@@ -216,7 +218,7 @@ export function encodeState(state: WorldState, heights: Uint8Array): Uint8Array 
   w.u8(state.bushes.length);
   for (const b of state.bushes) writeBush(w, b);
 
-  w.u8(state.fires.length);
+  w.u16(state.fires.length);
   for (const f of state.fires) writeFire(w, f);
 
   return w.finish();
@@ -248,8 +250,8 @@ export function decodeState(bytes: Uint8Array): { state: WorldState; heights: Ui
 
     const fires: FireState[] = [];
     if (version >= 3) {
-      const fireCount = r.u8();
-      for (let i = 0; i < fireCount; i++) fires.push(readFire(r));
+      const fireCount = readFireCount(r, version);
+      for (let i = 0; i < fireCount; i++) fires.push(readFire(r, version));
     }
 
     return { state: { seed, tick, players, animals, bushes, fires, rngState }, heights };
@@ -353,18 +355,32 @@ function readBush(r: Reader): BushState {
 }
 
 /**
- * A fire id is one byte, like a bush's. `remainingMs` is five minutes at most,
- * which is 300 000: fits u32, and the u16 clamp would silently shorten a fire.
+ * How many fires follow. Two bytes since v4: the one-byte count made a world
+ * with 256 live fires wrap to zero, and the reader then ate the fire bytes as
+ * the terrain delta - not a crash, just a world that quietly came back wrong
+ * (#29).
+ */
+function readFireCount(r: Reader, version: number): number {
+  return version >= 4 ? r.u16() : r.u8();
+}
+
+/**
+ * A fire id is two bytes since v4 (it was one, like a bush's). Ids are handed
+ * out in increasing order and wrap at 65536, which is safe: a fire lives five
+ * minutes, so two live fires can only share an id if 65536 fires were lit in
+ * that window. `remainingMs` is five minutes at most, which is 300 000: fits
+ * u32, and the u16 clamp would silently shorten a fire.
  */
 function writeFire(w: Writer, f: FireState): void {
-  w.u8(f.id);
+  w.u16(f.id & 0xffff);
   w.i16(f.x);
   w.i16(f.z);
   w.u32(clampInt(f.remainingMs, 0, 0xffffffff));
 }
 
-function readFire(r: Reader): FireState {
-  return { id: r.u8(), x: r.i16(), z: r.i16(), remainingMs: r.u32() };
+function readFire(r: Reader, version: number): FireState {
+  const id = version >= 4 ? r.u16() : r.u8();
+  return { id, x: r.i16(), z: r.i16(), remainingMs: r.u32() };
 }
 
 function writeTerrainDelta(w: Writer, delta: TerrainDelta): void {

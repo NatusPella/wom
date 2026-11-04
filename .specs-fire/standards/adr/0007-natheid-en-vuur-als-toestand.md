@@ -34,11 +34,14 @@ seizoen, geen warmte, geen regel. Dat is dezelfde grens als bij dieren en
 struiken, en dezelfde als in ADR 0005 - alleen valt het vuur aan de
 toestand-kant omdat het de wereld verandert (het droogt een speler).
 
-**3. `STATE_VERSION` en `SAVE_VERSION` gaan naar 3.** De lezer is "aanwezig
-sinds versie N" per veld, niet één tak per versie: `readPlayer` leest `wetness`
-en `wood` alleen vanaf v3, en een v1- of v2-save krijgt "droog, geen hout, geen
-vuren" - wat voor die wereld de waarheid is. Vuren staan achter dezelfde
-poort, want een ouder bestand heeft ze niet.
+**3. `STATE_VERSION` en `SAVE_VERSION` gaan naar 3, en daarna naar 4.** De lezer
+is "aanwezig sinds versie N" per veld, niet één tak per versie: `readPlayer`
+leest `wetness` en `wood` alleen vanaf v3, en een v1- of v2-save krijgt "droog,
+geen hout, geen vuren" - wat voor die wereld de waarheid is. Vuren staan achter
+dezelfde poort, want een ouder bestand heeft ze niet. De sprong naar v4 komt uit
+#29: de telling en het id van een vuur waren één byte, en 256 brandende vuren
+liepen om naar 0, waarna de lezer de vuur-bytes als terrein opat. Beide zijn
+sinds v4 twee bytes; v1, v2 en v3 blijven leesbaar.
 
 **4. Het inputframe krijgt één byte erbij, aan het eind.** De eerste vijf bytes
 blijven exact waar ze waren (`buttons & 0xff`, yaw, pitch); de `FIRE`-bit reist

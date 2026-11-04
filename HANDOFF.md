@@ -186,10 +186,10 @@ zien. De afweging staat in ADR 0007.
 | het vuur | `game/fire.ts` (puur) + `game/sim.ts`: `stepFires`, `tryLightFire`, `warmthAt` | `wet_test.ts`: hout kost een vuur, een tweede vuur op dezelfde plek niet, doven na de brandduur, geen vuur in het water |
 | hout sprokkelen | `sim.eatNearby` valt terug op `pickUpWood` bij een kale struik | `wet_test.ts`: hout bij de struik, niets drie meter verderop |
 | de uitleg | `wetExplanation` / `fireExplanation` via `sim.statusLine`, HUD `#why` | `wet_test.ts` en de browsercontrole lezen dezelfde functie als de sim |
-| de bytevorm | `STATE_VERSION = 3`, `SAVE_VERSION = 3`, `Input.FIRE = 256` | `wet_test.ts`: v1/v2-saves blijven leesbaar, een vijf-byte inputframe ook |
+| de bytevorm | `STATE_VERSION = 4`, `SAVE_VERSION = 4`, `Input.FIRE = 256` | `wet_test.ts`: v1/v2/v3-saves blijven leesbaar, 300 vuren overleven state én snapshot, een vijf-byte inputframe ook |
 | de tekening | `game/world-game.ts` (`playerLook`, vuur-renderable) + `web/render-three.ts` | `world-game_test.ts` en de browsercontrole: een vuur in de sim is een vuur in beeld |
 
-Drie dingen om niet opnieuw te doen:
+Vier dingen om niet opnieuw te doen:
 
 - **Natheid in de renderlaag.** Natte grond mag daar wonen (ADR 0005); natte
   kleren niet, want daar hangen honger en leven aan. Twee clients zouden anders
@@ -202,6 +202,11 @@ Drie dingen om niet opnieuw te doen:
   in de branding mocht en een vuur op de oever niet. Nu is de grens
   `heightAt <= WATER_LEVEL`, en `wet_test.ts` zoekt zelf een natte en een droge
   tegel op.
+- **Een telling of id op één byte zetten zonder grens.** De vuurtelling en het
+  vuur-id waren `u8`; met 256 brandende vuren liep de telling om naar 0 en at de
+  lezer de vuur-bytes als terrein op. Geen fout, een wereld die verkeerd
+  terugkwam - en datzelfde gold voor de save. Sinds v4 zijn het twee bytes, met
+  een test die 300 vuren door state én snapshot haalt.
 ### Weer dat je voelt (epic #13)
 
 De effecten leven in de renderlaag, achter `setSky(SkyState)` (ADR 0005). De

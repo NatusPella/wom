@@ -178,7 +178,11 @@ export class TerrainSim implements Sim {
   private animals: AnimalState[] = [];
   private bushes: BushState[] = [];
   private fires: FireState[] = [];
-  /** Next fire id; a fire keeps its id for its whole life, so it is never reused. */
+  /**
+   * Next fire id; a fire keeps its id for its whole life, so it is never reused.
+   * Ids wrap at 65536 because the wire and the save give them two bytes; that
+   * cannot collide with a live fire, since a fire burns for five minutes.
+   */
   private nextFireId = 0;
   private tracker = new TerrainTracker();
   /** Pending local inputs per slot, applied on the next step. */
@@ -666,7 +670,8 @@ export class TerrainSim implements Sim {
     const pz = Math.round(player.z);
     if (nearestBurning(this.fires, px, pz) !== null) return;
     player.wood -= FIRE_WOOD_COST;
-    this.fires.push({ id: this.nextFireId++, x: px, z: pz, remainingMs: FIRE_BURN_MS });
+    this.fires.push({ id: this.nextFireId, x: px, z: pz, remainingMs: FIRE_BURN_MS });
+    this.nextFireId = (this.nextFireId + 1) & 0xffff;
   }
 
   /** Burn every fire down by one step; an extinguished fire leaves the world. */
