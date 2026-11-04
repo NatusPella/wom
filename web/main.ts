@@ -479,6 +479,9 @@ async function start(): Promise<void> {
       // How much fire heat reaches the player (#34), 0..1. Derived, so it proves
       // the distance-and-weather rule on the page and not only in a unit test.
       warmth: player ? Number(sim.warmthAt(player.slot).toFixed(3)) : 0,
+      // Beschutting (#40): afgeleid uit de blokken naast de speler, dus host en
+      // gast rekenen dezelfde waarde uit.
+      shelter: player ? Number(sim.shelterAt(player.slot).toFixed(2)) : 0,
       // What the sky is doing, so a check can prove the weather is visible and
       // that it is derived (not a second source of truth).
       weather: {

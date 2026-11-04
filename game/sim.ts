@@ -9,7 +9,7 @@
 // reconnecting guest continues exactly where the host is.
 
 import type { Sim } from '../contracts/sim.ts';
-import { Heightmap, TERRAIN_SAMPLES, WATER_LEVEL, WORLD_SIZE } from './terrain-data.ts';
+import { Heightmap, TERRAIN_CELLS, TERRAIN_SAMPLES, WATER_LEVEL, WORLD_SIZE } from './terrain-data.ts';
 import { TerrainTracker } from './terrain-delta.ts';
 import { AnimalAction, SPECIES, decideAction, type Needs, type Perception, type Species } from './nature.ts';
 import {
@@ -29,6 +29,7 @@ import {
   type WorldState,
 } from './state.ts';
 import { plantCapacity, plantExplanation } from './plants.ts';
+import { shelterExplanation, shelterFromWalls } from './shelter.ts';
 import {
   BLOCK_COST,
   BLOCK_KIND_WOOD,
@@ -713,10 +714,17 @@ export class TerrainSim implements Sim {
     }
     const soak = soakSteps(weather);
     if (soak !== null) {
-      if (this.tickCount % soak === 0) {
-        player.wetness = Math.min(WET_MAX, player.wetness + 1);
+      // Een muur naast de speler houdt de regen tegen (#40): vol beschut betekent
+      // niet nat worden en dus gewoon doorgaan met drogen; half beschut betekent
+      // dat er twee keer zoveel tijd tussen twee eenheden natheid zit.
+      const shelter = this.shelterAt(player.slot);
+      if (shelter < 1) {
+        const interval = Math.max(1, Math.round(soak / (1 - shelter)));
+        if (this.tickCount % interval === 0) {
+          player.wetness = Math.min(WET_MAX, player.wetness + 1);
+        }
+        return;
       }
-      return;
     }
     if (this.tickCount % drySteps(weather) === 0) {
       player.wetness = Math.max(0, player.wetness - 1);
@@ -803,6 +811,28 @@ export class TerrainSim implements Sim {
   groundHeightAt(x: number, z: number): number {
     const cell = cellOf(x * 100, z * 100);
     return this.map.heightAt(x, z) + this.blockLevelAt(cell.bx, cell.bz);
+  }
+
+  /**
+   * Hoe beschut deze speler staat, 0..1 (#40): de blokhoogte van de vier buren.
+   * Afgeleid uit de wereldstaat, dus een gast rekent hetzelfde uit en er gaat
+   * niets extra over de lijn.
+   */
+  shelterAt(slot: number): number {
+    const player = this.players.get(slot);
+    if (!player) return 0;
+    const cell = cellOf(player.x, player.z);
+    const heights: number[] = [];
+    for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
+      const bx = cell.bx + dx;
+      const bz = cell.bz + dz;
+      if (bx < 0 || bz < 0 || bx >= TERRAIN_CELLS || bz >= TERRAIN_CELLS) {
+        heights.push(0);
+        continue;
+      }
+      heights.push(this.blockLevelAt(bx, bz));
+    }
+    return shelterFromWalls(heights);
   }
 
   /** Plaats een blok in de cel 1,5 m voor de speler, op de stapel daar. */
@@ -897,6 +927,9 @@ export class TerrainSim implements Sim {
       blockExplanation(player.wood),
     ].filter((hint): hint is string => hint !== null);
     if (hints.length > 0) return hints.join(' - ');
+    // Beschutting (#40): een muur naast de speler houdt de regen tegen.
+    const shelter = shelterExplanation(this.shelterAt(slot));
+    if (shelter !== null) return shelter;
     // Last hint: what is actually edible here, from the same seasonal rule the
     // eating uses (#36). Nothing else to say means there is room for it.
     const food = this.nearestEdiblePlant(player.x, player.z);
@@ -1256,6 +1289,8 @@ function clamp(value: number, min: number, max: number): number {
 function clampCm(value: number, worldSize: number): number {
   return Math.round(clamp(value, 0, worldSize * 100));
 }
+
+
 
 
 

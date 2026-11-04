@@ -298,6 +298,58 @@ async function makeAxeSave() {
   return { version: SAVE_VERSION, data: Buffer.from(bytes).toString('base64') };
 }
 
+/**
+ * A save of a rainy world where the player stands between two block walls
+ * (#40). Weather cannot be printed into a save, so the world is put on a rain
+ * tick; the walls are world state and do travel in the save.
+ */
+async function makeShelteredSave() {
+  const { TerrainSim } = await import('../game/sim.ts');
+  const { decodeState, encodeState } = await import('../game/state.ts');
+  const { weatherAt, rainIntensity } = await import('../game/weather.ts');
+  const { WATER_LEVEL } = await import('../game/terrain-data.ts');
+  const { SAVE_VERSION } = await import('../web/save-game.ts');
+  const seed = 4242;
+  let rainTick = 0;
+  for (let tick = 0; tick < 200000; tick++) {
+    if (rainIntensity(weatherAt(seed, tick)) > 0.5) {
+      rainTick = tick;
+      break;
+    }
+  }
+  const sim = new TerrainSim({ seed });
+  sim.ensurePlayer(0);
+  const player = sim.playerAt(0);
+  // Een droge cel met vier droge buren, zodat de muren er echt naast passen.
+  for (let z = 3; z < 92; z++) {
+    let found = false;
+    for (let x = 3; x < 92; x++) {
+      const dry = (cx, cz) => sim.heightAt(cx + 0.5, cz + 0.5) > WATER_LEVEL + 0.5;
+      if (dry(x, z) && dry(x + 1, z) && dry(x - 1, z) && dry(x, z + 1) && dry(x, z - 1)) {
+        player.x = Math.round((x + 0.5) * 100);
+        player.z = Math.round((z + 0.5) * 100);
+        found = true;
+        break;
+      }
+    }
+    if (found) break;
+  }
+  const decoded = decodeState(sim.serialize());
+  decoded.state.tick = rainTick;
+  const bx = Math.floor(player.x / 100);
+  const bz = Math.floor(player.z / 100);
+  let id = 0;
+  for (const by of [0, 1]) {
+    decoded.state.blocks.push({ id: id++, bx: bx + 1, bz, by, kind: 0 });
+    decoded.state.blocks.push({ id: id++, bx: bx - 1, bz, by, kind: 0 });
+  }
+  sim.deserialize(encodeState(decoded.state, decoded.heights));
+  sim.playerAt(0).wetness = 0;
+  sim.playerAt(0).wood = 0;
+  const finalBytes = sim.serialize();
+  return { version: SAVE_VERSION, data: Buffer.from(finalBytes).toString('base64') };
+}
+
 async function main() {
   const chrome = spawn(CHROME, [
     '--headless=new',
@@ -960,6 +1012,23 @@ async function main() {
     const broken = await solo.eval('window.__womStats()');
     check(broken.blocks === 0 && broken.drawnBlocks === 0,
       `X breekt het blok weer (${broken.blocks})`);
+    await solo.eval("localStorage.removeItem('wom-save-v1'); true");
+
+    // ---- beschutting: muren houden de regen tegen (#40) -------------------
+    // De wereld staat op een regentick en de speler tussen twee muren van twee
+    // blokken hoog. De factor komt uit de blokken, dus een gast zou hetzelfde
+    // uitrekenen; hier bewijst de pagina dat de HUD het ook zegt.
+    const shelterSave = await makeShelteredSave();
+    await solo.eval(`localStorage.setItem('wom-save-v1', ${JSON.stringify(JSON.stringify(shelterSave))})`);
+    await solo.send('Page.navigate', { url: BASE });
+    await solo.waitFor("window.__womMode === 'menu'", 15000, 'het menu met de regenwereld');
+    await solo.eval("document.getElementById('start-solo').click()");
+    await solo.waitFor('!!window.__womStats && window.__womStats().frames > 10', 30000, 'de regenwereld die laadt');
+    const shelterNow = await solo.eval('window.__womStats()');
+    check(shelterNow.shelter === 1,
+      `twee muren geven volle beschutting (${shelterNow.shelter})`);
+    const shelterWhy = await solo.eval("document.getElementById('why').textContent");
+    check(/beschut/.test(shelterWhy), `de HUD zegt dat de speler beschut staat (${shelterWhy})`);
     await solo.eval("localStorage.removeItem('wom-save-v1'); true");
 
     await solo.send('Page.navigate', { url: BASE + '?mode=solo&weer=sneeuw' });

@@ -338,6 +338,23 @@ de grond. `STATE_VERSION`/`SAVE_VERSION` 7 met een migratie, `PROTO_VERSION` 7
 - Tekenen: één kubus van 1 m per blok, met dezelfde id-groep als de andere
   wereldobjecten; de gast ziet ze via de delta.
 
+### Beschutting (#40)
+
+Beschutting is afgeleid, geen toestand: `game/shelter.ts` kijkt naar de
+blokhoogte van de vier buren van de speler. Eén muur van twee blokken hoog is
+half, twee muren is vol. Vol beschut betekent niet nat worden in de regen (en dus
+gewoon doorgaan met drogen); half beschut verdubbelt de tijd tussen twee
+eenheden natheid. `shelterAt` is de ene bron voor sim, HUD en test, en er gaat
+niets over de lijn: de gast kent de blokken uit de delta.
+
+Waarom muren en geen dak: door het blokmodel (#39) stapelen blokken vanaf de
+grond, dus er is geen zwevend dak om onder te staan. Een echt dak vraagt plaatsen
+op een niveau boven de stapel (een blokmodel met gaten) en dat is een eigen
+werkitem. Deze regel is de eerlijke versie die bij het huidige model past.
+
+De HUD zegt "beschut: je blijft droog" of "half beschut: één muur houdt de regen
+niet helemaal tegen", uit dezelfde functie als de sim gebruikt.
+
 ### Terrein-look (#37)
 
 Het terrein had al een palet per hoogte (gras, strand, zeebodem, aarde op
@@ -481,9 +498,9 @@ Drie fouten die hier duur waren, staan in de commits en in PR #21 (gemerged als 
 
 ## Checks voor je begint
 
-`npm run check` + `npm run test` moeten groen zijn (52 testbestanden), en
+`npm run check` + `npm run test` moeten groen zijn (53 testbestanden), en
 `node scripts/browser-check.mjs` hoort te eindigen met "ALLE BROWSERCONTROLES OK"
-(196 controles; het script print het aantal zelf, dus de docs kunnen niet
+(198 controles; het script print het aantal zelf, dus de docs kunnen niet
 stilletjes achterlopen). Het script zoekt `chromium` op de `PATH`; staat die er
 niet, zet dan `CHROME` naar je browser, bijvoorbeeld
 `CHROME="C:\Program Files\Google\Chrome\Application\chrome.exe"` op Windows.
@@ -494,6 +511,7 @@ lijkt maar het niet is. Hetzelfde geldt voor een machine die krap bij geheugen
 zit: dan start Chromium wel, maar vallen de audio- en springcontroles om. Kijk
 eerst naar `free -m` en `ps aux | grep chrom` voor je code gaat zoeken. De controle gebruikt bewust `127.0.0.1` en niet
 `localhost` (zie `scripts/browser-check.mjs`).
+
 
 
 
