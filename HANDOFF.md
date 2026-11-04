@@ -236,6 +236,25 @@ een vuur binnen bereik is wat de speler voor zich heeft, en de enige knop die he
 kan doven zou anders onbereikbaar zijn terwijl je warm staat. Wie wil eten doet
 een stap achteruit.
 
+### Warmte is een getal (#34)
+
+`warms()` beantwoordt "is dat vuur in bereik"; `fireWarmthAt(afstand, weer)`
+beantwoordt "hoeveel warmte komt er aan": lineair naar 0 op `FIRE_WARMTH_CM`,
+verzwakt door regen (tot 40%) en door een koude winternacht (25%). Drie dingen
+hangen aan dat ene getal: de droogsnelheid (`round(FIRE_DRY_UNITS * warmte)` per
+stap), de kou die overblijft (`1 + (chillFactor - 1) * (1 - warmte)`) en de
+HUD-tekst ("je kleren drogen" of "maar zwak").
+
+Waarom: een vuur was een schakelaar met een cirkel eromheen. Nu is dichtbij beter
+dan verderop en helpt een vuur in de regen minder, zonder dat er een getal over
+de lijn gaat: de afstand kent elke client uit de vuurpositie, het weer uit
+`(seed, tick)`. Onder de twee meter droogt het vuur nog maar half, en op de rand
+valt de warmte weg - de test meet dat als 60 vs 20 eenheden per twee seconden.
+
+Eén ding om niet opnieuw te doen: de warmte uit de lampen halen. Het vuurlicht is
+presentatie (ADR 0008); de warmte hoort bij de regel die honger en natheid
+verandert, en die moet voor host en gast identiek zijn.
+
 ### Licht van het vuur (#30)
 
 Een vuur geeft licht, en dat licht is presentatie: de sim weet al waar het vuur
@@ -359,7 +378,7 @@ Drie fouten die hier duur waren, staan in de commits en in PR #21 (gemerged als 
 
 `npm run check` + `npm run test` moeten groen zijn (49 testbestanden), en
 `node scripts/browser-check.mjs` hoort te eindigen met "ALLE BROWSERCONTROLES OK"
-(175 controles; het script print het aantal zelf, dus de docs kunnen niet
+(176 controles; het script print het aantal zelf, dus de docs kunnen niet
 stilletjes achterlopen). Het script zoekt `chromium` op de `PATH`; staat die er
 niet, zet dan `CHROME` naar je browser, bijvoorbeeld
 `CHROME="C:\Program Files\Google\Chrome\Application\chrome.exe"` op Windows.
@@ -370,3 +389,4 @@ lijkt maar het niet is. Hetzelfde geldt voor een machine die krap bij geheugen
 zit: dan start Chromium wel, maar vallen de audio- en springcontroles om. Kijk
 eerst naar `free -m` en `ps aux | grep chrom` voor je code gaat zoeken. De controle gebruikt bewust `127.0.0.1` en niet
 `localhost` (zie `scripts/browser-check.mjs`).
+

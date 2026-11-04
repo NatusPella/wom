@@ -31,8 +31,10 @@ import {
   canLightFire,
   canStoke,
   fireExplanation,
+  fireWarmthAt,
   isBurning,
   nearestBurning,
+  warmthFromFires,
   warms,
 } from './fire.ts';
 import { SAVE_VERSION, SAVE_MIGRATIONS } from '../web/save-game.ts';
@@ -60,6 +62,7 @@ function findWeather(predicate: (w: ReturnType<typeof weatherAt>) => boolean): n
 
 const wetTick = findWeather((w) => rainIntensity(w) > 0.5);
 const dryTick = findWeather((w) => rainIntensity(w) === 0);
+const stormTick = findWeather((w) => rainIntensity(w) > 0.9);
 const coldTick = findWeather(
   (w) => w.season === Season.WINTER && rainIntensity(w) === 0 && needRates(w).hunger > 1.2,
 );
@@ -303,11 +306,11 @@ function run(sim: TerrainSim, steps: number, buttons = 0): number {
     `en kost precies één hout, ook als je de knop vasthoudt (${player.wood})`);
 
   // USE bij het vuur dooft het, en de warmte is meteen weg.
-  check(sim.warmthAt(0), 'het vuur warmt nog voor het doven');
+  check(sim.warmthAt(0) > 0, 'het vuur warmt nog voor het doven');
   sim.applyInput(0, encodeInput({ buttons: Input.USE, yaw: 0, pitch: 0 }));
   sim.step(FIXED_DT);
   check(sim.fireStates.length === 0, 'USE dooft het vuur');
-  check(!sim.warmthAt(0), 'en de warmte is weg');
+  check(sim.warmthAt(0) === 0, 'en de warmte is weg');
 }
 
 
@@ -327,12 +330,77 @@ function run(sim: TerrainSim, steps: number, buttons = 0): number {
   player.wood = FIRE_WOOD_COST;
   sim.applyInput(0, encodeInput({ buttons: Input.FIRE, yaw: 0, pitch: 0 }));
   sim.step(FIXED_DT);
-  check(sim.warmthAt(0), 'de speler staat bij zijn eigen vuur');
-  check(sim.chillFor(0) === 1, 'dus de kou bijt niet, ook al is hij nat');
+  check(sim.warmthAt(0) > 0.5, `de speler voelt de warmte (${sim.warmthAt(0).toFixed(2)})`);
+  const chillAtFire = sim.chillFor(0);
+  check(chillAtFire === 1, 'dus de kou bijt niet, ook al is hij nat');
 
   player.x += (FIRE_WARMTH_CM + 100) * 100;
-  check(!sim.warmthAt(0), 'twee stappen verderop is het vuur niet meer te voelen');
+  check(sim.warmthAt(0) === 0, 'twee stappen verderop is het vuur niet meer te voelen');
+  check(sim.chillFor(0) >= chillAtFire, 'en de kou bijt daar minstens zo hard');
 }
+
+// ---- warmte uit afstand en weer (#34) -------------------------------------
+
+{
+  const dry = weatherAt(SEED, dryTick);
+  const rainy = weatherAt(SEED, wetTick);
+  const cold = weatherAt(SEED, coldTick);
+
+  check(fireWarmthAt(0, dry) === 1, 'op het vuur is de warmte vol');
+  check(fireWarmthAt(FIRE_WARMTH_CM, dry) === 0, 'op de rand van het bereik is hij nul');
+  check(fireWarmthAt(FIRE_WARMTH_CM + 1, dry) === 0, 'erbuiten ook');
+  const halfway = fireWarmthAt(FIRE_WARMTH_CM / 2, dry);
+  check(halfway > 0 && halfway < 1, `halverwege zit hij ertussenin (${halfway.toFixed(2)})`);
+  check(fireWarmthAt(FIRE_WARMTH_CM / 2, rainy) < halfway,
+    'in de regen geeft hetzelfde vuur minder warmte');
+  check(fireWarmthAt(0, cold) < fireWarmthAt(0, dry), 'en in de kou ook');
+
+  check(warmthFromFires([], 0, 0, dry) === 0, 'zonder vuren geen warmte');
+  check(warmthFromFires([{ x: 0, z: 0, remainingMs: 0 }], 0, 0, dry) === 0,
+    'een gedoofd vuur warmt niet');
+  check(warmthFromFires([{ x: 0, z: 0, remainingMs: 1000 }], 0, 0, dry) === 1,
+    'en een brandend vuur onder je voeten wel');
+
+  // De sim: drogen op één meter gaat sneller dan op tweeënhalf, want de warmte
+  // die aankomt is daar groter. Zelfde wereld, zelfde vuur, alleen de afstand.
+  const sim = newSim();
+  sim.deserialize(jumpTo(sim, dryTick));
+  const player = sim.playerAt(0)!;
+  player.wood = FIRE_WOOD_COST;
+  sim.applyInput(0, encodeInput({ buttons: Input.FIRE, yaw: 0, pitch: 0 }));
+  sim.step(FIXED_DT);
+  check(sim.fireStates.length === 1, 'een vuur om bij te drogen');
+  const fireX = player.x;
+
+  player.wetness = WET_MAX;
+  player.x = fireX + 100;
+  const atOneMetre = -run(sim, 60);
+  player.wetness = WET_MAX;
+  player.x = fireX + 250;
+  const atTwoAndAHalf = -run(sim, 60);
+  check(atOneMetre > atTwoAndAHalf,
+    `op één meter droog je sneller dan op tweeënhalf (${atOneMetre} vs ${atTwoAndAHalf} eenheden per 2 s)`);
+
+  // En in de regen droogt hetzelfde vuur langzamer dan in droog weer, op precies
+  // dezelfde plek. Een echte storm, anders is het verschil in de afronding weg.
+  player.wetness = WET_MAX;
+  player.x = fireX;
+  const dryAtFire = -run(sim, 60);
+
+  sim.deserialize(jumpTo(sim, stormTick));
+  const rainPlayer = sim.playerAt(0)!;
+  rainPlayer.x = fireX;
+  rainPlayer.wetness = WET_MAX;
+  const rainDrying = -run(sim, 60);
+  check(rainDrying < dryAtFire,
+    `in de regen droogt hetzelfde vuur langzamer (${rainDrying} vs ${dryAtFire})`);
+
+  // De HUD-tekst volgt de warmte die de sim berekent, niet "is er een vuur".
+  rainPlayer.wetness = WET_MAX;
+  check(sim.statusLine(0).startsWith('vuur:'), 'de HUD zegt dat de speler bij het vuur droogt');
+  check(sim.chillFor(0) <= 1.5, 'en de kou is gedempt, niet omgekeerd');
+}
+
 
 // ---- nat in de kou kost meer honger ---------------------------------------
 
@@ -354,9 +422,11 @@ function run(sim: TerrainSim, steps: number, buttons = 0): number {
 
 {
   const wet = weatherAt(SEED, wetTick);
-  check(wetExplanation(wet, 0, false) === null, 'droog: de HUD zegt niets over natheid');
-  check(wetExplanation(wet, WET_MAX, false) !== null, 'doorweekt: de HUD zegt het wel');
-  check(wetExplanation(wet, WET_MAX, true)?.startsWith('vuur') === true, 'en bij een vuur zegt hij dat je droogt');
+  check(wetExplanation(wet, 0, 0) === null, 'droog: de HUD zegt niets over natheid');
+  check(wetExplanation(wet, WET_MAX, 0) !== null, 'doorweekt: de HUD zegt het wel');
+  check(wetExplanation(wet, WET_MAX, 1)?.startsWith('vuur') === true, 'en bij een vuur zegt hij dat je droogt');
+  check(wetExplanation(wet, WET_MAX, 0.2)?.includes('zwak') === true,
+    'een vuur dat maar half aankomt noemt hij zwak, geen vol vuur');
 
   const sim = newSim();
   const player = sim.playerAt(0)!;

@@ -712,6 +712,12 @@ async function main() {
     check(fireStats.fires[0].remainingMs > 0, `het vuur brandt (${fireStats.fires[0].remainingMs} ms)`);
     check(Math.hypot(fireStats.fires[0].x - fireStats.player.x, fireStats.fires[0].z - fireStats.player.z) < 0.05,
       'op de plek waar de speler staat');
+    // #34: warmte is een getal, geen ja/nee. Op het vuur zelf is het hoog, en het
+    // is dezelfde waarde die de sim gebruikt; de afstands- en weerregel zelf staat
+    // in de unit-test (daar is het weer controleerbaar).
+    const warmthOnFire = await solo.eval('window.__womStats().warmth');
+    check(typeof warmthOnFire === 'number' && warmthOnFire > 0.5 && warmthOnFire <= 1,
+      `het vuur warmt de speler op zijn plek (${warmthOnFire})`);
 
     // The sim having a fire is not the same as the fire being drawn: this is the
     // seam (#28 + ADR 0005), so both sides are checked.

@@ -427,6 +427,9 @@ async function start(): Promise<void> {
       // Proof that the fire reached the drawing and not only the sim (#28).
       drawnFires: world.renderables().filter((r) => r.materialKey === 'fire').length,
       status: player ? sim.statusLine(player.slot) : '',
+      // How much fire heat reaches the player (#34), 0..1. Derived, so it proves
+      // the distance-and-weather rule on the page and not only in a unit test.
+      warmth: player ? Number(sim.warmthAt(player.slot).toFixed(3)) : 0,
       // What the sky is doing, so a check can prove the weather is visible and
       // that it is derived (not a second source of truth).
       weather: {
