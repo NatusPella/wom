@@ -789,9 +789,12 @@ export class TerrainSim implements Sim {
 
       animal.actionMs += stepMs;
       animal.decideMs -= stepMs;
-      // Re-decide on the species interval, or when a wander has dragged on.
+      // Re-decide on the species interval, or when an idle action has dragged on:
+      // a wander that cannot reach its target and a heron that has been waiting
+      // long enough both need a fresh look at the world (#35).
       const wandering = animal.action === AnimalAction.WANDER && animal.actionMs > 4000;
-      if (animal.decideMs <= 0 || wandering) {
+      const waiting = animal.action === AnimalAction.WAK && animal.actionMs > 8000;
+      if (animal.decideMs <= 0 || wandering || waiting) {
         const decision = decideAction(needs, perception, species);
         animal.action = decision.action;
         animal.actionMs = 0;
@@ -836,6 +839,30 @@ export class TerrainSim implements Sim {
             dirX = (bush.x / 100 - x) / d;
             dirZ = (bush.z / 100 - z) / d;
           }
+          break;
+        }
+        case AnimalAction.WROET: {
+          // A boar turns the ground over where it stands, so unlike GRAZE it
+          // needs no bush (#35). Slower than grazing a bush: the food is leaner.
+          if (needs.hunger < 0.05) {
+            animal.action = AnimalAction.WANDER;
+            break;
+          }
+          animal.hunger = Math.max(0, animal.hunger - NEED_MAX * 0.15);
+          speed = 0;
+          break;
+        }
+        case AnimalAction.WAK: {
+          // A heron waits at the water's edge (#35): it recovers energy standing
+          // still, but stays alert instead of lying down like REST.
+          const water = this.nearestWater(x, z);
+          const d = water ? Math.hypot(water.x - x, water.z - z) : Infinity;
+          if (d > 8) {
+            animal.action = AnimalAction.WANDER;
+            break;
+          }
+          animal.energy = Math.min(NEED_MAX, animal.energy + species.restRate * NEED_MAX * 0.4);
+          speed = 0;
           break;
         }
         case AnimalAction.FLEE: {

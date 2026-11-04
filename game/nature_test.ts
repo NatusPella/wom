@@ -95,7 +95,7 @@ function sees(water: number, food: number, threat: number) {
 {
   const known = new Set<number>([
     AnimalAction.WANDER, AnimalAction.DRINK, AnimalAction.GRAZE,
-    AnimalAction.FLEE, AnimalAction.REST,
+    AnimalAction.FLEE, AnimalAction.REST, AnimalAction.WROET, AnimalAction.WAK,
   ]);
   let allKnown = true;
   for (const name of Object.keys(SPECIES)) {
@@ -106,7 +106,38 @@ function sees(water: number, food: number, threat: number) {
     }
   }
   check(allKnown, 'elke soort kiest altijd een bekende actie');
-  check(Object.keys(SPECIES).length >= 3, 'er zijn minstens drie diersoorten');
+  check(Object.keys(SPECIES).length >= 5, `er zijn minstens vijf diersoorten (${Object.keys(SPECIES).length})`);
+}
+
+// ---- nieuwe soorten, eigen gedrag (#35) -----------------------------------
+{
+  const boar = SPECIES.everzwijn;
+  const heron = SPECIES.reiger;
+
+  // Een hongerig everzwijn wroet waar het staat als er geen struik in de buurt is;
+  // een hert moet dan lopen.
+  const farBush = sees(30, 40, Infinity);
+  const root = decideAction(needs(0.1, 0.8, 0.9), farBush, boar);
+  check(root.action === AnimalAction.WROET, `het everzwijn wroet als er geen struik is (actie ${root.action})`);
+  const deer = decideAction(needs(0.1, 0.8, 0.9), farBush, hert);
+  check(deer.action !== AnimalAction.WROET && deer.scores.wroet === 0, 'en een hert wroet niet');
+
+  // Dicht bij een struik graast het zwijn liever dan dat het wroet.
+  const nearBush = decideAction(needs(0.1, 0.8, 0.9), sees(30, 2, Infinity), boar);
+  check(nearBush.action === AnimalAction.GRAZE, `dicht bij een struik graast het (actie ${nearBush.action})`);
+
+  // Een reiger wacht bij het water als er niets dringt; ver van het water zwerft hij.
+  const wait = decideAction(needs(0.1, 0.1, 0.9), sees(3, 30, Infinity), heron);
+  check(wait.action === AnimalAction.WAK, `de reiger wacht bij het water (actie ${wait.action})`);
+  check(wait.scores.wak > wait.scores.wander, 'en wachten scoort hoger dan doelloos zwerven');
+  const dry = decideAction(needs(0.1, 0.1, 0.9), sees(40, 30, Infinity), heron);
+  check(dry.action !== AnimalAction.WAK, 'ver van het water wacht hij niet');
+  check(decideAction(needs(0.1, 0.1, 0.9), sees(3, 30, Infinity), hert).scores.wak === 0,
+    'en een hert kent het wachten niet');
+
+  // Gevaar gaat voor: ook een wachtende reiger vlucht.
+  const scared = decideAction(needs(0.1, 0.1, 0.9), sees(3, 30, 2), heron);
+  check(scared.action === AnimalAction.FLEE, `de reiger vlucht voor gevaar (actie ${scared.action})`);
 }
 
 if (failures > 0) {

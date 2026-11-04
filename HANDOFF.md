@@ -255,6 +255,25 @@ Eén ding om niet opnieuw te doen: de warmte uit de lampen halen. Het vuurlicht 
 presentatie (ADR 0008); de warmte hoort bij de regel die honger en natheid
 verandert, en die moet voor host en gast identiek zijn.
 
+### Nieuwe dieren (#35)
+
+De natuur had drie soorten die hetzelfde deden met andere getallen. Er zijn er
+twee bij, met eigen gedrag en een eigen lichaam:
+
+| soort | gedrag | waar |
+|---|---|---|
+| everzwijn | wroet waar het staat als er geen struik in de buurt is (`WROET`): trager dan grazen, maar het hoeft niet te lopen | `nature.ts` (`root`), `sim.ts` |
+| reiger | wacht bij het water als niets dringt (`WAK`), met een groot alert-bereik en een snelle vlucht | `nature.ts` (`wade`), `sim.ts` |
+
+`SPECIES` blijft de ene bron: de staat is een species-index in één byte, dus dit
+is **geen** formaatwijziging. `world-game.ts` leest dezelfde lijst voor kleur én
+lichaamsmaat, en `world-game_test.ts` eist dat elke soort een eigen kleur en maat
+heeft - anders is "een nieuwe soort" alleen een kleurtje op hetzelfde blok.
+
+Waarom geen vliegende reiger: `AnimalState` heeft geen hoogte, dus echt opstijgen
+vraagt een stateveld en daarmee een versiebump. Hij wacht en vlucht over de
+grond; vliegen staat in #35 als buiten scope.
+
 ### Licht van het vuur (#30)
 
 Een vuur geeft licht, en dat licht is presentatie: de sim weet al waar het vuur
@@ -378,7 +397,7 @@ Drie fouten die hier duur waren, staan in de commits en in PR #21 (gemerged als 
 
 `npm run check` + `npm run test` moeten groen zijn (49 testbestanden), en
 `node scripts/browser-check.mjs` hoort te eindigen met "ALLE BROWSERCONTROLES OK"
-(176 controles; het script print het aantal zelf, dus de docs kunnen niet
+(177 controles; het script print het aantal zelf, dus de docs kunnen niet
 stilletjes achterlopen). Het script zoekt `chromium` op de `PATH`; staat die er
 niet, zet dan `CHROME` naar je browser, bijvoorbeeld
 `CHROME="C:\Program Files\Google\Chrome\Application\chrome.exe"` op Windows.
@@ -389,4 +408,5 @@ lijkt maar het niet is. Hetzelfde geldt voor een machine die krap bij geheugen
 zit: dan start Chromium wel, maar vallen de audio- en springcontroles om. Kijk
 eerst naar `free -m` en `ps aux | grep chrom` voor je code gaat zoeken. De controle gebruikt bewust `127.0.0.1` en niet
 `localhost` (zie `scripts/browser-check.mjs`).
+
 

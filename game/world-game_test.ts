@@ -153,7 +153,9 @@ function check(cond: boolean, msg: string) {
 // The palette covers every material key the provider hands out, so nothing
 // renders as the fallback grey.
 {
-  const sim = new TerrainSim({ seed: 8, animals: 3, bushes: 2 });
+  // Five animals, so every species index appears (#35): the species list and the
+  // palette are read from the same source, and this proves it at the renderable.
+  const sim = new TerrainSim({ seed: 8, animals: 5, bushes: 2 });
   const world = new GameWorld(sim);
   await world.load();
   sim.applyInput(1, encodeInput({ buttons: 0, yaw: 0, pitch: 0 }));
@@ -166,6 +168,12 @@ function check(cond: boolean, msg: string) {
   let covered = true;
   for (const key of keys) if (!(key in palette)) covered = false;
   check(covered, `elke materialKey heeft een kleur (${[...keys].join(', ')})`);
+  // Elke soort heeft ook een eigen lichaam, anders is "twee nieuwe soorten" alleen
+  // een kleurtje op hetzelfde blok.
+  const geometries = new Set(
+    world.renderables().filter((i) => i.materialKey.startsWith('animal-')).map((i) => i.geometry),
+  );
+  check(geometries.size >= 5, `elke soort heeft een eigen lichaam (${geometries.size} maten)`);
 }
 
 
