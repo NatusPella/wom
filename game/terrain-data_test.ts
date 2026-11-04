@@ -9,6 +9,7 @@ import {
   WORLD_SIZE,
   buildTerrainGeometry,
   buildWaterGeometry,
+  groundColour,
 } from './terrain-data.ts';
 import type { TerrainTarget } from './terrain-data.ts';
 
@@ -57,6 +58,42 @@ function check(cond: boolean, msg: string) {
   }
   check(sameTwin, 'zelfde seed geeft dezelfde hoogtes');
   check(!sameOther, 'andere seed geeft andere hoogtes');
+}
+
+// ---- het terrein-look: kleuren per hoogte en helling (#37) ----------------
+{
+  const seed = 1337;
+  const grass = groundColour(10, 10, 3.2, 1, seed);
+  const sand = groundColour(10, 10, WATER_LEVEL + 0.05, 1, seed);
+  const seabed = groundColour(10, 10, WATER_LEVEL - 1, 1, seed);
+  const rock = groundColour(10, 10, MAX_HEIGHT, 1, seed);
+  const dirt = groundColour(10, 10, 3.2, 0.2, seed);
+
+  check(sand[0] > grass[0] && sand[1] > grass[1], 'strand is warmer dan gras');
+  check(rock[0] > grass[0] && rock[2] > grass[2], 'de top is grauw, niet groen');
+  check(dirt[1] < grass[1] && dirt[2] < grass[2], 'een steile wand is bruiner dan gras');
+  check(seabed[0] < sand[0], 'onder water wordt het zand donkerder');
+
+  // In 0..1 en deterministisch: hetzelfde punt en dezelfde seed geven dezelfde
+  // kleur, ook al komt de mesh uit een worker.
+  let inRange = true;
+  let same = true;
+  for (let i = 0; i < 200; i++) {
+    const height = i % 9;
+    const ny = (i % 10) / 10;
+    const colour = groundColour(i, i * 3, height, ny, seed);
+    for (const value of colour) if (value < 0 || value > 1) inRange = false;
+    const again = groundColour(i, i * 3, height, ny, seed);
+    if (colour[0] !== again[0] || colour[1] !== again[1] || colour[2] !== again[2]) same = false;
+  }
+  check(inRange, 'elke kleur blijft in 0..1');
+  check(same, 'dezelfde plek en seed geven dezelfde kleur');
+
+  // Grote vlaktes zijn niet één kleur: de patch-variatie is grover dan de
+  // per-vertex grain, zodat een weiland geen effen blok wordt.
+  const a = groundColour(5, 5, 3, 1, seed);
+  const b = groundColour(45, 45, 3, 1, seed);
+  check(a.some((value, i) => Math.abs(value - b[i]) > 0.002), 'grote vlaktes verschillen van elkaar');
 }
 
 // The mesh is one smooth grid with painted per-vertex colours.

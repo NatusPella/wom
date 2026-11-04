@@ -415,6 +415,29 @@ async function start(): Promise<void> {
       link: linkKind,
       handshake: pendingHandshake !== null,
       meshes: world.terrainMeshCount,
+      // Het terrein-look (#37): een begrensd aantal driehoeken en het kleurbereik
+      // dat de mesh echt draagt, zodat een controle het palet op de pagina kan
+      // bewijzen zonder screenshot.
+      terrain: (() => {
+        const mesh = world.renderables().find((r) => r.materialKey === 'terrain');
+        const geometry = mesh?.geometry;
+        if (!geometry) return null;
+        let min = 1;
+        let max = 0;
+        const colours = geometry.colors;
+        if (colours) {
+          for (let i = 0; i < colours.length; i++) {
+            const value = colours[i];
+            if (value < min) min = value;
+            if (value > max) max = value;
+          }
+        }
+        return {
+          triangles: geometry.indices.length / 3,
+          vertices: geometry.positions.length / 3,
+          colours: colours ? { min: Number(min.toFixed(3)), max: Number(max.toFixed(3)) } : null,
+        };
+      })(),
       slots: sim.playerList().map((p) => ({
         slot: p.slot, x: p.x / 100, z: p.z / 100, health: p.health, alive: p.alive,
       })),

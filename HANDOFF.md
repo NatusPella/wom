@@ -274,6 +274,28 @@ Waarom geen vliegende reiger: `AnimalState` heeft geen hoogte, dus echt opstijge
 vraagt een stateveld en daarmee een versiebump. Hij wacht en vlucht over de
 grond; vliegen staat in #35 als buiten scope.
 
+### Terrein-look (#37)
+
+Het terrein had al een palet per hoogte (gras, strand, zeebodem, aarde op
+hellingen, rots op de toppen). Dat schilderwerk is nu een pure functie
+`groundColour(ix, iz, hoogte, normal.y, seed)` in `game/terrain-data.ts`, zodat
+een test de banden kan vastleggen zonder een mesh te bouwen. Verder:
+
+- Warmere strandband (1,2 m) en een diepere grasspriet-laag, zodat strand en
+  weiland elkaar niet meer op dezelfde kleur ontmoeten.
+- Twee schalen variatie: een sun-bleached patch per zes cellen plus de fijne
+  grain, zodat grote vlaktes geen effen blok zijn.
+- De browsercontrole leest `__womStats().terrain`: twee driehoeken per cel
+  (begrensd) en een kleurbereik dat echt varieert - het bewijs dat het palet de
+  pagina haalt zonder screenshot.
+
+Wat **niet** is aangeraakt: `CELL_SIZE`, `TERRAIN_SAMPLES` en de
+hoogtekwantisatie. Die hoogtes zijn staat (ze reizen in de save en de snapshot);
+een andere resolutie zou elke bestaande save en elke gast scheef trekken.
+"Vlakgrootte" is hier dus een eigenschap van de heightmap, geen
+renderer-instelling - en de eigenaar kijkt het beeld zelf, want een test ziet
+geen scherm.
+
 ### Licht van het vuur (#30)
 
 Een vuur geeft licht, en dat licht is presentatie: de sim weet al waar het vuur
@@ -397,7 +419,7 @@ Drie fouten die hier duur waren, staan in de commits en in PR #21 (gemerged als 
 
 `npm run check` + `npm run test` moeten groen zijn (49 testbestanden), en
 `node scripts/browser-check.mjs` hoort te eindigen met "ALLE BROWSERCONTROLES OK"
-(177 controles; het script print het aantal zelf, dus de docs kunnen niet
+(179 controles; het script print het aantal zelf, dus de docs kunnen niet
 stilletjes achterlopen). Het script zoekt `chromium` op de `PATH`; staat die er
 niet, zet dan `CHROME` naar je browser, bijvoorbeeld
 `CHROME="C:\Program Files\Google\Chrome\Application\chrome.exe"` op Windows.
@@ -408,5 +430,6 @@ lijkt maar het niet is. Hetzelfde geldt voor een machine die krap bij geheugen
 zit: dan start Chromium wel, maar vallen de audio- en springcontroles om. Kijk
 eerst naar `free -m` en `ps aux | grep chrom` voor je code gaat zoeken. De controle gebruikt bewust `127.0.0.1` en niet
 `localhost` (zie `scripts/browser-check.mjs`).
+
 
 

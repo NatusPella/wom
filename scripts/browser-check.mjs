@@ -310,6 +310,17 @@ async function main() {
     check(Array.isArray(species) && new Set(species).size >= 5,
       `de wereld heeft vijf diersoorten (${Array.isArray(species) ? [...new Set(species)].sort().join(', ') : species})`);
 
+    // #37: het terrein-look is begrensd en echt geverfd. De driehoeken komen uit
+    // de mesh die de pagina tekent, het kleurbereik uit de vertexkleuren die de
+    // (worker-)mesher heeft gepaint.
+    const terrain = await solo.eval('window.__womStats().terrain');
+    const { TERRAIN_CELLS } = await import('../game/terrain-data.ts');
+    check(terrain !== null && terrain.triangles === TERRAIN_CELLS * TERRAIN_CELLS * 2,
+      `het terrein heeft twee driehoeken per cel (${terrain ? terrain.triangles : 'geen'})`);
+    check(terrain !== null && terrain.colours !== null
+      && terrain.colours.max - terrain.colours.min > 0.2,
+      `en de vertexkleuren variëren echt (${terrain && terrain.colours ? `${terrain.colours.min}..${terrain.colours.max}` : 'geen'})`);
+
     // Walking must actually move the player.
     await solo.send('Page.bringToFront');
     await sleep(300);
