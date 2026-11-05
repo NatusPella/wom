@@ -439,13 +439,30 @@ deeltjes (3600 per frame) en het terrein (één mesh); blokken zijn losse kubuss
   C (bijl), Z (blok, met "kijk omhoog voor een dak") en X (breken).
 - De herbindlijst noemt dezelfde acties (Bijl maken, Blok plaatsen, Blok breken);
   de browsercontrole leest zowel de hint als de lijst.
-- De touch-indeling heeft acht knoppen met Nederlandse labels (Spring, Gebruik,
-  Vuur, Bijl, Bouw, Breek, Omhoog, Omlaag); de controle meet dat ze elkaar niet
-  raken en dat elk label bestaat.
+- De touch-indeling heeft negen knoppen met Nederlandse labels (Spring, Gebruik,
+  Vuur, Bijl, Bouw, Breek, Vak, Omhoog, Omlaag); de controle meet dat ze elkaar
+  niet raken en dat elk label bestaat.
 - De `#why`-regel toont hoogstens twee redenen: de kou/uitleg en de sim-regel
   (vuur, bijl, beschutting). De volledige tekst staat in `title` en `aria-label`,
   en de controle eist dat de regel binnen zijn vak blijft. De gladheid valt af
   als de kou al een reden geeft - de HUD is geen logboek.
+
+### Hotbar en materiaalsoorten (#70, #66)
+
+De speler kiest wat hij in de hand heeft: vier vaste vakken (hout, steen, klei,
+bijl). Cijfertoetsen 1-4 kiezen, de Vak-knop (gamepad d-pad omhoog, touch)
+fietst. Het gekozen vak is spelerstoestand (`PlayerState.hotbar`, één byte) en
+reist mee in snapshot en save; de inhoud van de vakken is een ontwerpconstante in
+`game/items.ts`, zodat de gast geen inventaris hoeft te synchroniseren die hij
+toch niet kan veranderen.
+
+Plaatsen leest het vak: hout kost 1, steen 2, klei 1, en een gereedschap in de
+hand plaatst niets. Elke soort heeft een eigen kleur en material key
+(`block-0/1/2`), dus de gast ziet dezelfde steen als de host.
+
+Het invoerframe kreeg een zevende byte voor het vak; een ouder frame leest als
+vak 0. `STATE_VERSION`, `SAVE_VERSION` en `PROTO_VERSION` gingen van 7 naar 8 met
+een migratie voor de oude save.
 
 ### Terrein-look (#37)
 
@@ -608,7 +625,7 @@ Een sessie is klaar met v1 als:
 - `npm run check`, `npm run test` (53 testbestanden) en `npm run build:web` groen
   zijn.
 - `node scripts/browser-check.mjs` **drie keer achter elkaar** groen eindigt
-  (221 controles).
+  (228 controles).
 - Elke wijziging aan `Sim` of `contracts/sim.ts` een determinisme-test heeft;
   elke wijziging aan de staat `STATE_VERSION` én `PROTO_VERSION` omhoog doet
   (ADR 0009) met een migratie en een lezer voor de oude vorm.
@@ -635,7 +652,7 @@ slijtage, een inventory-UI en een echte dedicated server.
 
 `npm run check` + `npm run test` moeten groen zijn (53 testbestanden), en
 `node scripts/browser-check.mjs` hoort te eindigen met "ALLE BROWSERCONTROLES OK"
-(221 controles; het script print het aantal zelf, dus de docs kunnen niet
+(228 controles; het script print het aantal zelf, dus de docs kunnen niet
 stilletjes achterlopen). Het script zoekt `chromium` op de `PATH`; staat die er
 niet, zet dan `CHROME` naar je browser, bijvoorbeeld
 `CHROME="C:\Program Files\Google\Chrome\Application\chrome.exe"` op Windows.
@@ -646,6 +663,7 @@ lijkt maar het niet is. Hetzelfde geldt voor een machine die krap bij geheugen
 zit: dan start Chromium wel, maar vallen de audio- en springcontroles om. Kijk
 eerst naar `free -m` en `ps aux | grep chrom` voor je code gaat zoeken. De controle gebruikt bewust `127.0.0.1` en niet
 `localhost` (zie `scripts/browser-check.mjs`).
+
 
 
 

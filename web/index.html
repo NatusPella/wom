@@ -14,6 +14,7 @@
     #weather { font: 12px/1.3 system-ui, sans-serif; color: #e8eef5; text-shadow: 0 1px 3px #000a; letter-spacing: .02em; }
     #weather.koud { color: #9fd0ff; }
     #why { font: 12px/1.3 system-ui, sans-serif; color: #cfe0f0; text-shadow: 0 1px 3px #000a; min-height: 1em; }
+    #hotbar { font: 12px/1.3 system-ui, sans-serif; color: #ffe6b0; text-shadow: 0 1px 3px #000a; min-height: 1em; letter-spacing: .04em; }
     #deaths { font: 12px/1.3 system-ui, sans-serif; color: #ffb4a8; text-shadow: 0 1px 3px #000a; min-height: 1em; }
     #nav { font: 12px/1.3 system-ui, sans-serif; color: #cfe9c0; text-shadow: 0 1px 3px #000a; min-height: 1em; }
     .bar { position: relative; height: 18px; border-radius: 4px; background: rgba(0,0,0,.35);
@@ -46,11 +47,11 @@
     html.cb-tritanopia #hunger-fill { background: #cc79a7; }
     html.cb-tritanopia #thirst-fill { background: #009e73; }
     /* Subtitle scale from the a11y config (sub-75 .. sub-200). */
-    html.sub-75 #weather, html.sub-75 #why, html.sub-75 #nav, html.sub-75 #deaths { font-size: 10px; }
-    html.sub-125 #weather, html.sub-125 #why, html.sub-125 #nav, html.sub-125 #deaths { font-size: 15px; }
-    html.sub-150 #weather, html.sub-150 #why, html.sub-150 #nav, html.sub-150 #deaths { font-size: 18px; }
-    html.sub-175 #weather, html.sub-175 #why, html.sub-175 #nav, html.sub-175 #deaths { font-size: 21px; }
-    html.sub-200 #weather, html.sub-200 #why, html.sub-200 #nav, html.sub-200 #deaths { font-size: 24px; }
+    html.sub-75 #weather, html.sub-75 #hotbar, html.sub-75 #why, html.sub-75 #nav, html.sub-75 #deaths { font-size: 10px; }
+    html.sub-125 #weather, html.sub-125 #hotbar, html.sub-125 #why, html.sub-125 #nav, html.sub-125 #deaths { font-size: 15px; }
+    html.sub-150 #weather, html.sub-150 #hotbar, html.sub-150 #why, html.sub-150 #nav, html.sub-150 #deaths { font-size: 18px; }
+    html.sub-175 #weather, html.sub-175 #hotbar, html.sub-175 #why, html.sub-175 #nav, html.sub-175 #deaths { font-size: 21px; }
+    html.sub-200 #weather, html.sub-200 #hotbar, html.sub-200 #why, html.sub-200 #nav, html.sub-200 #deaths { font-size: 24px; }
     /* Visible focus target for keyboard players. */
     button:focus-visible, input:focus-visible { outline: 3px solid #ffd166; outline-offset: 2px; }
     /* Screen readers get the HUD as text; the bars are decoration. */
@@ -84,6 +85,8 @@
     /* #39: build and break, on the left side so the right hand keeps the actions. */
     .touch-place { left: 24px; bottom: 128px; }
     .touch-break { left: 100px; bottom: 128px; }
+    /* #70: hotbar cycle, under Bouw. */
+    .touch-slot { left: 24px; bottom: 40px; }
 
     /* Rebind list in the menu. */
     .binds { display: grid; gap: 4px; }
@@ -155,6 +158,7 @@
     <div class="bar" role="meter" aria-label="Dorst" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="thirst-meter"><div class="fill" id="thirst-fill"></div><div class="label" aria-hidden="true"><span>Dorst</span><span id="thirst">0%</span></div></div>
     <div class="bar" role="meter" aria-label="Natheid" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="wet-meter"><div class="fill" id="wet-fill"></div><div class="label" aria-hidden="true"><span>Nat</span><span id="wet">0%</span></div></div>
     <div id="weather">lente · helder · 20°</div>
+    <div id="hotbar" role="status" aria-label="Hotbar"></div>
     <div id="why" role="status"></div>
     <div id="deaths" role="status"></div>
     <div id="nav"></div>
@@ -283,3 +287,5 @@
   <script type="module" src="./web/main.js"></script>
 </body>
 </html>
+
+

@@ -60,8 +60,8 @@ export function targetCell(xCm: number, zCm: number, yawCentis: number): Cell {
 }
 
 /** Kan er op dit niveau nog een blok bij, met dit hout? */
-export function canPlaceBlock(wood: number, level: number): boolean {
-  return wood >= BLOCK_COST && level < MAX_BLOCKS_PER_CELL;
+export function canPlaceBlock(wood: number, level: number, cost: number = BLOCK_COST): boolean {
+  return wood >= cost && level < MAX_BLOCKS_PER_CELL;
 }
 
 /** De HUD-hint voor bouwen, of null als er niets te bouwen valt. */
@@ -69,3 +69,4 @@ export function blockExplanation(wood: number): string | null {
   if (wood < BLOCK_COST) return null;
   return 'bouw: Z plaatst een blok, X breekt het';
 }
+

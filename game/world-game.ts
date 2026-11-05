@@ -152,7 +152,11 @@ const PLAYER_COLOR: [number, number, number] = [0.24, 0.36, 0.58];
 /** #28: what a fire looks like. Colour only - the shape is the same box. */
 const FIRE_COLOR: [number, number, number] = [0.95, 0.55, 0.16];
 /** #39: gezaagd hout, warmer dan de struik maar donkerder dan zand. */
-const BLOCK_COLOR: [number, number, number] = [0.56, 0.42, 0.26];
+const BLOCK_COLORS: Record<number, [number, number, number]> = {
+  0: [0.56, 0.42, 0.26], // hout
+  1: [0.52, 0.52, 0.54], // steen
+  2: [0.62, 0.38, 0.28], // klei
+};
 /** #27: soaked clothes read as darker and colder than a dry jacket. */
 const PLAYER_WET_COLOR: [number, number, number] = [0.16, 0.24, 0.39];
 
@@ -453,7 +457,7 @@ export class GameWorld implements WorldProvider {
       id: BLOCK_BASE_ID + block.id,
       lod: 0,
       geometry: this.blockGeometry,
-      materialKey: 'block',
+      materialKey: `block-${block.kind}`,
       matrix: transformAt(x, y, z, 0),
     };
   }
@@ -495,7 +499,7 @@ export class GameWorld implements WorldProvider {
       player: PLAYER_COLOR,
       'player-dead': [0.35, 0.20, 0.20],
       fire: FIRE_COLOR,
-      block: BLOCK_COLOR,
+      ...Object.fromEntries(Object.entries(BLOCK_COLORS).map(([kind, colour]) => [`block-${kind}`, colour])),
     };
     // Animal colours come from the same species list the renderable indexes, so a
     // new species cannot ship without a colour (#35).
@@ -513,4 +517,5 @@ export class GameWorld implements WorldProvider {
 
 export const WORLD_GRID = { samples: TERRAIN_SAMPLES, size: WORLD_SIZE };
 export const BERRY_COLOR = BUSH_BERRY_COLOR;
+
 

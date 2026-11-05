@@ -475,6 +475,36 @@ async function makeBlockFieldSave() {
   return { version: SAVE_VERSION, data: Buffer.from(finalBytes).toString('base64') };
 }
 
+/**
+ * A save with three wood and no blocks (#70): the page has to do the choosing.
+ * Press 2, the hotbar must switch to stone, place, and the block must be stone
+ * and cost two wood.
+ */
+async function makeHotbarSave() {
+  const { TerrainSim } = await import('../game/sim.ts');
+  const { WATER_LEVEL } = await import('../game/terrain-data.ts');
+  const { SAVE_VERSION } = await import('../web/save-game.ts');
+  const sim = new TerrainSim({ seed: 4242 });
+  sim.ensurePlayer(0);
+  const player = sim.playerAt(0);
+  for (let z = 4; z < 90; z++) {
+    let found = false;
+    for (let x = 4; x < 90; x++) {
+      if (sim.heightAt(x + 0.5, z + 0.5) > WATER_LEVEL + 0.5) {
+        player.x = Math.round((x + 0.5) * 100);
+        player.z = Math.round((z + 0.5) * 100);
+        found = true;
+        break;
+      }
+    }
+    if (found) break;
+  }
+  player.yaw = 0;
+  player.wood = 3;
+  const bytes = sim.serialize();
+  return { version: SAVE_VERSION, data: Buffer.from(bytes).toString('base64') };
+}
+
 async function main() {
   // A fresh profile per run, with a random suffix, and removed afterwards.
   //
@@ -841,7 +871,7 @@ async function main() {
     await solo.send('Page.navigate', { url: BASE + '?mode=solo&touch' });
     await solo.waitFor("!!window.__womStats && window.__womStats().mode === 'solo'", 25000, 'de touchpagina');
     const touchButtons = await solo.eval("document.querySelectorAll('.touch-btn').length");
-    check(touchButtons === 8, `?touch toont acht knoppen (${touchButtons})`);
+    check(touchButtons === 9, `?touch toont negen knoppen (` + touchButtons + `)`);
     // #28: the fire button must be reachable on a phone too, not only on Q.
     check((await solo.eval("!!document.querySelector('.touch-fire')")) === true,
       'de knop Vuur staat er ook');
@@ -1254,6 +1284,30 @@ async function main() {
       `de speler loopt richting de muur (${Math.abs(wallEnd.z - wallStart.z).toFixed(2)} m)`);
     check(Math.floor(wallEnd.z) >= wallCell.bz + 1,
       `maar komt niet in de muurcel (${Math.floor(wallEnd.z)} vs ${wallCell.bz})`);
+    await solo.eval("localStorage.removeItem('wom-save-v1'); true");
+
+    // ---- hotbar en materiaalsoorten (#70, #66) ---------------------------
+    // Drie hout, geen blokken. Toets 2 kiest steen; de HUD noemt het vak en Z
+    // plaatst een steenblok van twee hout.
+    const hotbarSave = await makeHotbarSave();
+    await solo.eval(`localStorage.setItem('wom-save-v1', ${JSON.stringify(JSON.stringify(hotbarSave))})`);
+    await solo.send('Page.navigate', { url: BASE });
+    await solo.waitFor("window.__womMode === 'menu'", 15000, 'het menu met de hotbarwereld');
+    await solo.eval("document.getElementById('start-solo').click()");
+    await solo.waitFor('!!window.__womStats && window.__womStats().frames > 10', 30000, 'de hotbarwereld die laadt');
+    check((await solo.eval('window.__womStats().player.hotbar')) === 0, 'de speler begint op vak 0 (hout)');
+    await press(solo, '2', 'Digit2', 50);
+    await sleep(300);
+    check((await solo.eval('window.__womStats().player.hotbar')) === 1, 'toets 2 kiest steen');
+    const hotbarLine = await solo.eval("document.getElementById('hotbar').textContent");
+    check(/\[steen\]/.test(hotbarLine), `de HUD toont het actieve vak (${hotbarLine})`);
+    await press(solo, 'z', 'KeyZ', 90);
+    await sleep(300);
+    const stoneNow = await solo.eval('window.__womStats()');
+    check(stoneNow.blocks === 1, `Z plaatst één blok (${stoneNow.blocks})`);
+    check(stoneNow.blockCells[0].kind === 1, `en het is steen (${stoneNow.blockCells[0].kind})`);
+    check(stoneNow.player.wood === 1, `steen kost twee hout (${stoneNow.player.wood})`);
+    check(stoneNow.drawnBlocks === 1, 'en het steenblok wordt getekend');
     await solo.eval("localStorage.removeItem('wom-save-v1'); true");
 
     await solo.send('Page.navigate', { url: BASE + '?mode=solo&weer=sneeuw' });
@@ -1798,3 +1852,4 @@ main().catch((error) => {
   console.error('BROWSERCONTROLE MISLUKT:', error.message);
   process.exit(1);
 });
+

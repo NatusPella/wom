@@ -29,10 +29,9 @@ import {
   type WorldState,
 } from './state.ts';
 import { plantCapacity, plantExplanation } from './plants.ts';
+import { blockCostForSlot, blockKindForSlot, isBlockSlot } from './items.ts';
 import { SHELTER_ROOF_LEVELS, hasRoofAt, shelterExplanation, shelterFactor } from './shelter.ts';
 import {
-  BLOCK_COST,
-  BLOCK_KIND_WOOD,
   blockExplanation,
   canPlaceBlock,
   canStepUp,
@@ -145,28 +144,33 @@ export interface Supply {
   bearing: number;
 }
 
-/** One decoded input frame: the buttons plus the view direction. */
+/** One decoded input frame: the buttons, the view direction and the hotbar slot. */
 export interface InputFrame {
   buttons: number;
   yaw: number;
   pitch: number;
+  /** Chosen hotbar slot (#70); 0 when the peer is older and sends no slot. */
+  slot?: number;
 }
 
 /**
  * The buttons plus the view direction.
  *
  * A ninth button bit (#28, FIRE) does not fit in the buttons byte, so it travels
- * as one extra byte at the END of the frame (6 bytes instead of 5). Appending
- * rather than inserting keeps the first five bytes exactly where they were: a
- * reader that does not know about the extra byte reads the same buttons and view
- * it always did and simply never sees the new bit.
+ * as one extra byte at the END of the frame. The hotbar slot (#70) rides in a
+ * seventh byte after that. Appending rather than inserting keeps every earlier
+ * byte exactly where it was: a reader that does not know about the extra bytes
+ * reads the same buttons and view it always did and never sees the new ones.
  */
 export function encodeInput(frame: InputFrame): Uint8Array {
-  const w = new Writer(7);
+  const w = new Writer(8);
   w.u8(frame.buttons & 0xff);
   w.i16(frame.yaw);
   w.i16(frame.pitch);
   w.u8((frame.buttons >>> 8) & 0xff);
+  // Slot 0..3; the byte is written even when it is zero, so a new guest and a new
+  // host always agree on the frame length.
+  w.u8((frame.slot ?? 0) & 0x03);
   return w.finish();
 }
 
@@ -178,7 +182,9 @@ export function decodeInput(bytes: Uint8Array): InputFrame | null {
     const pitch = r.i16();
     // A frame from before #28 ends here; the new bit is simply absent.
     const high = r.remaining >= 1 ? r.u8() : 0;
-    return { buttons: low | (high << 8), yaw, pitch };
+    // A frame from before #70 ends here; slot 0 is the safe default.
+    const slot = r.remaining >= 1 ? (r.u8() & 0x03) : 0;
+    return { buttons: low | (high << 8), yaw, pitch, slot };
   } catch {
     return null;
   }
@@ -464,6 +470,7 @@ export class TerrainSim implements Sim {
       wetness: 0,
       wood: 0,
       tool: Tool.NONE,
+      hotbar: 0,
     });
   }
 
@@ -471,6 +478,8 @@ export class TerrainSim implements Sim {
     if (!player.alive) return;
     player.yaw = frame.yaw;
     player.pitch = frame.pitch;
+    // De gekozen hotbar is spelerstoestand (#70): de gast stuurt zijn keuze mee.
+    player.hotbar = frame.slot ?? 0;
 
     const forward = (frame.buttons & Input.FORWARD ? 1 : 0) - (frame.buttons & Input.BACK ? 1 : 0);
     const strafe = (frame.buttons & Input.RIGHT ? 1 : 0) - (frame.buttons & Input.LEFT ? 1 : 0);
@@ -875,18 +884,22 @@ export class TerrainSim implements Sim {
    * boven je hoofd zit en niet waar je hoofd in zit.
    */
   private tryPlaceBlock(player: PlayerState): void {
+    // Welk vak in de hand is, bepaalt wat er komt en wat het kost (#70, #66).
+    if (!isBlockSlot(player.hotbar)) return;
+    const kind = blockKindForSlot(player.hotbar);
+    const cost = blockCostForSlot(player.hotbar);
     const ownCell = cellOf(player.x, player.z);
     const lookingUp = isLookingUp(player.pitch);
     const cell = lookingUp ? ownCell : targetCell(player.x, player.z, player.yaw);
     const feetLevel = this.blockLevelAt(cell.bx, cell.bz);
     const level = lookingUp ? feetLevel + SHELTER_ROOF_LEVELS : feetLevel;
-    if (!canPlaceBlock(player.wood, level)) return;
+    if (!canPlaceBlock(player.wood, level, cost)) return;
     // Geen blok in het water: een blok hoort op de grond te staan.
     if (this.map.heightAt(cell.bx + 0.5, cell.bz + 0.5) <= WATER_LEVEL) return;
     // Op dat niveau staat er al iets (een dak plaats je maar één keer).
     if (this.blockAt(cell.bx, cell.bz, level)) return;
-    player.wood -= BLOCK_COST;
-    this.blocks.push({ id: this.nextBlockId, bx: cell.bx, bz: cell.bz, by: level, kind: BLOCK_KIND_WOOD });
+    player.wood -= cost;
+    this.blocks.push({ id: this.nextBlockId, bx: cell.bx, bz: cell.bz, by: level, kind });
     this.nextBlockId = (this.nextBlockId + 1) & 0xffff;
   }
 
@@ -1333,6 +1346,10 @@ function clamp(value: number, min: number, max: number): number {
 function clampCm(value: number, worldSize: number): number {
   return Math.round(clamp(value, 0, worldSize * 100));
 }
+
+
+
+
 
 
 

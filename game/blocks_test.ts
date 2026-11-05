@@ -3,7 +3,7 @@
 // De blokken zijn wereldstaat (ADR 0012), dus deze test pint drie dingen: de
 // cel-rekenkunde en de kosten (puur), de sim-tak (plaatsen, stapelen, breken,
 // erop staan) en de bytevorm plus Samen spelen (een gast ziet het blok).
-import { FIXED_DT, Input, TerrainSim, encodeInput } from './sim.ts';
+import { FIXED_DT, Input, TerrainSim, decodeInput, encodeInput } from './sim.ts';
 import { decodeSnapshot, decodeState, type BlockState } from './state.ts';
 import {
   BLOCK_COST,
@@ -323,6 +323,48 @@ function step(sim: TerrainSim, buttons: number, pitch = 0): void {
   check(guestSim.blockStates.length === 2, 'de gast ziet de muur ook');
 }
 
+// ---- hotbar en materiaalsoorten (#70, #66) ------------------------------
+{
+  const sim = newSim();
+  const player = sim.playerAt(0)!;
+  player.wood = 3;
+  step(sim, Input.PLACE);
+  check(sim.blockStates[0]!.kind === 0 && player.wood === 2,
+    `hout plaatsen kost één (${sim.blockStates[0]!.kind}, ${player.wood})`);
+
+  // Steen: vak 1, kost twee hout.
+  player.wood = 3;
+  sim.applyInput(0, encodeInput({ buttons: Input.PLACE, yaw: 0, pitch: 0, slot: 1 }));
+  sim.step(FIXED_DT);
+  check(sim.blockStates[1]!.kind === 1 && player.wood === 1,
+    `steen kost twee en is steen (${sim.blockStates[1]!.kind}, ${player.wood})`);
+  check(player.hotbar === 1, `de sim kent de gekozen hotbar (${player.hotbar})`);
+
+  // Een gereedschap in de hand plaatst niets.
+  const count = sim.blockStates.length;
+  sim.applyInput(0, encodeInput({ buttons: Input.PLACE, yaw: 0, pitch: 0, slot: 3 }));
+  sim.step(FIXED_DT);
+  check(sim.blockStates.length === count, 'een gereedschap in de hand plaatst niets');
+
+  // Te weinig hout voor steen: niets.
+  player.wood = 1;
+  sim.applyInput(0, encodeInput({ buttons: Input.PLACE, yaw: 0, pitch: 0, slot: 1 }));
+  sim.step(FIXED_DT);
+  check(sim.blockStates.length === count, 'zonder genoeg hout geen steenblok');
+
+  // De hotbar overleeft de save, en een oude save leest als vak 0.
+  player.hotbar = 2;
+  const decoded = decodeState(sim.serialize())!;
+  check(decoded.state.players[0]!.hotbar === 2,
+    `de hotbar overleeft de save (${decoded.state.players[0]!.hotbar})`);
+
+  // Het invoerframe draagt het vak in de zevende byte; een oud frame leest 0.
+  const withSlot = decodeInput(encodeInput({ buttons: 0, yaw: 0, pitch: 0, slot: 3 }))!;
+  check(withSlot.slot === 3, `het frame draagt het vak (${withSlot.slot})`);
+  const oldFrame = encodeInput({ buttons: 0, yaw: 0, pitch: 0 }).slice(0, 6);
+  check(decodeInput(oldFrame)!.slot === 0, 'een oud frame zonder vak leest als 0');
+}
+
 // ---- determinisme: dezelfde seed en invoer geven dezelfde bytes ---------
 {
   const make = (): Uint8Array => {
@@ -345,3 +387,4 @@ if (failures > 0) {
   process.exit(1);
 }
 console.log('\nALLE BOUW-TESTS OK');
+
