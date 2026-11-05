@@ -400,7 +400,15 @@ async function start(): Promise<void> {
   // ---- the loop ------------------------------------------------------------
   // The local player is simulated by whoever owns the sim; a guest only sends
   // input up and reads the state back.
-  (window as any).__wom = { frames: 0, renderables: 0, mode: config.mode, joined: config.mode !== 'join' };
+  // Spread first: the P2P panel may already have set `p2pArmed` before this line
+  // (it is wired earlier in start()), and a check waits on that flag (#53).
+  (window as any).__wom = {
+    ...((window as any).__wom ?? {}),
+    frames: 0,
+    renderables: 0,
+    mode: config.mode,
+    joined: config.mode !== 'join',
+  };
   (window as any).__womStats = () => {
     const player = sim.playerAt(localSlot);
     return {
@@ -1064,7 +1072,15 @@ function wireP2pHost(session: HostSession, room: string): () => void {
     // answer, not the end of the panel: the player stays at the paste box with the
     // code still in it, so trying again costs one click instead of a reload.
     for (;;) {
-      const offer = await waitForNextClick(panel);
+      // Say when the panel is ready for a click. A check (and a very fast player)
+      // can click between two iterations; the click would be lost and the panel
+      // would look dead. `__wom.p2pArmed` is the observable "it is listening".
+      const armed = waitForNextClick(panel);
+      const w = window as any;
+      w.__wom = w.__wom ?? {};
+      w.__wom.p2pArmed = true;
+      const offer = await armed;
+      w.__wom.p2pArmed = false;
       if (closed || !offer) return;
       if (!(await askNetConsent(room))) {
         showP2pError('je hebt niet ingestemd met het opzoeken van je adres; er is niets naar buiten gestuurd. De code hierboven is nog geldig: klik op Verder om het opnieuw te proberen, of speel lokaal met twee tabbladen.');
