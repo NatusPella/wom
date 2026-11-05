@@ -173,7 +173,8 @@ export function decideAction(needs: Needs, perception: Perception, species: Spec
   const scores: Record<string, number> = {
     // Danger dominates: a scared animal gets away first and only drinks or
     // grazes once the threat is gone, so it never walks into the player to eat.
-    flee: danger * 3,
+    // Een roofdier vlucht niet van een speler: dat is zijn prooi (#73).
+    flee: species.predator ? danger * 0.2 : danger * 3,
     // Drinking needs water within reach; a thirsty animal prefers the closest
     // water because the payoff is higher the sooner it arrives.
     drink: needUtility(thirst, 0.3, 0.85) * (0.55 + 0.45 * proximityUtility(perception.waterDistance, 4, 34)) * (1 - danger),
@@ -189,7 +190,8 @@ export function decideAction(needs: Needs, perception: Perception, species: Spec
       : 0,
     // Jagen (#72): een roofdier met een prooi in zicht kiest de jacht, en wint
     // van honger en dorst zolang er iets te vangen is.
-    hunt: species.predator && Number.isFinite(perception.preyDistance ?? Infinity)
+    hunt: species.predator
+      && (Number.isFinite(perception.preyDistance ?? Infinity) || Number.isFinite(perception.threatDistance))
       ? 1.2 + (1 - proximityUtility(perception.preyDistance ?? Infinity, 2, species.huntRange ?? 12)) * 0.4
       : 0,
     // Vliegen (#71): de standaardactie van een vogel. Honger en dorst winnen
@@ -232,6 +234,7 @@ function clamp01(value: number): number {
   if (value > 1) return 1;
   return value;
 }
+
 
 
 

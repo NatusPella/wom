@@ -96,7 +96,7 @@ function sees(water: number, food: number, threat: number) {
   const known = new Set<number>([
     AnimalAction.WANDER, AnimalAction.DRINK, AnimalAction.GRAZE,
     AnimalAction.FLEE, AnimalAction.REST, AnimalAction.WROET, AnimalAction.WAK,
-    AnimalAction.FLY,
+    AnimalAction.FLY, AnimalAction.HUNT,
   ]);
   let allKnown = true;
   for (const name of Object.keys(SPECIES)) {
@@ -175,5 +175,6 @@ if (failures > 0) {
   process.exit(1);
 }
 console.log('\nALLE NATUUR-TESTS OK');
+
 
 

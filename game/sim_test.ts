@@ -403,9 +403,71 @@ function findShallow(sim: TerrainSim): { x: number; z: number } {
     `jagen is deterministisch (${one.length} bytes)`);
 }
 
+// ---- agressieve soorten (#73) --------------------------------------------
+{
+  const wolfSpecies = Object.keys(SPECIES).indexOf('wolf');
+  const makeWolf = (sim: TerrainSim, id = 910) => {
+    const player = sim.playerAt(0)!;
+    (sim.animalStates as AnimalState[]).push({
+      id, species: wolfSpecies, x: player.x + 150, z: player.z, y: 0, yaw: 0,
+      action: AnimalAction.WANDER, thirst: 200, hunger: 200, energy: 800,
+      decideMs: 0, targetX: 0, targetZ: 0, actionMs: 0,
+    });
+  };
+
+  const sim = new TerrainSim({ seed: 4242, animals: 0, bushes: 0 });
+  sim.ensurePlayer(0);
+  const player = sim.playerAt(0)!;
+  makeWolf(sim);
+  const healthStart = player.health;
+  for (let i = 0; i < 90; i++) sim.step(FIXED_DT);
+  check(player.health < healthStart, `de wolf bijt de speler (${healthStart} -> ${player.health})`);
+  check(healthStart - player.health <= 16, 'en niet elke frame: er zit een cooldown op');
+
+  // Terugvechten met gereedschap: de wolf verdwijnt en levert vlees op.
+  player.tool = 1; // Tool.AXE
+  player.toolWear = 24;
+  sim.applyInput(0, encodeInput({ buttons: Input.USE, yaw: 0, pitch: 0 }));
+  sim.step(FIXED_DT);
+  check(sim.animalStates.length === 0, 'met de bijl slaat de speler de wolf weg');
+  check(player.meat === 1, `en krijgt vlees (${player.meat})`);
+  check(player.toolWear === 23, `de bijl slijt van de klap (${player.toolWear})`);
+
+  // Zonder gereedschap doet USE niets tegen een roofdier.
+  const bare = new TerrainSim({ seed: 4242, animals: 0, bushes: 0 });
+  bare.ensurePlayer(0);
+  makeWolf(bare);
+  bare.applyInput(0, encodeInput({ buttons: Input.USE, yaw: 0, pitch: 0 }));
+  bare.step(FIXED_DT);
+  check(bare.animalStates.length === 1, 'zonder gereedschap blijft de wolf staan');
+
+  // Een beet kan dodelijk zijn.
+  const fatal = new TerrainSim({ seed: 4242, animals: 0, bushes: 0 });
+  fatal.ensurePlayer(0);
+  makeWolf(fatal);
+  const victim = fatal.playerAt(0)!;
+  victim.health = 8;
+  for (let i = 0; i < 120 && victim.alive; i++) fatal.step(FIXED_DT);
+  check(victim.alive === false, 'een beet kan de speler vellen');
+
+  // En het gevecht is deterministisch.
+  const fight = (): Uint8Array => {
+    const run = new TerrainSim({ seed: 4242, animals: 0, bushes: 0 });
+    run.ensurePlayer(0);
+    makeWolf(run);
+    for (let i = 0; i < 120; i++) run.step(FIXED_DT);
+    return run.serialize();
+  };
+  const one = fight();
+  const two = fight();
+  check(one.length === two.length && one.every((value, index) => value === two[index]),
+    `het gevecht is deterministisch (${one.length} bytes)`);
+}
+
 if (failures > 0) {
   console.error(`\n${failures} test(s) gefaald`);
   process.exit(1);
 }
 console.log('\nALLE SIM-TESTS OK');
+
 

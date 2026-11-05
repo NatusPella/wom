@@ -532,6 +532,20 @@ speler het draagt.
 `STATE_VERSION`, `SAVE_VERSION` en `PROTO_VERSION` gingen van 10 naar 11; een
 oude save leest als "geen vlees". De wolf en de vogel hebben een eigen look.
 
+### Agressieve soorten (#73)
+
+De wolf is niet alleen jager maar ook gevaar: binnen zijn jachtbereik kiest hij
+de speler als doel als die dichterbij is dan een prooi, jaagt erop af en bijt
+binnen 2,2 m. Elke beet kost 8 health en er zit 2 s tussen twee beten
+(`BITE_EVERY_STEPS`), dus het is geen schade per frame. Een beet kan dodelijk
+zijn; de speler komt met sprong terug, net als bij honger.
+
+Terugvechten kan met de bijl of pikhouweel: USE slaat een roofdier binnen 2 m
+weg (het kost één gebruik van het gereedschap en levert vlees), zonder
+gereedschap moet de speler vluchten. De HUD waarschuwt zolang een roofdier in de
+buurt is: "wolf: hij jaagt op je - sla met E" of "wolf: vlucht, of maak eerst een
+bijl". Geen nieuwe staat: dit is gedrag en gezondheid die al in de snapshot zat.
+
 ### Terrein-look (#37)
 
 Het terrein had al een palet per hoogte (gras, strand, zeebodem, aarde op
@@ -693,7 +707,7 @@ Een sessie is klaar met v1 als:
 - `npm run check`, `npm run test` (53 testbestanden) en `npm run build:web` groen
   zijn.
 - `node scripts/browser-check.mjs` **drie keer achter elkaar** groen eindigt
-  (244 controles).
+  (247 controles).
 - Elke wijziging aan `Sim` of `contracts/sim.ts` een determinisme-test heeft;
   elke wijziging aan de staat `STATE_VERSION` én `PROTO_VERSION` omhoog doet
   (ADR 0009) met een migratie en een lezer voor de oude vorm.
@@ -720,7 +734,7 @@ slijtage, een inventory-UI en een echte dedicated server.
 
 `npm run check` + `npm run test` moeten groen zijn (53 testbestanden), en
 `node scripts/browser-check.mjs` hoort te eindigen met "ALLE BROWSERCONTROLES OK"
-(244 controles; het script print het aantal zelf, dus de docs kunnen niet
+(247 controles; het script print het aantal zelf, dus de docs kunnen niet
 stilletjes achterlopen). Het script zoekt `chromium` op de `PATH`; staat die er
 niet, zet dan `CHROME` naar je browser, bijvoorbeeld
 `CHROME="C:\Program Files\Google\Chrome\Application\chrome.exe"` op Windows.
@@ -731,6 +745,7 @@ lijkt maar het niet is. Hetzelfde geldt voor een machine die krap bij geheugen
 zit: dan start Chromium wel, maar vallen de audio- en springcontroles om. Kijk
 eerst naar `free -m` en `ps aux | grep chrom` voor je code gaat zoeken. De controle gebruikt bewust `127.0.0.1` en niet
 `localhost` (zie `scripts/browser-check.mjs`).
+
 
 
 
