@@ -16,6 +16,7 @@
 import { spawn } from 'node:child_process';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { readFileSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
 
 // 127.0.0.1 rather than localhost: on a machine where localhost resolves to ::1
 // first, the static server (bound to IPv4) accepts the connection and never
@@ -2173,6 +2174,49 @@ async function main() {
     })()`);
     check(moved > 0.5, `de gast beweegt bij de host over de datachannel (${moved.toFixed(2)} m)`);
 
+    // ---- dedicated server (#77) -----------------------------------------
+    // Een echt Node-proces naast de browser: de pagina joint via WebSocket en
+    // speelt mee. De server wordt hier gestart en na de check weer gestopt.
+    const dedicatedPort = 8126;
+    const dedicatedSave = join(process.env.TEMP ?? '.', `wom-dedicated-${process.pid}.bin`);
+    const dedicated = spawn(process.execPath, [
+      'scripts/dedicated.ts',
+      `--port=${dedicatedPort}`,
+      `--save=${dedicatedSave}`,
+      '--seed=1337',
+    ], { stdio: ['ignore', 'ignore', 'ignore'] });
+    // De solo-pagina is hierboven al gesloten; open een verse pagina voor de
+    // dedicated gast in plaats van op een dode CDP-target te navigeren.
+    const dedicatedPage = await openPage();
+    try {
+      let up = false;
+      for (let i = 0; i < 100 && !up; i++) {
+        try {
+          const response = await fetch(`http://127.0.0.1:${dedicatedPort}/health`);
+          up = response.ok;
+        } catch {
+          await sleep(100);
+        }
+      }
+      check(up, 'de dedicated server start');
+      await dedicatedPage.send('Page.navigate', { url: BASE + `?mode=join&ws=ws://127.0.0.1:${dedicatedPort}/ws` });
+      await dedicatedPage.waitFor('!!window.__womStats && window.__womStats().joined === true', 30000,
+        'de gast op de dedicated server');
+      const dedicatedStats = await dedicatedPage.eval('window.__womStats()');
+      check(dedicatedStats.link === 'dedicated',
+        `de pagina speelt via de dedicated server (${dedicatedStats.link})`);
+      check(dedicatedStats.player !== null, 'en de gast heeft een lichaam');
+      const dedicatedStart = dedicatedStats.player;
+      await hold(dedicatedPage, 'w', 'KeyW', 87, 900);
+      await sleep(400);
+      const dedicatedMoved = await dedicatedPage.eval('window.__womStats().player');
+      check(Math.hypot(dedicatedMoved.x - dedicatedStart.x, dedicatedMoved.z - dedicatedStart.z) > 0.3,
+        'de gast beweegt op de dedicated server');
+    } finally {
+      dedicatedPage.close();
+      try { dedicated.kill('SIGKILL'); } catch { /* al gestopt */ }
+      try { rmSync(dedicatedSave, { force: true }); } catch { /* geen save */ }
+    }
     p2pGuest.close();
     p2pHost.close();
   } finally {
@@ -2190,6 +2234,8 @@ main().catch((error) => {
   console.error('BROWSERCONTROLE MISLUKT:', error.message);
   process.exit(1);
 });
+
+
 
 
 

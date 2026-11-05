@@ -111,6 +111,15 @@ node scripts/serve.mjs            # http://localhost:8123
 node scripts/browser-check.mjs    # speelt het spel echt na in Chromium
 ```
 
+Een dedicated server draait dezelfde wereld zonder host-tab:
+
+```bash
+node scripts/dedicated.ts --port=8124 --save=saves/dedicated-world.bin
+# daarna in de browser: http://localhost:8123/?mode=join&ws=ws://127.0.0.1:8124/ws
+```
+
+De wereld wordt periodiek opgeslagen en bij de volgende start geladen.
+
 De browsercontrole is de enige die "het werkt" mag zeggen: ze kiest het menu,
 loopt, springt, terraformt, leest de HUD, en draait daarna host + gast in twee
 tabs om te bewijzen dat de invoer van de gast het lichaam op de host beweegt.
