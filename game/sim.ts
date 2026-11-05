@@ -89,6 +89,8 @@ export { STEP_HZ, FIXED_DT } from './step.ts';
 const SLOT_COUNT = 16;
 /** Eye height above the ground, in cm. */
 const EYE_CM = 170;
+/** Ruimte boven de ogen tot de kruin, voor de plafondregel (#68). */
+const HEAD_CM = 12;
 /** Walking speed in cm/s (4.6 m/s: brisk, but not a vehicle). */
 export const WALK_SPEED = 460;
 /**
@@ -554,17 +556,24 @@ export class TerrainSim implements Sim {
     // Horizontale beweging stuit op muren (#52): een cel waarvan de grond meer
     // dan één blok hoger is dan de grond onder de speler is niet beloopbaar. Per
     // as, zodat de speler langs een muur schuift in plaats van eraan te plakken.
+    // In de lucht (#68) mag het wel als de voeten al boven de doelgrond staan:
+    // dan land je op het blok in plaats van ertegen.
     const stepX = Math.round(player.vx * FIXED_DT);
     const stepZ = Math.round(player.vz * FIXED_DT);
     const feetGround = this.groundHeightAt(player.x / 100, player.z / 100);
+    const feetY = (player.y - EYE_CM) / 100;
+    const canWalkTo = (nx: number, nz: number): boolean => {
+      const to = this.groundHeightAt(nx / 100, nz / 100);
+      return canStepUp(feetGround, to) || (!player.onGround && feetY >= to - 0.01);
+    };
     if (stepX !== 0) {
       const nx = clampCm(player.x + stepX, WORLD_SIZE);
-      if (canStepUp(feetGround, this.groundHeightAt(nx / 100, player.z / 100))) player.x = nx;
+      if (canWalkTo(nx, player.z)) player.x = nx;
       else player.vx = 0;
     }
     if (stepZ !== 0) {
       const nz = clampCm(player.z + stepZ, WORLD_SIZE);
-      if (canStepUp(feetGround, this.groundHeightAt(player.x / 100, nz / 100))) player.z = nz;
+      if (canWalkTo(player.x, nz)) player.z = nz;
       else player.vz = 0;
     }
 
@@ -580,6 +589,16 @@ export class TerrainSim implements Sim {
       player.onGround = true;
     } else {
       player.onGround = false;
+    }
+    // Plafond (#68): een blok boven het hoofd stopt de sprong. Zonder deze regel
+    // springt de speler met zijn hoofd door een dak heen.
+    const ceiling = this.ceilingAt(player.x, player.z);
+    if (ceiling !== null) {
+      const maxY = Math.round((ceiling - HEAD_CM / 100) * 100);
+      if (player.y > maxY) {
+        player.y = maxY;
+        if (player.vy > 0) player.vy = 0;
+      }
     }
     if (player.onGround && (frame.buttons & Input.JUMP) !== 0) {
       player.vy = JUMP_VELOCITY;
@@ -867,6 +886,19 @@ export class TerrainSim implements Sim {
    * Alleen blokken op niveau 0, 1, 2, ... tellen: een dak dat boven de speler
    * hangt tilt hem dus niet op, en een gat in de stapel is geen vloer.
    */
+  /**
+   * De onderkant van het laagste blok boven de aaneengesloten stapel (#68), in
+   * meters, of null als er niets boven hangt. Een dak op dakhoogte telt dus mee.
+   */
+  private ceilingAt(x: number, z: number): number | null {
+    const cell = cellOf(x, z);
+    const terrain = this.map.heightAt(cell.bx + 0.5, cell.bz + 0.5);
+    for (let level = this.blockLevelAt(cell.bx, cell.bz); level < 0xff; level++) {
+      if (this.blockAt(cell.bx, cell.bz, level)) return terrain + level;
+    }
+    return null;
+  }
+
   private blockLevelAt(bx: number, bz: number): number {
     let level = 0;
     while (level < 0xff && this.blockAt(bx, bz, level)) level++;
@@ -1418,6 +1450,7 @@ function clamp(value: number, min: number, max: number): number {
 function clampCm(value: number, worldSize: number): number {
   return Math.round(clamp(value, 0, worldSize * 100));
 }
+
 
 
 

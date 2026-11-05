@@ -433,6 +433,60 @@ function step(sim: TerrainSim, buttons: number, pitch = 0): void {
   'op dezelfde cellen');
 }
 
+// ---- springen en plafonds (#68) ----------------------------------------
+{
+  // Een dak boven je hoofd stopt de sprong.
+  const roofed = newSim();
+  const roofPlayer = roofed.playerAt(0)!;
+  const ownCell = cellOf(roofPlayer.x, roofPlayer.z);
+  (roofed.blockStates as BlockState[]).push({ id: 40, bx: ownCell.bx, bz: ownCell.bz, by: 2, kind: 0 });
+  const terrain = roofed.heightAt(roofPlayer.x / 100, roofPlayer.z / 100);
+  let peakRoofed = roofPlayer.y;
+  for (let i = 0; i < 40; i++) {
+    step(roofed, Input.JUMP);
+    peakRoofed = Math.max(peakRoofed, roofPlayer.y);
+  }
+  const ceilingMax = Math.round((terrain + 2 - 0.12) * 100);
+  check(peakRoofed <= ceilingMax, `de sprong stopt onder het dak (${peakRoofed} <= ${ceilingMax})`);
+  check(peakRoofed > Math.round((terrain + 1.7) * 100), 'en hij springt nog wel');
+
+  // Zonder dak komt hij hoger: het plafond is wat hem tegenhoudt.
+  const open = newSim();
+  const openPlayer = open.playerAt(0)!;
+  let peakOpen = openPlayer.y;
+  for (let i = 0; i < 40; i++) {
+    step(open, Input.JUMP);
+    peakOpen = Math.max(peakOpen, openPlayer.y);
+  }
+  check(peakOpen > peakRoofed, `zonder dak springt hij hoger (${peakOpen} > ${peakRoofed})`);
+
+  // Springen naar een blok van één hoog: je landt erop in plaats van ertegen.
+  const hop = newSim();
+  const hopper = hop.playerAt(0)!;
+  const ahead = targetCell(hopper.x, hopper.z, hopper.yaw);
+  (hop.blockStates as BlockState[]).push({ id: 41, bx: ahead.bx, bz: ahead.bz, by: 0, kind: 0 });
+  let onBlock = false;
+  for (let i = 0; i < 30 && !onBlock; i++) {
+    step(hop, Input.JUMP | Input.FORWARD);
+    onBlock = Math.floor(hopper.z / 100) === ahead.bz;
+  }
+  const hopTerrain = hop.heightAt(hopper.x / 100, hopper.z / 100);
+  check(onBlock, 'met een sprong land je op het blok');
+  check(Math.abs(hopper.y - (hopTerrain + 1 + 1.7) * 100) < 200,
+    `en je staat op de blokhoogte (${(hopper.y / 100).toFixed(2)} m)`);
+
+  // Een muur van twee hoog houdt ook een springende speler tegen.
+  const wall = newSim();
+  const wallPlayer = wall.playerAt(0)!;
+  const wallCell = targetCell(wallPlayer.x, wallPlayer.z, wallPlayer.yaw);
+  const wallBlocks = wall.blockStates as BlockState[];
+  wallBlocks.push({ id: 42, bx: wallCell.bx, bz: wallCell.bz, by: 0, kind: 0 });
+  wallBlocks.push({ id: 43, bx: wallCell.bx, bz: wallCell.bz, by: 1, kind: 0 });
+  for (let i = 0; i < 40; i++) step(wall, Input.JUMP | Input.FORWARD);
+  check(Math.floor(wallPlayer.z / 100) >= wallCell.bz + 1,
+    `een sprong komt niet door een muur van twee (${Math.floor(wallPlayer.z / 100)} vs ${wallCell.bz})`);
+}
+
 // ---- determinisme: dezelfde seed en invoer geven dezelfde bytes ---------
 {
   const make = (): Uint8Array => {
@@ -455,5 +509,8 @@ if (failures > 0) {
   process.exit(1);
 }
 console.log('\nALLE BOUW-TESTS OK');
+
+
+
 
 
