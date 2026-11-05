@@ -1308,6 +1308,16 @@ async function main() {
     const wetAfter = await solo.eval('window.__womStats().player.wetness');
     check(wetAfter <= wetBefore,
       `onder het dak word je niet nat in de regen (${wetBefore} -> ${wetAfter})`);
+    // #68: het dak is ook een plafond: de sprong stopt onder het blok.
+    const yBefore = await solo.eval('window.__womStats().player.y');
+    await press(solo, ' ', 'Space', 32);
+    let peakY = yBefore;
+    for (let i = 0; i < 12; i++) {
+      await sleep(50);
+      peakY = Math.max(peakY, await solo.eval('window.__womStats().player.y'));
+    }
+    check(peakY <= yBefore + 0.3,
+      `de sprong stopt onder het dak (${peakY.toFixed(2)} vs ${yBefore.toFixed(2)})`);
     await solo.eval("localStorage.removeItem('wom-save-v1'); true");
 
     // ---- muren die tegenhouden (#52) -------------------------------------
@@ -1331,6 +1341,12 @@ async function main() {
       `de speler loopt richting de muur (${Math.abs(wallEnd.z - wallStart.z).toFixed(2)} m)`);
     check(Math.floor(wallEnd.z) >= wallCell.bz + 1,
       `maar komt niet in de muurcel (${Math.floor(wallEnd.z)} vs ${wallCell.bz})`);
+    // #68: ook een sprong komt niet door een muur van twee.
+    await press(solo, ' ', 'Space', 32);
+    await hold(solo, 'w', 'KeyW', 87, 700);
+    await sleep(300);
+    const wallJump = await solo.eval('window.__womStats().player');
+    check(Math.floor(wallJump.z) >= wallCell.bz + 1, 'ook een sprong komt niet door de muur');
     await solo.eval("localStorage.removeItem('wom-save-v1'); true");
 
     // ---- hotbar en materiaalsoorten (#70, #66) ---------------------------

@@ -492,6 +492,18 @@ frames ingedrukt blijft.
 `PROTO_VERSION` gingen van 8 naar 9, en een oude save met gereedschap leest als
 "vers" (24 gebruiken).
 
+### Springen en plafonds (#68)
+
+Een sprong landt op een blok in plaats van ertegen: in de lucht mag de
+horizontale beweging door als de voeten al boven de grond van de doelcel staan.
+Een blok boven het hoofd is een plafond: de sprong stopt met het hoofd onder het
+blok (12 cm boven de ogen), dus onder een dak spring je niet door het dak heen.
+Over een muur van twee blokken kom je nog steeds niet, ook niet springend: de
+sprong is een vaste boog van ongeveer 0,6 m.
+
+De regels staan in `stepPlayer` (`canWalkTo` en `ceilingAt`); de hoogte van het
+hoofd is `HEAD_CM` en het plafond komt uit de blokstapel in de eigen cel.
+
 ### Terrein-look (#37)
 
 Het terrein had al een palet per hoogte (gras, strand, zeebodem, aarde op
@@ -653,7 +665,7 @@ Een sessie is klaar met v1 als:
 - `npm run check`, `npm run test` (53 testbestanden) en `npm run build:web` groen
   zijn.
 - `node scripts/browser-check.mjs` **drie keer achter elkaar** groen eindigt
-  (237 controles).
+  (239 controles).
 - Elke wijziging aan `Sim` of `contracts/sim.ts` een determinisme-test heeft;
   elke wijziging aan de staat `STATE_VERSION` én `PROTO_VERSION` omhoog doet
   (ADR 0009) met een migratie en een lezer voor de oude vorm.
@@ -680,7 +692,7 @@ slijtage, een inventory-UI en een echte dedicated server.
 
 `npm run check` + `npm run test` moeten groen zijn (53 testbestanden), en
 `node scripts/browser-check.mjs` hoort te eindigen met "ALLE BROWSERCONTROLES OK"
-(237 controles; het script print het aantal zelf, dus de docs kunnen niet
+(239 controles; het script print het aantal zelf, dus de docs kunnen niet
 stilletjes achterlopen). Het script zoekt `chromium` op de `PATH`; staat die er
 niet, zet dan `CHROME` naar je browser, bijvoorbeeld
 `CHROME="C:\Program Files\Google\Chrome\Application\chrome.exe"` op Windows.
@@ -691,6 +703,7 @@ lijkt maar het niet is. Hetzelfde geldt voor een machine die krap bij geheugen
 zit: dan start Chromium wel, maar vallen de audio- en springcontroles om. Kijk
 eerst naar `free -m` en `ps aux | grep chrom` voor je code gaat zoeken. De controle gebruikt bewust `127.0.0.1` en niet
 `localhost` (zie `scripts/browser-check.mjs`).
+
 
 
 
