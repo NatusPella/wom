@@ -476,6 +476,22 @@ Het muur-bit reist in dezelfde zevende invoerbyte als het hotbar-vak (bit 3), du
 de draad blijft zeven bytes en een ouder frame leest "geen muur". Kijken omhoog
 blijft één dakblok: een rij dakblokken is een eigen ontwerpvraag.
 
+### Slijtage en meerdere gereedschappen (#69)
+
+Gereedschap gaat nu stuk. Een verse bijl of pikhouweel heeft 24 gebruiken
+(`TOOL_USES`); een bijl slijt per geoogst hout, een pikhouweel per gebroken
+steenblok. Op nul breekt het gereedschap en staat de speler met lege handen - de
+HUD waarschuwt vanaf vier gebruiken.
+
+De pikhouweel is het tweede gereedschap en de enige manier om steen te breken:
+C maakt eerst een bijl (twee hout) en daarna een pikhouweel (twee hout). Craften
+is een rand, geen hold: één druk maakt één gereedschap, ook als de toets drie
+frames ingedrukt blijft.
+
+`PlayerState.toolWear` is één byte; `STATE_VERSION`, `SAVE_VERSION` en
+`PROTO_VERSION` gingen van 8 naar 9, en een oude save met gereedschap leest als
+"vers" (24 gebruiken).
+
 ### Terrein-look (#37)
 
 Het terrein had al een palet per hoogte (gras, strand, zeebodem, aarde op
@@ -637,7 +653,7 @@ Een sessie is klaar met v1 als:
 - `npm run check`, `npm run test` (53 testbestanden) en `npm run build:web` groen
   zijn.
 - `node scripts/browser-check.mjs` **drie keer achter elkaar** groen eindigt
-  (232 controles).
+  (237 controles).
 - Elke wijziging aan `Sim` of `contracts/sim.ts` een determinisme-test heeft;
   elke wijziging aan de staat `STATE_VERSION` én `PROTO_VERSION` omhoog doet
   (ADR 0009) met een migratie en een lezer voor de oude vorm.
@@ -664,7 +680,7 @@ slijtage, een inventory-UI en een echte dedicated server.
 
 `npm run check` + `npm run test` moeten groen zijn (53 testbestanden), en
 `node scripts/browser-check.mjs` hoort te eindigen met "ALLE BROWSERCONTROLES OK"
-(232 controles; het script print het aantal zelf, dus de docs kunnen niet
+(237 controles; het script print het aantal zelf, dus de docs kunnen niet
 stilletjes achterlopen). Het script zoekt `chromium` op de `PATH`; staat die er
 niet, zet dan `CHROME` naar je browser, bijvoorbeeld
 `CHROME="C:\Program Files\Google\Chrome\Application\chrome.exe"` op Windows.
@@ -675,6 +691,7 @@ lijkt maar het niet is. Hetzelfde geldt voor een machine die krap bij geheugen
 zit: dan start Chromium wel, maar vallen de audio- en springcontroles om. Kijk
 eerst naar `free -m` en `ps aux | grep chrom` voor je code gaat zoeken. De controle gebruikt bewust `127.0.0.1` en niet
 `localhost` (zie `scripts/browser-check.mjs`).
+
 
 
 

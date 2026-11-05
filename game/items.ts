@@ -29,7 +29,7 @@ export const HOTBAR: ReadonlyArray<HotbarSlot> = [
   { label: 'hout', blockKind: BlockKind.WOOD, cost: 1 },
   { label: 'steen', blockKind: BlockKind.STONE, cost: 2 },
   { label: 'klei', blockKind: BlockKind.CLAY, cost: 1 },
-  { label: 'bijl', blockKind: -1, cost: 0 },
+  { label: 'gereedschap', blockKind: -1, cost: 0 },
 ];
 
 export const HOTBAR_SLOTS = HOTBAR.length;
@@ -63,3 +63,4 @@ export function hotbarLine(index: number): string {
   const active = Math.max(0, Math.min(HOTBAR_SLOTS - 1, Math.trunc(index)));
   return HOTBAR.map((slot, i) => (i === active ? `[${slot.label}]` : slot.label)).join(' ');
 }
+

@@ -12,7 +12,7 @@
 import { Reader, Writer } from './codec.ts';
 import type { TerrainDelta, TerrainNode } from './terrain-delta.ts';
 
-export const STATE_VERSION = 8;
+export const STATE_VERSION = 9;
 /**
  * Older formats stay readable. A save is a player's world; adding a field must
  * never make it vanish from the menu.
@@ -26,6 +26,7 @@ export const STATE_VERSION = 8;
  *  - v5 had no tools; v6 gives a player a carried tool (#38).
  *  - v6 had no building; v7 adds placed blocks (#39).
  *  - v7 had no hotbar; v8 gives a player a chosen hotbar slot (#70).
+ *  - v8 had no tool wear; v9 adds the remaining uses of the tool (#69).
  *
  * The reader is therefore "present since vN" per field, not one branch per
  * version: a fourth field later only touches its own line.
@@ -72,6 +73,8 @@ export interface PlayerState {
   tool: number;
   /** Chosen hotbar slot (#70): which block or tool is in the hand. */
   hotbar: number;
+  /** Remaining uses of the carried tool (#69); 0 when there is no tool. */
+  toolWear: number;
 }
 
 export interface AnimalState {
@@ -335,6 +338,8 @@ function writePlayer(w: Writer, p: PlayerState): void {
   w.u8(clampInt(p.tool, 0, 0xff));
   // v8: the chosen hotbar slot (#70).
   w.u8(clampInt(p.hotbar, 0, 0xff));
+  // v9: the remaining uses of the tool (#69).
+  w.u8(clampInt(p.toolWear, 0, 0xff));
 }
 
 function readPlayer(r: Reader, version: number): PlayerState {
@@ -359,11 +364,13 @@ function readPlayer(r: Reader, version: number): PlayerState {
   const tool = version >= 6 ? r.u8() : 0;
   // Before v8 there was no hotbar; slot 0 is the safe default.
   const hotbar = version >= 8 ? r.u8() : 0;
+  // Before v9 a tool had no wear; a carried tool reads as fresh.
+  const toolWear = version >= 9 ? r.u8() : (tool === 0 ? 0 : 0x18); // 24 = TOOL_USES
   return {
     slot, x, z, y, vy, yaw, pitch, health, hunger, thirst,
     alive: (flags & 1) !== 0,
     onGround: (flags & 2) !== 0,
-    vx, vz, wetness, wood, tool, hotbar,
+    vx, vz, wetness, wood, tool, hotbar, toolWear,
   };
 }
 
@@ -503,6 +510,8 @@ function clampInt(value: number, min: number, max: number): number {
   if (v > max) return max;
   return v;
 }
+
+
 
 
 

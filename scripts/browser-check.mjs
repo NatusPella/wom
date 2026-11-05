@@ -505,6 +505,45 @@ async function makeHotbarSave() {
   return { version: SAVE_VERSION, data: Buffer.from(bytes).toString('base64') };
 }
 
+/**
+ * A save with a stone block one step in front (#69), and optionally a pickaxe.
+ * Breaking stone needs the pick; a hand cannot.
+ */
+async function makeStoneSave(tool) {
+  const { TerrainSim } = await import('../game/sim.ts');
+  const { targetCell } = await import('../game/build.ts');
+  const { WATER_LEVEL } = await import('../game/terrain-data.ts');
+  const { decodeState, encodeState } = await import('../game/state.ts');
+  const { SAVE_VERSION } = await import('../web/save-game.ts');
+  const sim = new TerrainSim({ seed: 4242 });
+  sim.ensurePlayer(0);
+  const player = sim.playerAt(0);
+  for (let z = 4; z < 90; z++) {
+    let found = false;
+    for (let x = 4; x < 90; x++) {
+      const here = sim.heightAt(x + 0.5, z + 0.5);
+      const ahead = sim.heightAt(x + 0.5, z + 0.5 - 1.5);
+      if (here > WATER_LEVEL + 0.5 && ahead > WATER_LEVEL + 0.5) {
+        player.x = Math.round((x + 0.5) * 100);
+        player.z = Math.round((z + 0.5) * 100);
+        found = true;
+        break;
+      }
+    }
+    if (found) break;
+  }
+  player.yaw = 0;
+  player.wood = 0;
+  player.tool = tool;
+  player.toolWear = tool === 0 ? 0 : 24;
+  const cell = targetCell(player.x, player.z, 0);
+  const decoded = decodeState(sim.serialize());
+  decoded.state.blocks.push({ id: 0, bx: cell.bx, bz: cell.bz, by: 0, kind: 1 });
+  sim.deserialize(encodeState(decoded.state, decoded.heights));
+  const bytes = sim.serialize();
+  return { version: SAVE_VERSION, data: Buffer.from(bytes).toString('base64') };
+}
+
 async function main() {
   // A fresh profile per run, with a random suffix, and removed afterwards.
   //
@@ -1188,7 +1227,15 @@ async function main() {
       gainAxe = (await solo.eval('window.__womStats().player.wood')) - before;
     }
     check(gainAxe >= 3 && gainAxe % 3 === 0,
-      `met de bijl levert elke stap drie hout (${gainAxe})`);
+      `met de bijl levert elke stap drie hout (` + gainAxe + `)`);
+    // #69: het gereedschap slijt van het hakken, en de tweede C maakt een
+    // pikhouweel.
+    const wearAfterAxe = await solo.eval('window.__womStats().player.toolWear');
+    check(wearAfterAxe < 24, `de bijl slijt van het hakken (` + wearAfterAxe + `)`);
+    await press(solo, 'c', 'KeyC', 67);
+    await sleep(300);
+    check((await solo.eval('window.__womStats().player.tool')) === 2,
+      'de tweede C maakt een pikhouweel');
     await solo.eval("localStorage.removeItem('wom-save-v1'); true");
 
     // ---- bouwen: een blok plaatsen en breken (#39) -----------------------
@@ -1332,6 +1379,32 @@ async function main() {
     check(wallRow.player.wood === 0, `en kost drie hout (${wallRow.player.wood})`);
     check(new Set(wallRow.blockCells.map((block) => block.bz)).size === 1, 'op één rij');
     check(wallRow.drawnBlocks === 3, 'en alle drie worden getekend');
+    await solo.eval("localStorage.removeItem('wom-save-v1'); true");
+
+    // ---- steen breekt alleen met een pikhouweel (#69) --------------------
+    // Twee keer dezelfde wereld met een steenblok voor de speler: met de hand
+    // blijft hij staan, met een pikhouweel breekt hij en slijt het gereedschap.
+    const stoneBareSave = await makeStoneSave(0);
+    await solo.eval(`localStorage.setItem('wom-save-v1', ${JSON.stringify(JSON.stringify(stoneBareSave))})`);
+    await solo.send('Page.navigate', { url: BASE });
+    await solo.waitFor("window.__womMode === 'menu'", 15000, 'het menu met de steenwereld');
+    await solo.eval("document.getElementById('start-solo').click()");
+    await solo.waitFor('!!window.__womStats && window.__womStats().frames > 10', 30000, 'de steenwereld die laadt');
+    await press(solo, 'x', 'KeyX', 88);
+    await sleep(300);
+    check((await solo.eval('window.__womStats().blocks')) === 1, 'met de hand blijft steen staan');
+
+    const stonePickSave = await makeStoneSave(2);
+    await solo.eval(`localStorage.setItem('wom-save-v1', ${JSON.stringify(JSON.stringify(stonePickSave))})`);
+    await solo.send('Page.navigate', { url: BASE });
+    await solo.waitFor("window.__womMode === 'menu'", 15000, 'het menu met de pikhouweelwereld');
+    await solo.eval("document.getElementById('start-solo').click()");
+    await solo.waitFor('!!window.__womStats && window.__womStats().frames > 10', 30000, 'de pikhouweelwereld die laadt');
+    await press(solo, 'x', 'KeyX', 88);
+    await sleep(300);
+    const brokeStone = await solo.eval('window.__womStats()');
+    check(brokeStone.blocks === 0, 'met een pikhouweel breekt steen');
+    check(brokeStone.player.toolWear === 23, `en de pikhouweel slijt (${brokeStone.player.toolWear})`);
     await solo.eval("localStorage.removeItem('wom-save-v1'); true");
 
     await solo.send('Page.navigate', { url: BASE + '?mode=solo&weer=sneeuw' });
@@ -1876,6 +1949,8 @@ main().catch((error) => {
   console.error('BROWSERCONTROLE MISLUKT:', error.message);
   process.exit(1);
 });
+
+
 
 
 

@@ -1,12 +1,19 @@
-// Gereedschap (#38): de bijl. Run: node game/tools_test.ts
+// Gereedschap (#38, #69): de bijl, de pikhouweel en slijtage.
+// Run: node game/tools_test.ts
 //
-// De bijl is spelerstoestand (ADR 0011). Deze test pint de regel (wat kost hij,
-// wat levert hij op), de sim-tak (craften, hakken) en de bytevorm (de bijl
-// overleeft de save; een v5-save leest als "geen gereedschap").
+// Gereedschap is spelerstoestand (ADR 0011). Deze test pint de regel (wat kost
+// het, wat levert het op, wanneer breekt het), de sim-tak (craften, hakken,
+// breken) en de bytevorm (het gereedschap en zijn duurzaamheid overleven de
+// save; een v5-save leest als "geen gereedschap").
 import { FIXED_DT, Input, TerrainSim, decodeInput, encodeInput } from './sim.ts';
-import { Tool, AXE_WOOD_COST, AXE_WOOD_PER_PICKUP, canCraftAxe, hasAxe, toolExplanation, woodPerPickup } from './tools.ts';
+import {
+  AXE_WOOD_COST, AXE_WOOD_PER_PICKUP, PICK_WOOD_COST, TOOL_USES, TOOL_WEAR_WARNING, Tool,
+  canBreakKind, canCraftAxe, canCraftPick, hasAxe, hasPick, isBroken, toolExplanation,
+  wearDown, woodPerPickup,
+} from './tools.ts';
 import { WOOD_PER_PICKUP } from './fire.ts';
-import { decodeState } from './state.ts';
+import { decodeState, type BlockState } from './state.ts';
+import { targetCell } from './build.ts';
 
 let failures = 0;
 function check(cond: boolean, msg: string) {
@@ -36,6 +43,12 @@ function atBareBush(sim: TerrainSim): void {
   check(!canCraftAxe(Tool.AXE, 99), 'met een bijl maak je er geen tweede');
   check(hasAxe(Tool.AXE) && !hasAxe(Tool.NONE), 'de bijl is een Tool-waarde, geen vlag');
 
+  // #69: de pikhouweel komt pas als de bijl er is.
+  check(canCraftPick(Tool.AXE, PICK_WOOD_COST), 'een bijl plus twee hout maakt een pikhouweel');
+  check(!canCraftPick(Tool.NONE, PICK_WOOD_COST), 'zonder bijl geen pikhouweel');
+  check(!canCraftPick(Tool.PICK, 99), 'met een pikhouweel maak je er geen tweede');
+  check(hasPick(Tool.PICK) && !hasPick(Tool.AXE), 'de pikhouweel is een eigen Tool-waarde');
+
   check(woodPerPickup(Tool.NONE) === WOOD_PER_PICKUP,
     `zonder bijl levert een struik ${WOOD_PER_PICKUP} hout`);
   check(woodPerPickup(Tool.AXE) === AXE_WOOD_PER_PICKUP,
@@ -43,11 +56,25 @@ function atBareBush(sim: TerrainSim): void {
 
   check(toolExplanation(Tool.NONE, AXE_WOOD_COST)?.includes('C') === true,
     'de HUD noemt de toets waarmee je de bijl maakt');
-  check(toolExplanation(Tool.AXE, 99) === null, 'wie de bijl heeft krijgt geen hint meer');
-  check(toolExplanation(Tool.NONE, AXE_WOOD_COST - 1) === null, 'en met te weinig hout ook niet');
+  check(toolExplanation(Tool.AXE, 99)?.includes('pikhouweel') === true,
+    'en met een bijl noemt hij de pikhouweel');
+  check(toolExplanation(Tool.NONE, AXE_WOOD_COST - 1) === null, 'met te weinig hout zegt hij niets');
+  check(toolExplanation(Tool.PICK, 99) === null, 'een verse pikhouweel geeft geen hint');
+  check(toolExplanation(Tool.AXE, 99, TOOL_WEAR_WARNING)?.includes('bijna') === true
+    || toolExplanation(Tool.AXE, 99, TOOL_WEAR_WARNING)?.includes('nog') === true,
+  'bijna versleten gereedschap waarschuwt');
+
+  // Slijtage en breken.
+  check(wearDown(Tool.AXE, TOOL_USES) === TOOL_USES - 1, 'één gebruik slijt één punt');
+  check(wearDown(Tool.AXE, 0) === 0, 'onder nul zakt de duurzaamheid niet');
+  check(isBroken(Tool.AXE, 1) === false, 'met één punt is hij nog niet op');
+  check(isBroken(Tool.AXE, 0) === true, 'op nul is hij op');
+  check(canBreakKind(Tool.NONE, 0) && canBreakKind(Tool.NONE, 2), 'hout en klei breek je met de hand');
+  check(!canBreakKind(Tool.NONE, 1), 'steen niet');
+  check(canBreakKind(Tool.PICK, 1) && canBreakKind(Tool.PICK, 0), 'een pikhouweel breekt steen en de rest');
 }
 
-// ---- de sim: craften kost hout en kan maar één keer -----------------------
+// ---- de sim: craften kost hout en gaat van bijl naar pikhouweel -----------
 {
   const sim = newSim();
   const player = sim.playerAt(0)!;
@@ -55,25 +82,41 @@ function atBareBush(sim: TerrainSim): void {
   sim.applyInput(0, encodeInput({ buttons: Input.CRAFT, yaw: 0, pitch: 0 }));
   sim.step(FIXED_DT);
   check(player.tool === Tool.AXE, `C maakt een bijl (tool ${player.tool})`);
+  check(player.toolWear === TOOL_USES, `een verse bijl heeft volle duurzaamheid (${player.toolWear})`);
   check(player.wood === 3, `en kost precies ${AXE_WOOD_COST} hout (${player.wood} over)`);
 
-  // De knop blijft ingedrukt: dat mag geen tweede bijl of extra hout kosten.
-  for (let i = 0; i < 5; i++) sim.step(FIXED_DT);
-  check(player.wood === 3, `vasthouden kost niets extra (${player.wood})`);
-  check(player.tool === Tool.AXE, 'en er komt geen tweede bijl');
+  // Vasthouden: één druk maakt één gereedschap, ook over meerdere frames.
+  for (let i = 0; i < 5; i++) {
+    sim.applyInput(0, encodeInput({ buttons: Input.CRAFT, yaw: 0, pitch: 0 }));
+    sim.step(FIXED_DT);
+  }
+  check(player.tool === Tool.AXE, 'vasthouden maakt geen tweede gereedschap');
+  check(player.wood === 3, `en kost geen extra hout (${player.wood})`);
+
+  // Een losse tweede tik (met een frame ertussen) maakt de pikhouweel.
+  sim.applyInput(0, encodeInput({ buttons: 0, yaw: 0, pitch: 0 }));
+  sim.step(FIXED_DT);
+  sim.applyInput(0, encodeInput({ buttons: Input.CRAFT, yaw: 0, pitch: 0 }));
+  sim.step(FIXED_DT);
+  check(player.tool === Tool.PICK, 'de tweede tik maakt de pikhouweel');
+  check(player.wood === 1, `en kost twee hout (${player.wood} over)`);
+  check(player.toolWear === TOOL_USES, 'ook de pikhouweel is vers');
 }
 
-// ---- hakken: met bijl drie hout per kale struik, zonder bijl één ----------
+// ---- hakken: met bijl drie hout per kale struik, en de bijl slijt ---------
 {
   const withAxe = newSim();
   const axePlayer = withAxe.playerAt(0)!;
   axePlayer.tool = Tool.AXE;
+  axePlayer.toolWear = TOOL_USES;
   atBareBush(withAxe);
   axePlayer.wood = 0;
   withAxe.applyInput(0, encodeInput({ buttons: Input.USE, yaw: 0, pitch: 0 }));
   withAxe.step(FIXED_DT);
   check(axePlayer.wood === AXE_WOOD_PER_PICKUP,
     `met de bijl levert de struik ${axePlayer.wood} hout`);
+  check(axePlayer.toolWear === TOOL_USES - 1,
+    `en de bijl slijt één punt (${axePlayer.toolWear})`);
 
   const withoutAxe = newSim();
   const barePlayer = withoutAxe.playerAt(0)!;
@@ -83,6 +126,44 @@ function atBareBush(sim: TerrainSim): void {
   withoutAxe.step(FIXED_DT);
   check(barePlayer.wood === WOOD_PER_PICKUP,
     `zonder bijl blijft het bij ${barePlayer.wood}`);
+
+  // De laatste gebruik: de struik levert nog hout, daarna breekt de bijl.
+  const last = newSim();
+  const lastPlayer = last.playerAt(0)!;
+  lastPlayer.tool = Tool.AXE;
+  lastPlayer.toolWear = 1;
+  atBareBush(last);
+  lastPlayer.wood = 0;
+  last.applyInput(0, encodeInput({ buttons: Input.USE, yaw: 0, pitch: 0 }));
+  last.step(FIXED_DT);
+  check(lastPlayer.wood === AXE_WOOD_PER_PICKUP, 'de laatste oogst levert nog hout');
+  check(lastPlayer.tool === Tool.NONE, 'en dan breekt de bijl');
+  check(lastPlayer.toolWear === 0, 'met duurzaamheid nul');
+}
+
+// ---- breken: steen vraagt een pikhouweel (#69) ---------------------------
+{
+  const sim = newSim();
+  const player = sim.playerAt(0)!;
+  player.yaw = 0;
+  const blocks = sim.blockStates as BlockState[];
+  const target = targetCell(player.x, player.z, player.yaw);
+  const bx = target.bx;
+  const bz = target.bz;
+  blocks.push({ id: 500, bx, bz, by: 0, kind: 1 });
+
+  // Zonder pikhouweel blijft de steen staan.
+  sim.applyInput(0, encodeInput({ buttons: Input.BREAK, yaw: 0, pitch: 0 }));
+  sim.step(FIXED_DT);
+  check(blocks.length === 1, 'zonder pikhouweel blijft steen staan');
+
+  // Met een verse pikhouweel breekt hij, en slijt het gereedschap.
+  player.tool = Tool.PICK;
+  player.toolWear = TOOL_USES;
+  sim.applyInput(0, encodeInput({ buttons: Input.BREAK, yaw: 0, pitch: 0 }));
+  sim.step(FIXED_DT);
+  check(blocks.length === 0, 'met een pikhouweel breekt steen');
+  check(player.toolWear === TOOL_USES - 1, `en de pikhouweel slijt (${player.toolWear})`);
 }
 
 // ---- te weinig hout: de knop doet niets -----------------------------------
@@ -106,6 +187,8 @@ function atBareBush(sim: TerrainSim): void {
   const back = new TerrainSim({ seed: 1, animals: 0, bushes: 0 });
   back.deserialize(sim.serialize());
   check(back.playerAt(0)!.tool === Tool.AXE, 'de bijl overleeft opslaan en laden');
+  check(back.playerAt(0)!.toolWear === TOOL_USES,
+    `en de duurzaamheid ook (${back.playerAt(0)!.toolWear})`);
 
   // Met de hand een v5-save: één speler, geen tool-veld.
   const v5 = new Uint8Array([
@@ -156,3 +239,5 @@ if (failures > 0) {
   process.exit(1);
 }
 console.log('\nALLE GEREEDSCHAP-TESTS OK');
+
+

@@ -476,7 +476,7 @@ async function start(): Promise<void> {
         slot: p.slot, x: p.x / 100, z: p.z / 100, health: p.health, alive: p.alive,
       })),
       player: player
-        ? { x: player.x / 100, y: player.y / 100, z: player.z / 100, health: player.health, hunger: player.hunger, thirst: player.thirst, alive: player.alive, wetness: player.wetness, wood: player.wood, tool: player.tool, hotbar: player.hotbar }
+        ? { x: player.x / 100, y: player.y / 100, z: player.z / 100, health: player.health, hunger: player.hunger, thirst: player.thirst, alive: player.alive, wetness: player.wetness, wood: player.wood, tool: player.tool, toolWear: player.toolWear, hotbar: player.hotbar }
         : null,
       // Fires and the wet-clothes line (#27, #28): read from the sim, so a check
       // proves what the player actually feels, not a copy the HUD made up.
@@ -1681,6 +1681,7 @@ start().catch((error: unknown) => {
   console.error('wom: start mislukt', error);
   hudStatus.textContent = 'Starten mislukte. Zie de console.';
 });
+
 
 
 
