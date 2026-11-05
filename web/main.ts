@@ -44,6 +44,7 @@ import { FIXED_DT, Input, TerrainSim, encodeInput } from '../game/sim.ts';
 import type { PlayerState } from '../game/state.ts';
 import { PlantKind } from '../game/state.ts';
 import { plantCapacity } from '../game/plants.ts';
+import { HOTBAR_SLOTS, hotbarLine } from '../game/items.ts';
 import { HostSession, GuestSession } from '../net/session.ts';
 import { hostRoom, joinRoom } from './transport-channel.ts';
 import { kickedNotice, kickNotice, participantRows, participantsSummary } from './participants.ts';
@@ -69,6 +70,7 @@ const hudThirst = document.getElementById('thirst') as HTMLElement;
 const hudStatus = document.getElementById('status') as HTMLElement;
 const hudWeather = document.getElementById('weather') as HTMLElement;
 const hudWhy = document.getElementById('why') as HTMLElement;
+const hudHotbar = document.getElementById('hotbar') as HTMLElement;
 const hudDeaths = document.getElementById('deaths') as HTMLElement;
 const meterHealth = document.getElementById('health-meter') as HTMLElement;
 const meterHunger = document.getElementById('hunger-meter') as HTMLElement;
@@ -259,6 +261,8 @@ async function start(): Promise<void> {
 
   let yaw = 0;
   let pitch = -0.1;
+  /** Gekozen hotbar-vak (#70); cijfertoetsen kiezen, de Vak-knop fietst. */
+  let hotbarSlot = 0;
   let guestSession: GuestSession | null = null;
   /** Set once the end-of-session notice has been shown, so it is not re-shown per frame. */
   let endedTold = false;
@@ -382,6 +386,13 @@ async function start(): Promise<void> {
   }
   window.addEventListener('keydown', (event) => input.setKey(keyName(event), true));
   window.addEventListener('keyup', (event) => input.setKey(keyName(event), false));
+  // De hotbar (#70): cijfertoetsen kiezen een vak. Dit is een keuze, geen
+  // beweging, dus hij gaat niet via de bindings maar rechtstreeks naar de staat.
+  window.addEventListener('keydown', (event) => {
+    if (event.key.length !== 1) return;
+    const digit = event.key.charCodeAt(0) - 48;
+    if (digit >= 1 && digit <= 5) hotbarSlot = digit - 1;
+  });
 
   // ---- gamepad and touch ---------------------------------------------------
   // Both feed the same InputState as the keyboard under namespaced keys, so an
@@ -460,7 +471,7 @@ async function start(): Promise<void> {
         slot: p.slot, x: p.x / 100, z: p.z / 100, health: p.health, alive: p.alive,
       })),
       player: player
-        ? { x: player.x / 100, y: player.y / 100, z: player.z / 100, health: player.health, hunger: player.hunger, thirst: player.thirst, alive: player.alive, wetness: player.wetness, wood: player.wood, tool: player.tool }
+        ? { x: player.x / 100, y: player.y / 100, z: player.z / 100, health: player.health, hunger: player.hunger, thirst: player.thirst, alive: player.alive, wetness: player.wetness, wood: player.wood, tool: player.tool, hotbar: player.hotbar }
         : null,
       // Fires and the wet-clothes line (#27, #28): read from the sim, so a check
       // proves what the player actually feels, not a copy the HUD made up.
@@ -490,10 +501,10 @@ async function start(): Promise<void> {
       drawnFires: world.renderables().filter((r) => r.materialKey === 'fire').length,
       // Bouwen (#39): de blokken uit de sim en wat er getekend is.
       blocks: sim.blockStates.length,
-      drawnBlocks: world.renderables().filter((r) => r.materialKey === 'block').length,
+      drawnBlocks: world.renderables().filter((r) => r.materialKey.startsWith('block')).length,
       // Waar de blokken staan (#52): een check kan zo de muurcel vinden zonder
       // de coördinaten in de save te hoeven kennen.
-      blockCells: sim.blockStates.map((block) => ({ bx: block.bx, bz: block.bz, by: block.by })),
+      blockCells: sim.blockStates.map((block) => ({ bx: block.bx, bz: block.bz, by: block.by, kind: block.kind })),
       status: player ? sim.statusLine(player.slot) : '',
       // How much fire heat reaches the player (#34), 0..1. Derived, so it proves
       // the distance-and-weather rule on the page and not only in a unit test.
@@ -617,9 +628,9 @@ async function start(): Promise<void> {
       pollGamepad(input, firstGamepad());
       if (guestSession) {
         // Send input; the host's snapshots already updated `sim`.
-        guestSession.setInput(encodeInput({ buttons: buttons(), yaw: yawToCm(), pitch: pitchToCm() }));
+        guestSession.setInput(encodeInput({ buttons: buttons(), yaw: yawToCm(), pitch: pitchToCm(), slot: hotbarSlot }));
       } else {
-        sim.applyInput(localSlot, encodeInput({ buttons: buttons(), yaw: yawToCm(), pitch: pitchToCm() }));
+        sim.applyInput(localSlot, encodeInput({ buttons: buttons(), yaw: yawToCm(), pitch: pitchToCm(), slot: hotbarSlot }));
         sim.step(FIXED_DT);
         hostSession?.tick(FIXED_DT);
       }
@@ -703,6 +714,9 @@ async function start(): Promise<void> {
     // #39: blokken plaatsen en breken, elfde en twaalfde bit.
     if (input.isDown('place')) b |= Input.PLACE;
     if (input.isDown('break')) b |= Input.BREAK;
+    // #70: de Vak-knop (gamepad/touch) fietst door de hotbar; de cijfertoetsen
+    // kiezen rechtstreeks. Alleen op de rand, anders fietst hij 60× per seconde.
+    if (input.wasPressed('slotcycle')) hotbarSlot = (hotbarSlot + 1) % HOTBAR_SLOTS;
     return b;
   }
 
@@ -857,6 +871,10 @@ async function start(): Promise<void> {
   let lastHud = '';
   function updateHud(player: { health: number; hunger: number; thirst: number; wetness: number; alive: boolean } | undefined): void {
     if (!player) return;
+    // De hotbar (#70) verandert niet mee met de meters, dus hij staat vóór de
+    // vroege return: een cijfertoets moet meteen zichtbaar zijn.
+    const bar = hotbarLine(hotbarSlot);
+    if (hudHotbar.textContent !== bar) hudHotbar.textContent = bar;
     const thirstPct = Math.round((1 - player.thirst / 1000) * 100);
     const hungerPct = Math.round((1 - player.hunger / 1000) * 100);
     // Wetness runs 0 (dry) .. 1000 (soaked), and unlike the needs it is *good*
@@ -1354,7 +1372,7 @@ function wireTouch(input: InputState, enabled: boolean): () => void {
   for (const action of TOUCH_BUTTONS) {
     const el = document.createElement('button');
     el.className = `touch-btn touch-${action}`;
-    el.textContent = { jump: 'Spring', use: 'Gebruik', raise: 'Omhoog', lower: 'Omlaag', fire: 'Vuur', craft: 'Bijl', place: 'Bouw', break: 'Breek' }[action];
+    el.textContent = { jump: 'Spring', use: 'Gebruik', raise: 'Omhoog', lower: 'Omlaag', fire: 'Vuur', craft: 'Bijl', place: 'Bouw', break: 'Breek', slot: 'Vak' }[action];
     el.addEventListener('pointerdown', (event) => {
       event.preventDefault();
       input.setKey(`touch:${action}`, true);
@@ -1433,6 +1451,7 @@ const ACTION_LABELS: Record<string, string> = {
   craft: 'Bijl maken',
   place: 'Blok plaatsen',
   break: 'Blok breken',
+  slotcycle: 'Vak kiezen (hotbar)',
 };
 
 function keyLabel(key: string): string {
@@ -1654,3 +1673,8 @@ start().catch((error: unknown) => {
   console.error('wom: start mislukt', error);
   hudStatus.textContent = 'Starten mislukte. Zie de console.';
 });
+
+
+
+
+
