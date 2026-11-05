@@ -15,7 +15,7 @@
 
 import { spawn } from 'node:child_process';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { readFileSync } from 'node:fs';
+import { readFileSync, rmSync } from 'node:fs';
 
 // 127.0.0.1 rather than localhost: on a machine where localhost resolves to ::1
 // first, the static server (bound to IPv4) accepts the connection and never
@@ -413,6 +413,14 @@ async function makeRoofSave() {
 }
 
 async function main() {
+  // A fresh profile per run, with a random suffix, and removed afterwards.
+  //
+  // The path used to be `/tmp/wom-chrome-<pid>`: the same directory for every run
+  // that happened to reuse the PID. Chrome then found an old localStorage (with
+  // an old world save) and an old HTTP cache (with an old bundle), so a check
+  // could run against a previous run's world and fail for a reason that has
+  // nothing to do with the code. That was the second #53 flake.
+  const profileDir = `/tmp/wom-chrome-${process.pid}-${Date.now().toString(36)}`;
   const chrome = spawn(CHROME, [
     '--headless=new',
     `--remote-debugging-port=${PORT}`,
@@ -426,14 +434,17 @@ async function main() {
     '--disable-background-timer-throttling',
     '--disable-backgrounding-occluded-windows',
     '--disable-renderer-backgrounding',
-    '--user-data-dir=/tmp/wom-chrome-' + process.pid,
+    `--user-data-dir=${profileDir}`,
     'about:blank',
   ], { stdio: ['ignore', 'ignore', 'pipe'] });
 
   let stderr = '';
   chrome.stderr.on('data', (d) => { stderr += d.toString(); });
 
-  const shutdown = () => { try { chrome.kill('SIGKILL'); } catch { /* already gone */ } };
+  const shutdown = () => {
+    try { chrome.kill('SIGKILL'); } catch { /* already gone */ }
+    try { rmSync(profileDir, { recursive: true, force: true }); } catch { /* best effort */ }
+  };
   process.on('exit', shutdown);
 
   try {
