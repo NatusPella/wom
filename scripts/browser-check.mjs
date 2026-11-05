@@ -775,6 +775,10 @@ async function main() {
     const species = await solo.eval('window.__womStats().animalSpecies');
     check(Array.isArray(species) && new Set(species).size >= 6,
       `de wereld heeft zes diersoorten (${Array.isArray(species) ? [...new Set(species)].sort().join(', ') : species})`);
+    // #76: de renderer maakt procedurele textures voor wat dichtbij is.
+    const textures = await solo.eval('window.__womStats().textures');
+    check(textures >= 3, `de renderer maakt procedurele textures (` + textures + `)`);
+
     // #71: de vogel hangt ook echt boven de grond; poll even, want hij landt ook
     // om te drinken of te rusten.
     check(await solo.poll('window.__womStats().airborneAnimals > 0', 15000),
@@ -2177,6 +2181,7 @@ main().catch((error) => {
   console.error('BROWSERCONTROLE MISLUKT:', error.message);
   process.exit(1);
 });
+
 
 
 
