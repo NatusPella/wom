@@ -12,7 +12,7 @@
 import { Reader, Writer } from './codec.ts';
 import type { TerrainDelta, TerrainNode } from './terrain-delta.ts';
 
-export const STATE_VERSION = 10;
+export const STATE_VERSION = 11;
 /**
  * Older formats stay readable. A save is a player's world; adding a field must
  * never make it vanish from the menu.
@@ -28,6 +28,7 @@ export const STATE_VERSION = 10;
  *  - v7 had no hotbar; v8 gives a player a chosen hotbar slot (#70).
  *  - v8 had no tool wear; v9 adds the remaining uses of the tool (#69).
  *  - v9 had no height for animals; v10 gives a flying animal a height (#71).
+ *  - v10 had no meat; v11 gives the player meat from a hunt (#72).
  *
  * The reader is therefore "present since vN" per field, not one branch per
  * version: a fourth field later only touches its own line.
@@ -76,6 +77,8 @@ export interface PlayerState {
   hotbar: number;
   /** Remaining uses of the carried tool (#69); 0 when there is no tool. */
   toolWear: number;
+  /** Meat carried from a hunt (#72); eaten with USE. */
+  meat: number;
 }
 
 export interface AnimalState {
@@ -343,6 +346,8 @@ function writePlayer(w: Writer, p: PlayerState): void {
   w.u8(clampInt(p.hotbar, 0, 0xff));
   // v9: the remaining uses of the tool (#69).
   w.u8(clampInt(p.toolWear, 0, 0xff));
+  // v11: meat from a hunt (#72).
+  w.u8(clampInt(p.meat, 0, 0xff));
 }
 
 function readPlayer(r: Reader, version: number): PlayerState {
@@ -369,11 +374,12 @@ function readPlayer(r: Reader, version: number): PlayerState {
   const hotbar = version >= 8 ? r.u8() : 0;
   // Before v9 a tool had no wear; a carried tool reads as fresh.
   const toolWear = version >= 9 ? r.u8() : (tool === 0 ? 0 : 0x18); // 24 = TOOL_USES
+  const meat = version >= 11 ? r.u8() : 0;
   return {
     slot, x, z, y, vy, yaw, pitch, health, hunger, thirst,
     alive: (flags & 1) !== 0,
     onGround: (flags & 2) !== 0,
-    vx, vz, wetness, wood, tool, hotbar, toolWear,
+    vx, vz, wetness, wood, tool, hotbar, toolWear, meat,
   };
 }
 
@@ -519,6 +525,7 @@ function clampInt(value: number, min: number, max: number): number {
   if (v > max) return max;
   return v;
 }
+
 
 
 

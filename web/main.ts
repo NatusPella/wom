@@ -486,6 +486,10 @@ async function start(): Promise<void> {
       animalSpecies: sim.animalStates.map((a) => a.species),
       // #71: hoeveel dieren er nu boven de grond hangen (de vogel).
       airborneAnimals: sim.animalStates.filter((a) => a.y > 0).length,
+      // #72: het vlees dat de speler draagt.
+      meat: player ? player.meat : 0,
+      // #72: hoeveel dieren er nog zijn (een jacht laat er een verdwijnen).
+      animals: sim.animalStates.length,
       // Planten (#36): soort en eetbaarheid uit dezelfde seizoensregel als het
       // eten, plus wat er getekend is. Zo bewijst een check dat paddenstoelen
       // alleen in de herfst bestaan.
@@ -1683,6 +1687,8 @@ start().catch((error: unknown) => {
   console.error('wom: start mislukt', error);
   hudStatus.textContent = 'Starten mislukte. Zie de console.';
 });
+
+
 
 
 

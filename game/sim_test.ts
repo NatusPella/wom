@@ -14,7 +14,7 @@ import {
 import { decodeSnapshot, decodeState } from './state.ts';
 import { decodeState as decodeStateAgain } from './state.ts';
 import { AnimalAction, SPECIES } from './nature.ts';
-import { NEED_MAX } from './state.ts';
+import { NEED_MAX, type AnimalState } from './state.ts';
 
 let failures = 0;
 function check(cond: boolean, msg: string) {
@@ -352,8 +352,60 @@ function findShallow(sim: TerrainSim): { x: number; z: number } {
     `vliegen is deterministisch (${a.length} bytes)`);
 }
 
+// ---- jagen en vlees (#72) -------------------------------------------------
+{
+  const sim = new TerrainSim({ seed: 4242, animals: 0, bushes: 0 });
+  sim.ensurePlayer(0);
+  const player = sim.playerAt(0)!;
+  const wolfSpecies = Object.keys(SPECIES).indexOf('wolf');
+  const rabbitSpecies = Object.keys(SPECIES).indexOf('konijn');
+  const base = (id: number, species: number, dx: number, dz: number) => ({
+    id, species,
+    x: player.x + dx, z: player.z + dz, y: 0, yaw: 0,
+    action: AnimalAction.WANDER,
+    thirst: 200, hunger: 200, energy: 800,
+    decideMs: 0, targetX: 0, targetZ: 0, actionMs: 0,
+  });
+  (sim.animalStates as AnimalState[]).push(base(900, wolfSpecies, 200, 0));
+  (sim.animalStates as AnimalState[]).push(base(901, rabbitSpecies, 250, 0));
+  let caught = false;
+  for (let i = 0; i < 400 && !caught; i++) {
+    sim.step(FIXED_DT);
+    caught = sim.animalStates.every((animal) => animal.id !== 901);
+  }
+  check(caught, 'de wolf vangt het konijn');
+  check(sim.animalStates.length === 1, 'en de prooi verdwijnt uit de wereld');
+  check(player.meat === 1, `de speler in de buurt krijgt vlees (${player.meat})`);
+
+  // Vlees eten stilt honger en raakt op.
+  player.hunger = 500;
+  sim.applyInput(0, encodeInput({ buttons: Input.USE, yaw: 0, pitch: 0 }));
+  sim.step(FIXED_DT);
+  check(player.meat === 0 && player.hunger === 200,
+    `USE eet het vlees (meat ${player.meat}, honger ${player.hunger})`);
+
+  const copy = new TerrainSim({ seed: 1, animals: 0, bushes: 0 });
+  copy.deserialize(sim.serialize());
+  check(copy.playerAt(0)!.meat === player.meat, 'het vlees overleeft de save');
+
+  const hunt = (): Uint8Array => {
+    const run = new TerrainSim({ seed: 4242, animals: 0, bushes: 0 });
+    run.ensurePlayer(0);
+    const p = run.playerAt(0)!;
+    (run.animalStates as AnimalState[]).push(base(900, wolfSpecies, 200, 0));
+    (run.animalStates as AnimalState[]).push(base(901, rabbitSpecies, 250, 0));
+    for (let i = 0; i < 200; i++) run.step(FIXED_DT);
+    return run.serialize();
+  };
+  const one = hunt();
+  const two = hunt();
+  check(one.length === two.length && one.every((value, index) => value === two[index]),
+    `jagen is deterministisch (${one.length} bytes)`);
+}
+
 if (failures > 0) {
   console.error(`\n${failures} test(s) gefaald`);
   process.exit(1);
 }
 console.log('\nALLE SIM-TESTS OK');
+
