@@ -2,3 +2,5 @@ node_modules/
 .specsmd/
 .opencode/
 dist/
+# Dedicated server-werelden (#77): lokaal, horen niet in de repo.
+saves/
