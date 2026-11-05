@@ -9,6 +9,7 @@
 
 import * as THREE from 'three';
 import type { GeometryData, Renderable, V3 } from '../contracts/world-provider.ts';
+import { noiseTexture, wantsTexture } from '../engine/texture.ts';
 import { Precipitation, type PrecipitationKind } from './precipitation.ts';
 import {
   FIRE_LIGHT_COLOUR,
@@ -75,6 +76,8 @@ export interface RenderBackend {
    * a lamp to "switch it off" forces the recompile the pool exists to avoid.
    */
   fireLampCount(): number;
+  /** Hoeveel procedurele textures de renderer heeft gemaakt (#76). */
+  textureCount(): number;
 }
 
 /**
@@ -210,6 +213,8 @@ export function createRenderBackend(palette: Record<string, Rgb> = {}): RenderBa
   let lastH = 1;
 
   const materials = new Map<string, THREE.Material>();
+  // Procedurele textures (#76), één per material key, lui gemaakt.
+  const textures = new Map<string, THREE.DataTexture>();
   const entries = new Map<number, MeshEntry>();
 
   // Weather effects (ADR 0005): a box of falling points that lives around the
@@ -245,11 +250,38 @@ export function createRenderBackend(palette: Record<string, Rgb> = {}): RenderBa
   let pendingCamera: { pos: V3; yaw: number; pitch: number; fov: number } | null = null;
   let pendingSize: { w: number; h: number } | null = null;
 
+  function textureFor(key: string): THREE.DataTexture {
+    let texture = textures.get(key);
+    if (!texture) {
+      const noise = noiseTexture(key);
+      // Een eigen ArrayBuffer, zodat het type klopt met wat THREE verwacht.
+      const data = new Uint8Array(noise.data.length);
+      data.set(noise.data);
+      texture = new THREE.DataTexture(data, noise.size, noise.size, THREE.RGBAFormat);
+      texture.wrapS = THREE.RepeatWrapping;
+      texture.wrapT = THREE.RepeatWrapping;
+      texture.magFilter = THREE.NearestFilter;
+      texture.minFilter = THREE.LinearFilter;
+      texture.needsUpdate = true;
+      textures.set(key, texture);
+    }
+    return texture;
+  }
+
   function materialFor(key: string, vertexColors: boolean): THREE.Material {
     const cacheKey = vertexColors ? key + ':vc' : key;
     let material = materials.get(cacheKey);
     if (!material) {
       material = createMaterial(key, vertexColors, palette);
+      // #76: een korrel op alles wat klein en dichtbij is; het terrein houdt zijn
+      // vertexkleuren en de lucht heeft geen textuur nodig.
+      // Ook met vertexkleuren: de grijze korrel vermenigvuldigt met de kleur, dus
+      // een blok of dier krijgt textuur zonder zijn paletkleur te verliezen.
+      if (wantsTexture(key)) {
+        const lambert = material as THREE.MeshLambertMaterial;
+        lambert.map = textureFor(key);
+        lambert.needsUpdate = true;
+      }
       materials.set(cacheKey, material);
     }
     return material;
@@ -539,6 +571,10 @@ export function createRenderBackend(palette: Record<string, Rgb> = {}): RenderBa
       return best;
     },
 
+    textureCount(): number {
+      return textures.size;
+    },
+
     fireLampCount(): number {
       let count = 0;
       for (const lamp of fireLamps) if (lamp.visible) count++;
@@ -688,3 +724,6 @@ export function createRenderBackend(palette: Record<string, Rgb> = {}): RenderBa
     },
   };
 }
+
+
+

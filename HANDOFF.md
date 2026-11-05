@@ -561,6 +561,19 @@ dezelfde bomen en dezelfde groei, want het is wereldstaat.
 Geen versienummerwijziging: `PlantKind` is een bestaande byte en de nieuwe
 waarden (2 en 3) lezen in een oude save als een plant die niets draagt.
 
+### Textures (#76)
+
+Elke materiaalsoort die dichtbij komt krijgt een procedurele korrel: een 16×16
+grijswaarden-textuur uit een deterministische hash van de material key, als
+`THREE.DataTexture` met repeat-wrapping. Geen bestanden en geen CDN; dezelfde
+key geeft altijd dezelfde bytes, dus de generator is puur en getest zonder GPU.
+
+Terrein en water houden hun eigen look (vertexkleuren en een vlak); blokken,
+planten, bomen, dieren en vuur krijgen de korrel. De korrel vermenigvuldigt met
+de paletkleur, dus een steenblok blijft steen en een hert blijft bruin.
+`__womStats().textures` telt hoeveel textures de renderer heeft gemaakt (9 in de
+standaardwereld).
+
 ### Terrein-look (#37)
 
 Het terrein had al een palet per hoogte (gras, strand, zeebodem, aarde op
@@ -719,10 +732,10 @@ Drie fouten die hier duur waren, staan in de commits en in PR #21 (gemerged als 
 
 Een sessie is klaar met v1 als:
 
-- `npm run check`, `npm run test` (53 testbestanden) en `npm run build:web` groen
+- `npm run check`, `npm run test` (54 testbestanden) en `npm run build:web` groen
   zijn.
 - `node scripts/browser-check.mjs` **drie keer achter elkaar** groen eindigt
-  (251 controles).
+  (252 controles).
 - Elke wijziging aan `Sim` of `contracts/sim.ts` een determinisme-test heeft;
   elke wijziging aan de staat `STATE_VERSION` én `PROTO_VERSION` omhoog doet
   (ADR 0009) met een migratie en een lezer voor de oude vorm.
@@ -747,9 +760,9 @@ slijtage, een inventory-UI en een echte dedicated server.
 
 ## Checks voor je begint
 
-`npm run check` + `npm run test` moeten groen zijn (53 testbestanden), en
+`npm run check` + `npm run test` moeten groen zijn (54 testbestanden), en
 `node scripts/browser-check.mjs` hoort te eindigen met "ALLE BROWSERCONTROLES OK"
-(251 controles; het script print het aantal zelf, dus de docs kunnen niet
+(252 controles; het script print het aantal zelf, dus de docs kunnen niet
 stilletjes achterlopen). Het script zoekt `chromium` op de `PATH`; staat die er
 niet, zet dan `CHROME` naar je browser, bijvoorbeeld
 `CHROME="C:\Program Files\Google\Chrome\Application\chrome.exe"` op Windows.
@@ -760,6 +773,7 @@ lijkt maar het niet is. Hetzelfde geldt voor een machine die krap bij geheugen
 zit: dan start Chromium wel, maar vallen de audio- en springcontroles om. Kijk
 eerst naar `free -m` en `ps aux | grep chrom` voor je code gaat zoeken. De controle gebruikt bewust `127.0.0.1` en niet
 `localhost` (zie `scripts/browser-check.mjs`).
+
 
 
 

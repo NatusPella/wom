@@ -519,6 +519,8 @@ async function start(): Promise<void> {
       })(),
       // Proof that the fire reached the drawing and not only the sim (#28).
       drawnFires: world.renderables().filter((r) => r.materialKey === 'fire').length,
+      // #76: hoeveel procedurele textures de renderer heeft gemaakt.
+      textures: backend.textureCount(),
       // Bouwen (#39): de blokken uit de sim en wat er getekend is.
       blocks: sim.blockStates.length,
       drawnBlocks: world.renderables().filter((r) => r.materialKey.startsWith('block')).length,
@@ -1696,6 +1698,7 @@ start().catch((error: unknown) => {
   console.error('wom: start mislukt', error);
   hudStatus.textContent = 'Starten mislukte. Zie de console.';
 });
+
 
 
 
