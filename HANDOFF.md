@@ -400,6 +400,28 @@ twee checks geven het "schuiven langs de muur" dat elke first-person game heeft.
 Waarom niet over de muur springen: spronghoogte en plafonds zijn een eigen
 werkitem, en de sprong is nu een vaste boog.
 
+### Prestatie meten (#54)
+
+`__womStats().perf` geeft `frameMs` (een exponentieel gemiddelde, gemeten in de
+present-hook, dus ook zonder `?dev`) en het aantal renderables. Het is een
+**meting, geen poort**: een trage machine hoort niet rood te worden van een
+getal.
+
+Gemeten op 2026-11-05, headless Chromium (SwiftShader, software-WebGL), 1280×800,
+via `node scripts/browser-check.mjs`:
+
+| scenario | frame-tijd | renderables |
+|---|---|---|
+| regen, `?perf`, 3600 deeltjes | 44,8 ms | 25 |
+| 100 blokken, droog | 28,9 ms | 125 |
+
+Wat dat zegt: honderd extra blokken kosten honderd renderables en geen merkbare
+sprong in frame-tijd; de twee scenario's verschillen vooral in weer en deeltjes.
+Wat het niet zegt: hoe dit op een echte GPU voelt. SwiftShader is een
+software-renderer (de browsercontrole draait er bewust op), de getallen zijn een
+meting op deze machine en geen belofte. De grootste kostenposten zijn de
+deeltjes (3600 per frame) en het terrein (één mesh); blokken zijn losse kubussen.
+
 ### Terrein-look (#37)
 
 Het terrein had al een palet per hoogte (gras, strand, zeebodem, aarde op
@@ -558,7 +580,7 @@ Drie fouten die hier duur waren, staan in de commits en in PR #21 (gemerged als 
 
 `npm run check` + `npm run test` moeten groen zijn (53 testbestanden), en
 `node scripts/browser-check.mjs` hoort te eindigen met "ALLE BROWSERCONTROLES OK"
-(209 controles; het script print het aantal zelf, dus de docs kunnen niet
+(213 controles; het script print het aantal zelf, dus de docs kunnen niet
 stilletjes achterlopen). Het script zoekt `chromium` op de `PATH`; staat die er
 niet, zet dan `CHROME` naar je browser, bijvoorbeeld
 `CHROME="C:\Program Files\Google\Chrome\Application\chrome.exe"` op Windows.
@@ -569,6 +591,7 @@ lijkt maar het niet is. Hetzelfde geldt voor een machine die krap bij geheugen
 zit: dan start Chromium wel, maar vallen de audio- en springcontroles om. Kijk
 eerst naar `free -m` en `ps aux | grep chrom` voor je code gaat zoeken. De controle gebruikt bewust `127.0.0.1` en niet
 `localhost` (zie `scripts/browser-check.mjs`).
+
 
 
 

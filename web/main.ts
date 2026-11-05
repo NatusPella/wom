@@ -415,6 +415,14 @@ async function start(): Promise<void> {
       mode: config.mode,
       frames: (window as any).__wom.frames,
       renderables: (window as any).__wom.renderables,
+      // Prestatie (#54): het gemiddelde van de frame-tijd, gemeten in de
+      // present-hook, plus wat er getekend wordt. Alleen een meting, geen poort:
+      // een trage machine hoort niet rood te worden van een getal.
+      perf: {
+        frameMs: Number(frameAvgMs.toFixed(2)),
+        renderables: (window as any).__wom.renderables,
+        frames: (window as any).__wom.frames,
+      },
       tick: sim.tick,
       // A guest that has no session yet has NOT joined: reporting true there made
       // a "wait until the guest sees the world" check pass before connecting.
@@ -564,6 +572,12 @@ async function start(): Promise<void> {
   }
   let devText = '';
   let lastFrameStart = performance.now();
+  /**
+   * Smoothed frame time (#54), in ms, measured every frame - not only when a
+   * dev readout exists. Exponential smoothing keeps the number readable; the
+   * raw value flickers too fast to say anything.
+   */
+  let frameAvgMs = 0;
 
   /**
    * Turn what the sim did since the last frame into sound. The sim emits no
@@ -633,6 +647,10 @@ async function start(): Promise<void> {
     camera: eyeNow,
     present(renderables, _alpha) {
       const player = sim.playerAt(localSlot);
+      const frameNow = performance.now();
+      const frameMs = frameNow - lastFrameStart;
+      lastFrameStart = frameNow;
+      frameAvgMs = frameAvgMs === 0 ? frameMs : frameAvgMs * 0.9 + frameMs * 0.1;
       const eye = eyeNow();
       backend.setCamera(eye, yaw, pitch);
       updateSky();
@@ -646,19 +664,17 @@ async function start(): Promise<void> {
       (window as any).__wom.joined = guestSession ? guestSession.joined : true;
       (window as any).__wom.netConsent = hasNetConsent(browserStorage());
       if (readout && devEl) {
-        const now = performance.now();
         const text = readout.update({
           frames: (window as any).__wom.frames,
           tick: sim.tick,
           renderables: (window as any).__wom.renderables,
-          frameMs: now - lastFrameStart,
+          frameMs,
           seed: SEED,
           slot: localSlot,
           // Only asked for when a readout exists: drawnPrecipitation() is cheap,
           // but the whole point is not to spend a frame on weather (#20).
           particles: backend.drawnPrecipitation(),
         });
-        lastFrameStart = now;
         // Every frame writes would thrash the DOM for nothing.
         if (text !== devText) {
           devText = text;

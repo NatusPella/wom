@@ -452,6 +452,29 @@ async function makeWallSave() {
   return { version: SAVE_VERSION, data: Buffer.from(finalBytes).toString('base64') };
 }
 
+/**
+ * A save with a hundred blocks in a ten-by-ten field (#54). Not a stress test:
+ * one datapoint for "what do a hundred extra renderables cost on this renderer",
+ * so HANDOFF can say something measured instead of something felt.
+ */
+async function makeBlockFieldSave() {
+  const { TerrainSim } = await import('../game/sim.ts');
+  const { decodeState, encodeState } = await import('../game/state.ts');
+  const { SAVE_VERSION } = await import('../web/save-game.ts');
+  const sim = new TerrainSim({ seed: 4242 });
+  sim.ensurePlayer(0);
+  const decoded = decodeState(sim.serialize());
+  let id = 0;
+  for (let bx = 10; bx < 20; bx++) {
+    for (let bz = 10; bz < 20; bz++) {
+      decoded.state.blocks.push({ id: id++, bx, bz, by: 0, kind: 0 });
+    }
+  }
+  sim.deserialize(encodeState(decoded.state, decoded.heights));
+  const finalBytes = sim.serialize();
+  return { version: SAVE_VERSION, data: Buffer.from(finalBytes).toString('base64') };
+}
+
 async function main() {
   // A fresh profile per run, with a random suffix, and removed afterwards.
   //
@@ -1272,12 +1295,38 @@ async function main() {
     await solo.waitFor('window.__womParticles().drawn > 500', 8000, 'de regen die terugkomt');
     check(true, 'en de regen komt terug als de speler vol kiest');
 
+    // ---- prestatie meten (#54) -------------------------------------------
+    // Alleen meten, niet oordelen: een trage machine mag hier niet rood worden
+    // van een getal. De waarden komen in HANDOFF te staan.
+    const perfRain = await solo.eval('window.__womStats().perf');
+    console.log(`perf (regen, ?perf): ${perfRain.frameMs} ms · ${perfRain.renderables} obj`);
+    check(typeof perfRain.frameMs === 'number' && perfRain.frameMs > 0,
+      `de frame-tijd is een getal (${perfRain.frameMs} ms)`);
+    check(perfRain.renderables > 0, `en er wordt iets getekend (${perfRain.renderables} objecten)`);
+
     // Het startmenu toont dezelfde stand: de knop hoort bij de wereld die je
     // binnengaat, niet pas bij het spelen.
     await solo.send('Page.navigate', { url: BASE });
     await solo.waitFor("window.__womMode === 'menu'", 15000, 'het menu met de beeldstand');
     check(await solo.eval("document.getElementById('particles').value") === 'vol',
       'het menu toont de bewaarde deeltjesstand');
+
+    // Een veld van honderd blokken: één datapunt voor "waar ligt de grens" —
+    // honderd extra objecten mogen de frame-tijd niet laten ontsporen.
+    const blockFieldSave = await makeBlockFieldSave();
+    await solo.eval(`localStorage.setItem('wom-save-v1', ${JSON.stringify(JSON.stringify(blockFieldSave))})`);
+    await solo.send('Page.navigate', { url: BASE });
+    await solo.waitFor("window.__womMode === 'menu'", 15000, 'het menu met het blokkenveld');
+    await solo.eval("document.getElementById('start-solo').click()");
+    await solo.waitFor('!!window.__womStats && window.__womStats().frames > 20', 30000, 'het blokkenveld dat draait');
+    await sleep(600);
+    const perfBlocks = await solo.eval('window.__womStats().perf');
+    console.log(`perf (100 blokken): ${perfBlocks.frameMs} ms · ${perfBlocks.renderables} obj`);
+    check(perfBlocks.renderables >= perfRain.renderables + 90,
+      `honderd blokken kosten honderd objecten (${perfRain.renderables} -> ${perfBlocks.renderables})`);
+    check(typeof perfBlocks.frameMs === 'number' && perfBlocks.frameMs > 0,
+      `ook met blokken is de frame-tijd een getal (${perfBlocks.frameMs} ms)`);
+    await solo.eval("localStorage.removeItem('wom-save-v1'); true");
 
     // ---- kou die je voelt, end-to-end (epic #13, #18) ---------------------
     // De kou is een sim-regel met een Nederlandse uitleg in de HUD. Wat de tests
