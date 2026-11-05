@@ -14,6 +14,7 @@ import {
   targetCell,
 } from './build.ts';
 import { WATER_LEVEL } from './terrain-data.ts';
+import { SHELTER_ROOF_LEVELS } from './shelter.ts';
 import { HostSession, GuestSession } from '../net/session.ts';
 import { createLink } from '../net/memtransport.ts';
 
@@ -50,8 +51,8 @@ function newSim(): TerrainSim {
   return sim;
 }
 
-function step(sim: TerrainSim, buttons: number): void {
-  sim.applyInput(0, encodeInput({ buttons, yaw: 0, pitch: 0 }));
+function step(sim: TerrainSim, buttons: number, pitch = 0): void {
+  sim.applyInput(0, encodeInput({ buttons, yaw: 0, pitch }));
   sim.step(FIXED_DT);
 }
 
@@ -163,6 +164,37 @@ function step(sim: TerrainSim, buttons: number): void {
   // Een v6-wereld: geen blokken-veld, en de lezer verzint er geen.
   const decodedState = decodeState(sim.serialize())!;
   check(decodedState.state.blocks.length === 2, 'de volle staat heeft ze');
+}
+
+// ---- een dak boven je hoofd (#51) --------------------------------------
+{
+  const sim = newSim();
+  const player = sim.playerAt(0)!;
+  player.wood = 1;
+  // Kijken omhoog (pitch is in centiradialen, positief = omhoog) en Z.
+  step(sim, Input.PLACE, 80);
+  check(sim.blockStates.length === 1, `omhoog kijken + Z plaatst een dak (${sim.blockStates.length})`);
+  const roof = sim.blockStates[0]!;
+  const cell = cellOf(player.x, player.z);
+  check(roof.bx === cell.bx && roof.bz === cell.bz, 'in de cel waar de speler staat');
+  check(roof.by === SHELTER_ROOF_LEVELS, `op dakhoogte (${roof.by})`);
+  check(player.wood === 0, 'en kost één hout');
+
+  // Het dak tilt de speler niet op: de grond is nog steeds het terrein.
+  const ground = sim.groundHeightAt(player.x / 100, player.z / 100);
+  check(ground === sim.heightAt(player.x / 100, player.z / 100),
+    `een dak verandert de grond onder de speler niet (${ground})`);
+
+  // Een tweede dak op dezelfde hoogte kan niet, en zonder omhoog kijken plaats
+  // je gewoon vooruit.
+  player.wood = 1;
+  step(sim, Input.PLACE, 80);
+  check(sim.blockStates.length === 1, 'een tweede dak op dezelfde plek niet');
+  step(sim, Input.PLACE, 0);
+  check(sim.blockStates.length === 2, 'en zonder omhoog kijken plaats je weer vooruit');
+  const ahead = sim.blockStates[1]!;
+  check(ahead.by === 0 && (ahead.bx !== cell.bx || ahead.bz !== cell.bz),
+    'dat blok staat op de grond in de cel voor de speler');
 }
 
 // ---- Samen spelen: de gast ziet het blok dat de host plaatst ------------

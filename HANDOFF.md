@@ -370,6 +370,23 @@ werkitem. Deze regel is de eerlijke versie die bij het huidige model past.
 De HUD zegt "beschut: je blijft droog" of "half beschut: één muur houdt de regen
 niet helemaal tegen", uit dezelfde functie als de sim gebruikt.
 
+### Een dak boven je hoofd (#51)
+
+Beschutting kon alleen een muur zijn, omdat blokken vanaf de grond stapelen. Nu
+plaats je ook een dak: kijk omhoog (pitch >= 40 centiradialen) en druk `Z`; het
+blok komt in je eigen cel, twee niveaus boven je voeten. De grondregel telt
+alleen de aaneengesloten stapel vanaf de grond, dus een dak tilt je niet op. De
+shelter-regel kent nu twee soorten beschutting: een dak (vol) of twee muren
+(vol); één muur is half. `hasRoofAt` en `shelterFactor` in `game/shelter.ts` zijn
+de ene bron voor sim, HUD en test.
+
+Waarom omhoog kijken: zonder die voorwaarde zou `Z` op dezelfde plek twee dingen
+doen (vooruit bouwen of boven je bouwen) zonder dat de speler het verschil ziet.
+Waarom twee niveaus: één niveau is een blok waar je hoofd in zit.
+
+De HUD zet de beschutting vóór de bouw- en vuurhints, want "je bent beschut" is
+een toestand van je lichaam en geen advies over hout.
+
 ### Terrein-look (#37)
 
 Het terrein had al een palet per hoogte (gras, strand, zeebodem, aarde op
@@ -515,7 +532,7 @@ Drie fouten die hier duur waren, staan in de commits en in PR #21 (gemerged als 
 
 `npm run check` + `npm run test` moeten groen zijn (53 testbestanden), en
 `node scripts/browser-check.mjs` hoort te eindigen met "ALLE BROWSERCONTROLES OK"
-(198 controles; het script print het aantal zelf, dus de docs kunnen niet
+(203 controles; het script print het aantal zelf, dus de docs kunnen niet
 stilletjes achterlopen). Het script zoekt `chromium` op de `PATH`; staat die er
 niet, zet dan `CHROME` naar je browser, bijvoorbeeld
 `CHROME="C:\Program Files\Google\Chrome\Application\chrome.exe"` op Windows.
@@ -526,6 +543,7 @@ lijkt maar het niet is. Hetzelfde geldt voor een machine die krap bij geheugen
 zit: dan start Chromium wel, maar vallen de audio- en springcontroles om. Kijk
 eerst naar `free -m` en `ps aux | grep chrom` voor je code gaat zoeken. De controle gebruikt bewust `127.0.0.1` en niet
 `localhost` (zie `scripts/browser-check.mjs`).
+
 
 
 

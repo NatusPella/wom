@@ -522,6 +522,15 @@ async function start(): Promise<void> {
   });
   /** The live brightness of the strongest lamp, so a check can see the flicker. */
   (window as any).__womFireLightBrightness = () => backend.fireLightBrightness();
+  /**
+   * Dev hook for the browser check: point the view at a pitch (#51), so a check
+   * can prove "look up, place a roof" without faking mouse movement. Same kind
+   * of hook as __womStats: for checks, not for gameplay.
+   */
+  (window as any).__womLook = (pitchRadians: number) => {
+    pitch = Math.max(-1.4, Math.min(1.4, pitchRadians));
+    return pitch;
+  };
   (window as any).__womPrecip = () => {
     const b = backend.precipitationSample();
     return { count: backend.drawnPrecipitation(), sample: b };

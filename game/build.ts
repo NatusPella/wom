@@ -15,6 +15,14 @@ export const BLOCK_KIND_WOOD = 0;
 /** Hoe ver voor de speler een blok komt te staan, in cm. */
 export const PLACE_REACH_CM = 150;
 
+/** Vanaf deze kijkhoek (centiradialen, ~23 graden omhoog) plaats je een dak (#51). */
+export const ROOF_PITCH_CM = 40;
+
+/** Kijkt de speler ver genoeg omhoog om een dak te plaatsen? */
+export function isLookingUp(pitchCentis: number): boolean {
+  return pitchCentis >= ROOF_PITCH_CM;
+}
+
 /** Een cel op het terrein-raster. */
 export interface Cell {
   bx: number;

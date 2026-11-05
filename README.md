@@ -63,7 +63,7 @@ uitnodigingscode, de host plakt die erin, geeft toestemming en geeft de
 antwoordcode terug. Die codes gaan met de hand (kopiëren/plakken) — er is geen
 signaleringsserver, dus er gaat niets naar buiten. Toetsen: WASD lopen, muis
 kijken, spatie springen, E drinken/bessen eten/hout sprokkelen, Q vuur maken,
-C een bijl maken van twee hout, Z een blok plaatsen en X het breken,
+C een bijl maken van twee hout, Z een blok plaatsen (kijk omhoog voor een dak) en X het breken,
 R/F grond omhoog/omlaag,
 M geluid aan/uit. Volume en dempen staan ook in het menu en worden onthouden.
 Het startmenu noemt het weer van de wereld die je binnengaat (seizoen, weer en

@@ -350,6 +350,49 @@ async function makeShelteredSave() {
   return { version: SAVE_VERSION, data: Buffer.from(finalBytes).toString('base64') };
 }
 
+/**
+ * A save of a rainy world with the player on a dry cell and two wood, so the
+ * page can place a roof itself (#51): look up, press Z, and the roof must appear
+ * above the head and keep the rain off.
+ */
+async function makeRoofSave() {
+  const { TerrainSim } = await import('../game/sim.ts');
+  const { decodeState, encodeState } = await import('../game/state.ts');
+  const { weatherAt, rainIntensity } = await import('../game/weather.ts');
+  const { WATER_LEVEL } = await import('../game/terrain-data.ts');
+  const { SAVE_VERSION } = await import('../web/save-game.ts');
+  const seed = 4242;
+  let rainTick = 0;
+  for (let tick = 0; tick < 200000; tick++) {
+    if (rainIntensity(weatherAt(seed, tick)) > 0.5) {
+      rainTick = tick;
+      break;
+    }
+  }
+  const sim = new TerrainSim({ seed });
+  sim.ensurePlayer(0);
+  const player = sim.playerAt(0);
+  for (let z = 3; z < 92; z++) {
+    let found = false;
+    for (let x = 3; x < 92; x++) {
+      if (sim.heightAt(x + 0.5, z + 0.5) > WATER_LEVEL + 0.5) {
+        player.x = Math.round((x + 0.5) * 100);
+        player.z = Math.round((z + 0.5) * 100);
+        found = true;
+        break;
+      }
+    }
+    if (found) break;
+  }
+  const decoded = decodeState(sim.serialize());
+  decoded.state.tick = rainTick;
+  sim.deserialize(encodeState(decoded.state, decoded.heights));
+  sim.playerAt(0).wetness = 0;
+  sim.playerAt(0).wood = 2;
+  const finalBytes = sim.serialize();
+  return { version: SAVE_VERSION, data: Buffer.from(finalBytes).toString('base64') };
+}
+
 async function main() {
   const chrome = spawn(CHROME, [
     '--headless=new',
@@ -1029,6 +1072,34 @@ async function main() {
       `twee muren geven volle beschutting (${shelterNow.shelter})`);
     const shelterWhy = await solo.eval("document.getElementById('why').textContent");
     check(/beschut/.test(shelterWhy), `de HUD zegt dat de speler beschut staat (${shelterWhy})`);
+    await solo.eval("localStorage.removeItem('wom-save-v1'); true");
+
+    // ---- een dak boven je hoofd (#51) ------------------------------------
+    // De speler heeft twee hout en staat in de regen. Hij kijkt omhoog (dev-hook,
+    // want muisbeweging is in een headless check niet betrouwbaar), drukt Z, en
+    // het dak moet boven zijn hoofd hangen en de regen tegenhouden.
+    const roofSave = await makeRoofSave();
+    await solo.eval(`localStorage.setItem('wom-save-v1', ${JSON.stringify(JSON.stringify(roofSave))})`);
+    await solo.send('Page.navigate', { url: BASE });
+    await solo.waitFor("window.__womMode === 'menu'", 15000, 'het menu met de dakwereld');
+    await solo.eval("document.getElementById('start-solo').click()");
+    await solo.waitFor('!!window.__womStats && window.__womStats().frames > 10', 30000, 'de dakwereld die laadt');
+    const beforeRoof = await solo.eval('window.__womStats()');
+    check(beforeRoof.shelter === 0, `eerst is er geen beschutting (${beforeRoof.shelter})`);
+    await solo.eval('window.__womLook(0.8)');
+    await press(solo, 'z', 'KeyZ', 90);
+    await sleep(250);
+    const roofNow = await solo.eval('window.__womStats()');
+    check(roofNow.blocks === 1, `omhoog kijken + Z plaatst één blok (${roofNow.blocks})`);
+    check(roofNow.shelter === 1, `en dat blok is een dak: vol beschut (${roofNow.shelter})`);
+    const roofWhy = await solo.eval("document.getElementById('why').textContent");
+    check(/beschut/.test(roofWhy), `de HUD zegt dat de speler beschut staat (${roofWhy})`);
+    // In de regen onder een dak: de natheid mag niet stijgen.
+    const wetBefore = await solo.eval('window.__womStats().player.wetness');
+    await sleep(1200);
+    const wetAfter = await solo.eval('window.__womStats().player.wetness');
+    check(wetAfter <= wetBefore,
+      `onder het dak word je niet nat in de regen (${wetBefore} -> ${wetAfter})`);
     await solo.eval("localStorage.removeItem('wom-save-v1'); true");
 
     await solo.send('Page.navigate', { url: BASE + '?mode=solo&weer=sneeuw' });
