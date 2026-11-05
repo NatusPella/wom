@@ -12,7 +12,7 @@
 import { Reader, Writer } from './codec.ts';
 import type { TerrainDelta, TerrainNode } from './terrain-delta.ts';
 
-export const STATE_VERSION = 11;
+export const STATE_VERSION = 12;
 /**
  * Older formats stay readable. A save is a player's world; adding a field must
  * never make it vanish from the menu.
@@ -29,6 +29,8 @@ export const STATE_VERSION = 11;
  *  - v8 had no tool wear; v9 adds the remaining uses of the tool (#69).
  *  - v9 had no height for animals; v10 gives a flying animal a height (#71).
  *  - v10 had no meat; v11 gives the player meat from a hunt (#72).
+ *  - v11 had a 96-cell world; v12 widens it to 192 (#75), so block cells and
+ *    terrain-delta nodes travel as u16 instead of u8.
  *
  * The reader is therefore "present since vN" per field, not one branch per
  * version: a fourth field later only touches its own line.
@@ -233,9 +235,9 @@ export function decodeSnapshot(bytes: Uint8Array): Snapshot | null {
       for (let i = 0; i < fireCount; i++) fires.push(readFire(r, version));
     }
 
-    const blocks = version >= 7 ? readBlocks(r) : [];
+    const blocks = version >= 7 ? readBlocks(r, version) : [];
 
-    const terrain = readTerrainDelta(r);
+    const terrain = readTerrainDelta(r, version);
     if (terrain === null) return null;
     return { tick, players, animals, bushes, fires, blocks, terrain };
   } catch {
@@ -316,7 +318,7 @@ export function decodeState(bytes: Uint8Array): { state: WorldState; heights: Ui
       for (let i = 0; i < fireCount; i++) fires.push(readFire(r, version));
     }
 
-    const blocks = version >= 7 ? readBlocks(r) : [];
+    const blocks = version >= 7 ? readBlocks(r, version) : [];
 
     return { state: { seed, tick, players, animals, bushes, fires, blocks, rngState }, heights };
   } catch {
@@ -486,19 +488,25 @@ function writeBlocks(w: Writer, blocks: ReadonlyArray<BlockState>): void {
   w.u16(blocks.length & 0xffff);
   for (const b of blocks) {
     w.u16(b.id & 0xffff);
-    w.u8(b.bx & 0xff);
-    w.u8(b.bz & 0xff);
+    // v12: een celindex is twee bytes, want de wereld is 192 cellen breed (#75).
+    w.u16(b.bx & 0xffff);
+    w.u16(b.bz & 0xffff);
     w.u8(b.by & 0xff);
     w.u8(b.kind & 0xff);
   }
 }
 
-function readBlocks(r: Reader): BlockState[] {
+function readBlocks(r: Reader, version: number): BlockState[] {
   const count = r.u16();
-  if (count > r.remaining / 6) return [];
+  // v12: cellen zijn u16 (192 cellen breed); daarvoor u8.
+  const cellBytes = version >= 12 ? 2 : 1;
+  if (count > r.remaining / (4 + cellBytes * 2)) return [];
   const blocks: BlockState[] = [];
   for (let i = 0; i < count; i++) {
-    blocks.push({ id: r.u16(), bx: r.u8(), bz: r.u8(), by: r.u8(), kind: r.u8() });
+    const id = r.u16();
+    const bx = version >= 12 ? r.u16() : r.u8();
+    const bz = version >= 12 ? r.u16() : r.u8();
+    blocks.push({ id, bx, bz, by: r.u8(), kind: r.u8() });
   }
   return blocks;
 }
@@ -508,17 +516,23 @@ function writeTerrainDelta(w: Writer, delta: TerrainDelta): void {
   w.u16(count);
   for (let i = 0; i < count; i++) {
     const node: TerrainNode = delta.nodes[i];
-    w.u8(node.ix);
-    w.u8(node.iz);
+    // v12: knooppunten zijn u16, want de wereld is 192 cellen breed (#75).
+    w.u16(node.ix);
+    w.u16(node.iz);
     w.u8(node.height);
   }
 }
 
-function readTerrainDelta(r: Reader): TerrainDelta | null {
+function readTerrainDelta(r: Reader, version: number): TerrainDelta | null {
   const count = r.u16();
-  if (count > r.remaining / 3) return null;
+  const nodeBytes = version >= 12 ? 5 : 3;
+  if (count > r.remaining / nodeBytes) return null;
   const nodes: TerrainNode[] = [];
-  for (let i = 0; i < count; i++) nodes.push({ ix: r.u8(), iz: r.u8(), height: r.u8() });
+  for (let i = 0; i < count; i++) {
+    const ix = version >= 12 ? r.u16() : r.u8();
+    const iz = version >= 12 ? r.u16() : r.u8();
+    nodes.push({ ix, iz, height: r.u8() });
+  }
   return { nodes };
 }
 
@@ -529,6 +543,8 @@ function clampInt(value: number, min: number, max: number): number {
   if (v > max) return max;
   return v;
 }
+
+
 
 
 

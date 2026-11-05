@@ -11,10 +11,11 @@
 
 import { SaveStore, type Migration, type Storage } from '../engine/save.ts';
 import type { Sim } from '../contracts/sim.ts';
-import { decodeState } from '../game/state.ts';
+import { decodeState, encodeState } from '../game/state.ts';
+import { Heightmap, TERRAIN_SAMPLES } from '../game/terrain-data.ts';
 
 /** Bumped whenever the meaning of a serialized Sim changes. */
-export const SAVE_VERSION = 11;
+export const SAVE_VERSION = 12;
 
 /**
  * Upgrades for saves written by older builds. The shape of each entry is
@@ -54,7 +55,36 @@ export const SAVE_MIGRATIONS: Record<number, Migration> = {
   8: (data) => data,
   9: (data) => data,
   10: (data) => data,
+  // v11 -> v12 (#75): the world grew from 96 to 192 cells. An old heightmap is
+  // copied into the top-left corner of the new one, so the old world stays exactly
+  // where it was and the new land is generated around it. Blocks and terrain
+  // nodes are re-encoded as v12 (u16 cells).
+  11: (data) => {
+    if (typeof data !== 'string') return data;
+    const decoded = decodeState(base64ToBytes(data));
+    if (!decoded) return data;
+    const heights = growWorldHeights(decoded.heights, decoded.state.seed);
+    return bytesToBase64(encodeState(decoded.state, heights));
+  },
 };
+
+/**
+ * Groei een oude heightmap naar de huidige wereldmaat (#75): de oude wereld komt
+ * in de linkerbovenhoek te staan, de rest wordt uit de seed gegenereerd. Zo houdt
+ * een oude save zijn eigen terrein en zijn gebouwen, en komt er nieuwe grond bij.
+ */
+export function growWorldHeights(old: Uint8Array, seed: number): Uint8Array {
+  const oldSize = Math.round(Math.sqrt(old.length));
+  const map = new Heightmap(seed);
+  const heights = new Uint8Array(map.heights.length);
+  for (let i = 0; i < heights.length; i++) heights[i] = Math.round(map.heights[i]!);
+  for (let iz = 0; iz < oldSize; iz++) {
+    for (let ix = 0; ix < oldSize; ix++) {
+      heights[iz * TERRAIN_SAMPLES + ix] = old[iz * oldSize + ix]!;
+    }
+  }
+  return heights;
+}
 
 /** base64 for a byte array, in chunks (String.fromCharCode(...bytes) overflows the argument limit). */
 export function bytesToBase64(bytes: Uint8Array): string {
@@ -137,6 +167,9 @@ export function browserStorage(): Storage {
     };
   }
 }
+
+
+
 
 
 
