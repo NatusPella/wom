@@ -627,6 +627,47 @@ async function makeWolfSave(tool) {
   return { version: SAVE_VERSION, data: Buffer.from(bytes).toString('base64') };
 }
 
+/**
+ * A save with one tree or sapling in front of the player (#74). A tree must give
+ * wood when chopped; a sapling must grow into a tree on its own.
+ */
+async function makePlantSave(kind, tool, regrowMs = 0) {
+  const { TerrainSim } = await import('../game/sim.ts');
+  const { targetCell } = await import('../game/build.ts');
+  const { decodeState, encodeState } = await import('../game/state.ts');
+  const { WATER_LEVEL } = await import('../game/terrain-data.ts');
+  const { SAVE_VERSION } = await import('../web/save-game.ts');
+  const sim = new TerrainSim({ seed: 4242, animals: 0, bushes: 0 });
+  sim.ensurePlayer(0);
+  const player = sim.playerAt(0);
+  for (let z = 4; z < 90; z++) {
+    let found = false;
+    for (let x = 4; x < 90; x++) {
+      if (sim.heightAt(x + 0.5, z + 0.5) > WATER_LEVEL + 0.5) {
+        player.x = Math.round((x + 0.5) * 100);
+        player.z = Math.round((z + 0.5) * 100);
+        found = true;
+        break;
+      }
+    }
+    if (found) break;
+  }
+  player.yaw = 0;
+  player.wood = 0;
+  player.tool = tool;
+  player.toolWear = tool === 0 ? 0 : 24;
+  const cell = targetCell(player.x, player.z, 0);
+  const decoded = decodeState(sim.serialize());
+  decoded.state.bushes.push({
+    id: 0, kind,
+    x: Math.round((cell.bx + 0.5) * 100), z: Math.round((cell.bz + 0.5) * 100),
+    berries: 0, regrowMs,
+  });
+  sim.deserialize(encodeState(decoded.state, decoded.heights));
+  const bytes = sim.serialize();
+  return { version: SAVE_VERSION, data: Buffer.from(bytes).toString('base64') };
+}
+
 async function main() {
   // A fresh profile per run, with a random suffix, and removed afterwards.
   //
@@ -1564,6 +1605,36 @@ async function main() {
     check(fought.player.hunger < 500, `de klap levert vlees: de honger zakt (` + fought.player.hunger + `)`);
     await solo.eval("localStorage.removeItem('wom-save-v1'); true");
 
+    // ---- bomen en zaailingen (#74) ---------------------------------------
+    // Een boom voor de speler met een bijl: USE hakt hem om en levert hout.
+    const treeSave = await makePlantSave(2, 1);
+    await solo.send('Page.navigate', { url: BASE });
+    await solo.waitFor("window.__womMode === 'menu'", 15000, 'het menu met de boomwereld');
+    await solo.eval(`localStorage.setItem('wom-save-v1', ${JSON.stringify(JSON.stringify(treeSave))})`);
+    await solo.eval("document.getElementById('start-solo').click()");
+    await solo.waitFor('!!window.__womStats && window.__womStats().frames > 10', 30000, 'de boomwereld die laadt');
+    check((await solo.eval('window.__womStats().plants.trees')) === 1, 'de boom staat er');
+    await press(solo, 'e', 'KeyE', 69);
+    await sleep(300);
+    const chopped = await solo.eval('window.__womStats()');
+    check(chopped.plants.trees === 0, `de boom is omgehakt (${chopped.plants.trees})`);
+    // Dezelfde druk kan in een volgend frame een zaailing planten (1 hout);
+    // samen is dat precies de drie hout van de boom.
+    check(chopped.player.wood + chopped.plants.saplings === 3,
+      `de boom levert drie hout (` + chopped.player.wood + ` hout, ` + chopped.plants.saplings + ` zaailing)`);
+    await solo.eval("localStorage.removeItem('wom-save-v1'); true");
+
+    // Een zaailing die bijna klaar is met groeien, wordt vanzelf een boom.
+    const saplingSave = await makePlantSave(3, 0, 58_000);
+    await solo.send('Page.navigate', { url: BASE });
+    await solo.waitFor("window.__womMode === 'menu'", 15000, 'het menu met de zaailingwereld');
+    await solo.eval(`localStorage.setItem('wom-save-v1', ${JSON.stringify(JSON.stringify(saplingSave))})`);
+    await solo.eval("document.getElementById('start-solo').click()");
+    await solo.waitFor('!!window.__womStats && window.__womStats().frames > 10', 30000, 'de zaailingwereld die laadt');
+    check(await solo.poll('window.__womStats().plants.trees === 1', 15000),
+      'de zaailing groeit tot een boom');
+    await solo.eval("localStorage.removeItem('wom-save-v1'); true");
+
     await solo.send('Page.navigate', { url: BASE + '?mode=solo&weer=sneeuw' });
     await solo.waitFor("!!window.__womStats && window.__womStats().mode === 'solo'", 25000, 'de sneeuwpagina');
     await solo.waitFor('window.__womStats().frames > 5', 20000, 'de eerste sneeuwframes');
@@ -2106,6 +2177,8 @@ main().catch((error) => {
   console.error('BROWSERCONTROLE MISLUKT:', error.message);
   process.exit(1);
 });
+
+
 
 
 

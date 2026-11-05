@@ -110,6 +110,10 @@ export interface AnimalState {
 export const PlantKind = {
   BUSH: 0,
   MUSHROOM: 1,
+  /** Een boom (#74): wereldstaat met hout. */
+  TREE: 2,
+  /** Een zaailing (#74) die na verloop van tijd een boom wordt. */
+  SAPLING: 3,
 } as const;
 export type PlantKind = (typeof PlantKind)[keyof typeof PlantKind];
 
@@ -525,6 +529,7 @@ function clampInt(value: number, min: number, max: number): number {
   if (v > max) return max;
   return v;
 }
+
 
 
 

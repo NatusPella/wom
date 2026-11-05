@@ -28,7 +28,7 @@ import {
   type Snapshot,
   type WorldState,
 } from './state.ts';
-import { plantCapacity, plantExplanation } from './plants.ts';
+import { SAPLING_GROW_MS, TREE_WOOD, plantCapacity, plantExplanation } from './plants.ts';
 import { blockCostForSlot, blockKindForSlot, isBlockSlot } from './items.ts';
 import { SHELTER_ROOF_LEVELS, hasRoofAt, shelterExplanation, shelterFactor } from './shelter.ts';
 import {
@@ -650,11 +650,15 @@ export class TerrainSim implements Sim {
       // gereedschap heeft; zonder gereedschap moet hij vluchten.
       const beast = this.nearestPredatorInReach(player);
       const armed = hasAxe(player.tool) || hasPick(player.tool);
+      const tree = this.nearestTreeInReach(player);
       const fire = nearestBurning(this.fires, player.x, player.z);
       if (beast !== null && armed) {
         this.awardMeat(beast);
         player.toolWear = wearDown(player.tool, player.toolWear);
         if (isBroken(player.tool, player.toolWear)) player.tool = Tool.NONE;
+      } else if (tree !== null) {
+        // Een boom hak je om met gereedschap (#74); zonder bijl gebeurt er niets.
+        if (armed) this.chopTree(player, tree);
       } else if (fire !== null) {
         this.extinguishFire(fire.id);
       } else {
@@ -665,7 +669,7 @@ export class TerrainSim implements Sim {
         else if (player.meat > 0) {
           player.meat -= 1;
           player.hunger = Math.max(0, player.hunger - 300);
-        } else this.eatNearby(player, x, z);
+        } else if (!this.tryPlantSapling(player)) this.eatNearby(player, x, z);
       }
     }
 
@@ -1114,6 +1118,13 @@ export class TerrainSim implements Sim {
     const shelter = shelterExplanation(this.shelterAt(slot));
     if (shelter !== null) return shelter;
     // Vlees (#72): de speler draagt het en eet het met USE.
+    // Een boom in de buurt (#74): hakken met gereedschap, anders niets.
+    const tree = this.nearestTreeInReach(player);
+    if (tree !== null) {
+      return hasAxe(player.tool) || hasPick(player.tool)
+        ? 'boom: E hakt hem om'
+        : 'boom: je hebt een bijl nodig';
+    }
     if (player.meat > 0) return 'vlees: E eet het op';
     // Gereedschap (#38): alleen als de bijl nog gemaakt kan worden.
     const tool = toolExplanation(player.tool, player.wood, player.toolWear);
@@ -1443,6 +1454,52 @@ export class TerrainSim implements Sim {
     return best;
   }
 
+  /** Een boom binnen bereik, om om te hakken (#74). */
+  private nearestTreeInReach(player: PlayerState): BushState | null {
+    let best: BushState | null = null;
+    let bestDistance = Infinity;
+    for (const plant of this.bushes) {
+      if (plant.kind !== PlantKind.TREE) continue;
+      const d = Math.hypot(plant.x / 100 - player.x / 100, plant.z / 100 - player.z / 100);
+      if (d * 100 <= REACH && d < bestDistance) {
+        bestDistance = d;
+        best = plant;
+      }
+    }
+    return best;
+  }
+
+  /** Hak de boom om: hout erbij, de boom verdwijnt, het gereedschap slijt (#74). */
+  private chopTree(player: PlayerState, tree: BushState): void {
+    player.wood = Math.min(WOOD_MAX, player.wood + TREE_WOOD);
+    const index = this.bushes.indexOf(tree);
+    if (index >= 0) this.bushes.splice(index, 1);
+    player.toolWear = wearDown(player.tool, player.toolWear);
+    if (isBroken(player.tool, player.toolWear)) player.tool = Tool.NONE;
+  }
+
+  /**
+   * Plant een zaailing op de cel voor de speler (#74): alleen op droge, lege
+   * grond en voor één hout. Geeft terug of er iets geplant is.
+   */
+  private tryPlantSapling(player: PlayerState): boolean {
+    if (player.wood < 1) return false;
+    const cell = targetCell(player.x, player.z, player.yaw);
+    if (this.map.heightAt(cell.bx + 0.5, cell.bz + 0.5) <= WATER_LEVEL) return false;
+    for (const plant of this.bushes) {
+      if (Math.floor(plant.x / 100) === cell.bx && Math.floor(plant.z / 100) === cell.bz) return false;
+    }
+    let nextId = 0;
+    for (const plant of this.bushes) nextId = Math.max(nextId, plant.id + 1);
+    player.wood -= 1;
+    this.bushes.push({
+      id: nextId, kind: PlantKind.SAPLING,
+      x: Math.round((cell.bx + 0.5) * 100), z: Math.round((cell.bz + 0.5) * 100),
+      berries: 0, regrowMs: 0,
+    });
+    return true;
+  }
+
   /** Een roofdier binnen slaanbereik, voor de tegenaanval met gereedschap (#73). */
   private nearestPredatorInReach(player: PlayerState): AnimalState | null {
     let best: AnimalState | null = null;
@@ -1523,6 +1580,17 @@ export class TerrainSim implements Sim {
     const speed = regrowMultiplier(weather);
     const stepMs = Math.max(1, Math.round((1000 / STEP_HZ) * speed));
     for (const plant of this.bushes) {
+      // Een zaailing groeit na verloop van tijd uit tot een boom (#74).
+      if (plant.kind === PlantKind.SAPLING) {
+        plant.regrowMs += stepMs;
+        if (plant.regrowMs >= SAPLING_GROW_MS) {
+          plant.kind = PlantKind.TREE;
+          plant.berries = TREE_WOOD;
+          plant.regrowMs = 0;
+        }
+        continue;
+      }
+      if (plant.kind === PlantKind.TREE) continue;
       // How much this plant can carry is a rule of the season (#36): a bush is
       // bare in winter, a mushroom only exists in autumn. Picking it is state.
       const capacity = plantCapacity(plant.kind, weather);
@@ -1549,15 +1617,18 @@ export class TerrainSim implements Sim {
   private spawnBushes(count: number): void {
     for (let i = 0; i < count; i++) {
       const spot = this.findLand(0.05 + i * 0.07);
-      // Every fourth plant is a mushroom (#36). The kind is state, so a guest
-      // sees the same plant; the season decides whether it is edible.
-      const kind = i % 4 === 3 ? PlantKind.MUSHROOM : PlantKind.BUSH;
+      // Every fourth plant is a mushroom (#36), every fifth a tree (#74). The
+      // kind is state, so a guest sees the same plant; the season decides
+      // whether it is edible.
+      const kind = i % 5 === 4
+        ? PlantKind.TREE
+        : (i % 4 === 3 ? PlantKind.MUSHROOM : PlantKind.BUSH);
       this.bushes.push({
         id: i,
         kind,
         x: Math.round(spot.x * 100),
         z: Math.round(spot.z * 100),
-        berries: plantCapacity(kind, this.weather),
+        berries: kind === PlantKind.TREE ? TREE_WOOD : plantCapacity(kind, this.weather),
         regrowMs: 0,
       });
     }
@@ -1644,6 +1715,9 @@ function clamp(value: number, min: number, max: number): number {
 function clampCm(value: number, worldSize: number): number {
   return Math.round(clamp(value, 0, worldSize * 100));
 }
+
+
+
 
 
 
