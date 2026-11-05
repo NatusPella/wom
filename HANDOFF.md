@@ -152,6 +152,21 @@ De volgorde, de Samen-spelen-regel per functie en de state-impact staan in
 (#36, #38, #39) haalt `STATE_VERSION` en `PROTO_VERSION` samen op (ADR 0009), met
 een migratie en een lezer die de oude vorm nog kent.
 
+Die inhoud is klaar; wat overblijft is **afbouw naar v1**, gepland als **epic #57
+"Afbouw naar v1 — dak, muren, betrouwbare checks en polish"**:
+
+- #51 een dak boven je hoofd (beschutting afmaken), #52 muren die de speler
+  tegenhouden.
+- #53 de browsercontrole betrouwbaar maken (er was één flakiness), #54 prestatie
+  meten en vastleggen.
+- #55 HUD, menu en touch afbouwen, #56 het sluitstuk (docs, bord, eindverificatie).
+
+De volgorde en de grenzen staan in `.specs-fire/intents/afbouw-v1/brief.md`. Wat
+dit epic bewust niet doet: tag, release of publicatie (eerst akkoord van de
+eigenaar) en de echte-hardwaremetingen (GPU, zwakke laptop, gamepad, P2P tussen
+machines); die laatste staan als "nog niet bekeken" in de checklist van het
+sluitstuk.
+
 ### Gladheid (#25)
 
 Op natte of bevroren grond is de besturing niet meer onmiddellijk: de speler
