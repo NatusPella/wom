@@ -45,6 +45,8 @@ import {
   canCraftAxe,
   TOOL_USES,
   canBreakKind,
+  hasAxe,
+  hasPick,
   canCraftPick,
   isBroken,
   toolExplanation,
@@ -89,6 +91,11 @@ export { STEP_HZ, FIXED_DT } from './step.ts';
 const SLOT_COUNT = 16;
 /** Eye height above the ground, in cm. */
 const EYE_CM = 170;
+/** Schade per beet van een roofdier (#73) en het aantal stappen tussen twee beten. */
+const BITE_DAMAGE = 8;
+const BITE_EVERY_STEPS = 60;
+/** Afstand waarop de speler een roofdier met gereedschap kan raken (#73), in cm. */
+const FIGHT_REACH = 200;
 /** Ruimte boven de ogen tot de kruin, voor de plafondregel (#68). */
 const HEAD_CM = 12;
 /** Walking speed in cm/s (4.6 m/s: brisk, but not a vehicle). */
@@ -639,8 +646,16 @@ export class TerrainSim implements Sim {
       // A fire in reach is what the player is looking at, so USE puts it out
       // (#33): eating or drinking next to a fire would otherwise make the one
       // button that can extinguish it unreachable while you are warm.
+      // #73: een roofdier in bereik is het eerste doel van USE als de speler
+      // gereedschap heeft; zonder gereedschap moet hij vluchten.
+      const beast = this.nearestPredatorInReach(player);
+      const armed = hasAxe(player.tool) || hasPick(player.tool);
       const fire = nearestBurning(this.fires, player.x, player.z);
-      if (fire !== null) {
+      if (beast !== null && armed) {
+        this.awardMeat(beast);
+        player.toolWear = wearDown(player.tool, player.toolWear);
+        if (isBroken(player.tool, player.toolWear)) player.tool = Tool.NONE;
+      } else if (fire !== null) {
         this.extinguishFire(fire.id);
       } else {
         // Drinking works in the shallows; otherwise USE eats the nearest bush.
@@ -682,6 +697,11 @@ export class TerrainSim implements Sim {
       }
     } else if (player.thirst < NEED_MAX / 2 && player.hunger < NEED_MAX / 2) {
       if (this.tickCount % STEP_HZ === 0) player.health = Math.min(HEALTH_MAX, player.health + 1);
+    }
+    // Een beet (#73) kan dodelijk zijn; dat is dezelfde dood als verhongeren.
+    if (player.health === 0 && player.alive) {
+      player.alive = false;
+      this.deaths.set(player.slot, (this.deaths.get(player.slot) ?? 0) + 1);
     }
   }
 
@@ -1075,6 +1095,13 @@ export class TerrainSim implements Sim {
     const fire = nearestBurning(this.fires, Math.round(player.x), Math.round(player.z));
     const wet = wetExplanation(this.weather, player.wetness, this.warmthAt(slot));
     if (wet !== null) return wet;
+    // #73: een roofdier dichtbij is urgenter dan welk advies ook.
+    const beast = this.nearestPredatorInReach(player);
+    if (beast !== null) {
+      return hasAxe(player.tool) || hasPick(player.tool)
+        ? 'wolf: hij jaagt op je - sla met E'
+        : 'wolf: vlucht, of maak eerst een bijl';
+    }
     // Near a burning fire the fire advice comes first: that is where the player
     // is standing, and "make an axe" would be advice for somewhere else.
     if (fire !== null) {
@@ -1239,23 +1266,47 @@ export class TerrainSim implements Sim {
           break;
         }
         case AnimalAction.HUNT: {
-          // Jagen (#72): het roofdier jaagt op de dichtstbijzijnde prooi en
-          // vangt hem binnen 1,2 m. Het vlees gaat naar een speler in de buurt.
+          // Jagen (#72) en aanvallen (#73): het roofdier kiest de dichtstbijzijnde
+          // prooi of de speler, jaagt erop af en bijt binnen 2,2 m.
           const prey = this.nearestPrey(animal, species);
-          if (!prey) {
+          const preyX = prey ? prey.x / 100 : Infinity;
+          const preyZ = prey ? prey.z / 100 : Infinity;
+          const preyDistance = prey ? Math.hypot(preyX - x, preyZ - z) : Infinity;
+          const playerDistance = threat ? Math.hypot(threat.x - x, threat.z - z) : Infinity;
+          const chasingPlayer = threat !== null && playerDistance <= (species.huntRange ?? 12)
+            && playerDistance < preyDistance;
+          if (chasingPlayer && threat) {
+            if (playerDistance < 2.2) {
+              // Eén beet per BITE_EVERY_STEPS: geen schade per frame.
+              if (this.tickCount % BITE_EVERY_STEPS === 0) {
+                const victim = this.nearestPlayerState(x, z);
+                if (victim && victim.alive) {
+                  victim.health = Math.max(0, victim.health - BITE_DAMAGE);
+                  if (victim.health === 0) {
+                    victim.alive = false;
+                    this.deaths.set(victim.slot, (this.deaths.get(victim.slot) ?? 0) + 1);
+                  }
+                }
+              }
+              speed = 0;
+            } else {
+              dirX = (threat.x - x) / playerDistance;
+              dirZ = (threat.z - z) / playerDistance;
+              speed = species.huntSpeed ?? species.fleeSpeed;
+            }
+          } else if (!prey) {
             animal.action = AnimalAction.WANDER;
             break;
-          }
-          const preyX = prey.x / 100;
-          const preyZ = prey.z / 100;
-          const d = Math.hypot(preyX - x, preyZ - z);
-          if (d < 1.2) {
-            if (!killed.some((dead) => dead.id === prey.id)) killed.push(prey);
-            speed = 0;
           } else {
-            dirX = (preyX - x) / d;
-            dirZ = (preyZ - z) / d;
-            speed = species.huntSpeed ?? species.fleeSpeed;
+            const d = preyDistance;
+            if (d < 1.2) {
+              if (!killed.some((dead) => dead.id === prey.id)) killed.push(prey);
+              speed = 0;
+            } else {
+              dirX = (preyX - x) / d;
+              dirZ = (preyZ - z) / d;
+              speed = species.huntSpeed ?? species.fleeSpeed;
+            }
           }
           break;
         }
@@ -1387,6 +1438,36 @@ export class TerrainSim implements Sim {
       if (d < bestDistance) {
         bestDistance = d;
         best = { x: player.x / 100, z: player.z / 100 };
+      }
+    }
+    return best;
+  }
+
+  /** Een roofdier binnen slaanbereik, voor de tegenaanval met gereedschap (#73). */
+  private nearestPredatorInReach(player: PlayerState): AnimalState | null {
+    let best: AnimalState | null = null;
+    let bestDistance = Infinity;
+    for (const animal of this.animals) {
+      if (!speciesOf(animal).predator) continue;
+      const d = Math.hypot(animal.x / 100 - player.x / 100, animal.z / 100 - player.z / 100);
+      if (d * 100 <= FIGHT_REACH && d < bestDistance) {
+        bestDistance = d;
+        best = animal;
+      }
+    }
+    return best;
+  }
+
+  /** De dichtstbijzijnde levende speler zelf, voor de beet van een roofdier (#73). */
+  private nearestPlayerState(x: number, z: number): PlayerState | null {
+    let best: PlayerState | null = null;
+    let bestDistance = Infinity;
+    for (const player of this.players.values()) {
+      if (!player.alive) continue;
+      const d = Math.hypot(player.x / 100 - x, player.z / 100 - z);
+      if (d < bestDistance) {
+        bestDistance = d;
+        best = player;
       }
     }
     return best;
@@ -1563,6 +1644,11 @@ function clamp(value: number, min: number, max: number): number {
 function clampCm(value: number, worldSize: number): number {
   return Math.round(clamp(value, 0, worldSize * 100));
 }
+
+
+
+
+
 
 
 

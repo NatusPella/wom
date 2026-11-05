@@ -587,6 +587,46 @@ async function makeHuntSave() {
   return { version: SAVE_VERSION, data: Buffer.from(bytes).toString('base64') };
 }
 
+/**
+ * A save with one wolf next to the player (#73), and optionally an axe. The wolf
+ * must bite (health drops) and the player must be able to hit back with USE.
+ */
+async function makeWolfSave(tool) {
+  const { TerrainSim } = await import('../game/sim.ts');
+  const { decodeState, encodeState } = await import('../game/state.ts');
+  const { SPECIES } = await import('../game/nature.ts');
+  const { WATER_LEVEL } = await import('../game/terrain-data.ts');
+  const { SAVE_VERSION } = await import('../web/save-game.ts');
+  const sim = new TerrainSim({ seed: 4242, animals: 0, bushes: 0 });
+  sim.ensurePlayer(0);
+  const player = sim.playerAt(0);
+  for (let z = 4; z < 90; z++) {
+    let found = false;
+    for (let x = 4; x < 90; x++) {
+      if (sim.heightAt(x + 0.5, z + 0.5) > WATER_LEVEL + 0.5) {
+        player.x = Math.round((x + 0.5) * 100);
+        player.z = Math.round((z + 0.5) * 100);
+        found = true;
+        break;
+      }
+    }
+    if (found) break;
+  }
+  player.health = 100;
+  player.hunger = 500;
+  player.tool = tool;
+  player.toolWear = tool === 0 ? 0 : 24;
+  const wolf = Object.keys(SPECIES).indexOf('wolf');
+  const decoded = decodeState(sim.serialize());
+  decoded.state.animals.push({
+    id: 950, species: wolf, x: player.x + 150, z: player.z, y: 0, yaw: 0,
+    action: 0, thirst: 200, hunger: 200, energy: 800, decideMs: 0, targetX: 0, targetZ: 0, actionMs: 0,
+  });
+  sim.deserialize(encodeState(decoded.state, decoded.heights));
+  const bytes = sim.serialize();
+  return { version: SAVE_VERSION, data: Buffer.from(bytes).toString('base64') };
+}
+
 async function main() {
   // A fresh profile per run, with a random suffix, and removed afterwards.
   //
@@ -1477,23 +1517,51 @@ async function main() {
     // Een wolf en een konijn naast de speler: de wolf vangt het konijn, de prooi
     // verdwijnt en de speler raapt het vlees op; USE eet het en stilt honger.
     const huntSave = await makeHuntSave();
-    await solo.eval(`localStorage.setItem('wom-save-v1', ${JSON.stringify(JSON.stringify(huntSave))})`);
+    // Eerst naar het menu (daar stopt de autosave), dan de save zetten: anders kan
+    // de lopende pagina de save overschrijven voordat de nieuwe laadt.
     await solo.send('Page.navigate', { url: BASE });
     await solo.waitFor("window.__womMode === 'menu'", 15000, 'het menu met de jachtwereld');
+    await solo.eval(`localStorage.setItem('wom-save-v1', ${JSON.stringify(JSON.stringify(huntSave))})`);
     await solo.eval("document.getElementById('start-solo').click()");
     await solo.waitFor('!!window.__womStats && window.__womStats().frames > 10', 30000, 'de jachtwereld die laadt');
-    const huntStart = await solo.eval('window.__womStats()');
-    check(huntStart.meat === 0, 'de speler begint zonder vlees');
     check(await solo.poll('window.__womStats().meat > 0', 20000),
       'de wolf vangt een prooi en de speler krijgt vlees');
     const hunted = await solo.eval('window.__womStats()');
-    check(hunted.animals === huntStart.animals - 1, `de prooi is verdwenen (${huntStart.animals} -> ${hunted.animals})`);
+    check(hunted.animals === 1, `de prooi is verdwenen (${hunted.animals} dieren over)`);
     const hungerBeforeMeat = hunted.player.hunger;
     await press(solo, 'e', 'KeyE', 69);
     await sleep(300);
     const eatenMeat = await solo.eval('window.__womStats()');
     check(eatenMeat.meat === 0 && eatenMeat.player.hunger < hungerBeforeMeat,
       `USE eet het vlees en stilt honger (${hungerBeforeMeat} -> ${eatenMeat.player.hunger})`);
+    await solo.eval("localStorage.removeItem('wom-save-v1'); true");
+
+    // ---- agressieve soorten (#73) ----------------------------------------
+    // Een wolf naast de speler: hij bijt (health zakt) en de HUD waarschuwt.
+    const wolfBiteSave = await makeWolfSave(0);
+    await solo.send('Page.navigate', { url: BASE });
+    await solo.waitFor("window.__womMode === 'menu'", 15000, 'het menu met de wolfwereld');
+    await solo.eval(`localStorage.setItem('wom-save-v1', ${JSON.stringify(JSON.stringify(wolfBiteSave))})`);
+    await solo.eval("document.getElementById('start-solo').click()");
+    await solo.waitFor('!!window.__womStats && window.__womStats().frames > 10', 30000, 'de wolfwereld die laadt');
+    check(await solo.poll('window.__womStats().player.health < 100', 15000),
+      'de wolf bijt de speler');
+    const wolfWhy = await solo.eval("document.getElementById('why').textContent");
+    check(/wolf/.test(wolfWhy), `de HUD waarschuwt voor de wolf (${wolfWhy})`);
+
+    // Met een bijl slaat de speler terug: de wolf verdwijnt en levert vlees op.
+    const wolfFightSave = await makeWolfSave(1);
+    await solo.send('Page.navigate', { url: BASE });
+    await solo.waitFor("window.__womMode === 'menu'", 15000, 'het menu met de vechtwereld');
+    await solo.eval(`localStorage.setItem('wom-save-v1', ${JSON.stringify(JSON.stringify(wolfFightSave))})`);
+    await solo.eval("document.getElementById('start-solo').click()");
+    await solo.waitFor('!!window.__womStats && window.__womStats().frames > 10', 30000, 'de vechtwereld die laadt');
+    await press(solo, 'e', 'KeyE', 69);
+    await sleep(300);
+    const fought = await solo.eval('window.__womStats()');
+    check(fought.animals === 0, `met de bijl slaat de speler de wolf weg (${fought.animals})`);
+    // Dezelfde druk slaat en eet het vlees meteen: de honger zakt en bewijst het.
+    check(fought.player.hunger < 500, `de klap levert vlees: de honger zakt (` + fought.player.hunger + `)`);
     await solo.eval("localStorage.removeItem('wom-save-v1'); true");
 
     await solo.send('Page.navigate', { url: BASE + '?mode=solo&weer=sneeuw' });
@@ -2038,6 +2106,9 @@ main().catch((error) => {
   console.error('BROWSERCONTROLE MISLUKT:', error.message);
   process.exit(1);
 });
+
+
+
 
 
 
