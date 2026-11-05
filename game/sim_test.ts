@@ -322,6 +322,35 @@ function findShallow(sim: TerrainSim): { x: number; z: number } {
   check(heron.energy > energyBefore, 'en herstelt energie terwijl hij wacht');
 }
 
+// ---- vliegen: de vogel krijgt hoogte en de gast ziet hetzelfde (#71) -----
+{
+  const sim = new TerrainSim({ seed: 4242, animals: 6, bushes: 0 });
+  const birdIndex = Object.keys(SPECIES).indexOf('vogel');
+  const bird = sim.animalStates.find((animal) => animal.species === birdIndex)!;
+  check(bird !== undefined, 'de vogel is gespawnd');
+  let flew = false;
+  for (let i = 0; i < 600 && !flew; i++) {
+    sim.step(FIXED_DT);
+    if (bird.y > 100) flew = true;
+  }
+  check(flew, `de vogel stijgt op (${bird.y} cm)`);
+  check(sim.animalStates.every((animal) => animal.y === 0 || animal.species === birdIndex),
+    'en alleen de vogel hangt boven de grond');
+
+  // De hoogte reist mee in de save en is deterministisch.
+  const copy = new TerrainSim({ seed: 1, animals: 0, bushes: 0 });
+  copy.deserialize(sim.serialize());
+  const copiedBird = copy.animalStates.find((animal) => animal.species === birdIndex)!;
+  check(copiedBird.y === bird.y, `de hoogte overleeft de save (${copiedBird.y} vs ${bird.y})`);
+
+  const one = new TerrainSim({ seed: 77, animals: 6, bushes: 0 });
+  const two = new TerrainSim({ seed: 77, animals: 6, bushes: 0 });
+  for (let i = 0; i < 120; i++) { one.step(FIXED_DT); two.step(FIXED_DT); }
+  const a = one.serialize();
+  const b = two.serialize();
+  check(a.length === b.length && a.every((value, index) => value === b[index]),
+    `vliegen is deterministisch (${a.length} bytes)`);
+}
 
 if (failures > 0) {
   console.error(`\n${failures} test(s) gefaald`);

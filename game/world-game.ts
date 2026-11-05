@@ -465,7 +465,8 @@ export class GameWorld implements WorldProvider {
   private animalRenderable(animal: AnimalState | ViewAnimal): Renderable {
     const x = animal.x / 100;
     const z = animal.z / 100;
-    const y = this.sim.heightAt(x, z);
+    // Een vogel hangt op zijn hoogte boven de grond (#71).
+    const y = this.sim.heightAt(x, z) + animal.y / 100;
     return {
       id: ANIMAL_BASE_ID + animal.id,
       lod: 0,
@@ -517,5 +518,7 @@ export class GameWorld implements WorldProvider {
 
 export const WORLD_GRID = { samples: TERRAIN_SAMPLES, size: WORLD_SIZE };
 export const BERRY_COLOR = BUSH_BERRY_COLOR;
+
+
 
 

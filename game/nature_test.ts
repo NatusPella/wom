@@ -96,6 +96,7 @@ function sees(water: number, food: number, threat: number) {
   const known = new Set<number>([
     AnimalAction.WANDER, AnimalAction.DRINK, AnimalAction.GRAZE,
     AnimalAction.FLEE, AnimalAction.REST, AnimalAction.WROET, AnimalAction.WAK,
+    AnimalAction.FLY,
   ]);
   let allKnown = true;
   for (const name of Object.keys(SPECIES)) {
@@ -140,8 +141,24 @@ function sees(water: number, food: number, threat: number) {
   check(scared.action === AnimalAction.FLEE, `de reiger vlucht voor gevaar (actie ${scared.action})`);
 }
 
+// ---- vliegen (#71) --------------------------------------------------------
+{
+  const bird = SPECIES.vogel;
+  check(bird.canFly === true && (bird.flySpeed ?? 0) > bird.walkSpeed,
+    'de vogel is sneller in de lucht dan op de grond');
+  const calm = decideAction(needs(0.1, 0.1, 0.8), sees(20, 20, Infinity), bird);
+  check(calm.action === AnimalAction.FLY, `een uitgeruste vogel vliegt (actie ${calm.action})`);
+  const hungry = decideAction(needs(0.1, 0.9, 0.8), sees(3, 3, Infinity), bird);
+  check(hungry.action !== AnimalAction.FLY, 'een hongerige vogel landt om te eten');
+  const tired = decideAction(needs(0.1, 0.1, 0.05), sees(20, 20, Infinity), bird);
+  check(tired.action === AnimalAction.REST, `een uitgeputte vogel rust op de grond (actie ${tired.action})`);
+  check(decideAction(needs(0.1, 0.1, 0.8), sees(20, 20, Infinity), hert).scores.fly === 0,
+    'een hert kent het vliegen niet');
+}
+
 if (failures > 0) {
   console.error(`\n${failures} test(s) gefaald`);
   process.exit(1);
 }
 console.log('\nALLE NATUUR-TESTS OK');
+

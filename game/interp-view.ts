@@ -35,6 +35,8 @@ export interface ViewAnimal {
   species: number;
   x: number;
   z: number;
+  /** Hoogte boven de grond in cm (#71); 0 voor dieren die lopen. */
+  y: number;
   yaw: number;
   action: number;
 }
@@ -87,6 +89,7 @@ function blendAnimal(a: AnimalState, b: AnimalState, t: number): ViewAnimal {
     species: b.species,
     x: a.x + (b.x - a.x) * t,
     z: a.z + (b.z - a.z) * t,
+    y: a.y + (b.y - a.y) * t,
     yaw: blendAngle(a.yaw, b.yaw, t),
     // Actions are discrete; taking the newer one keeps the pose in step with
     // the position rather than one snapshot behind.
@@ -134,7 +137,7 @@ function toViewPlayer(p: PlayerState): ViewPlayer {
 }
 
 function toViewAnimal(a: AnimalState): ViewAnimal {
-  return { id: a.id, species: a.species, x: a.x, z: a.z, yaw: a.yaw, action: a.action };
+  return { id: a.id, species: a.species, x: a.x, z: a.z, y: a.y, yaw: a.yaw, action: a.action };
 }
 
 export class InterpolatedView {
@@ -178,3 +181,5 @@ export class InterpolatedView {
     return snap ? buildFrame(snap, snap, 0) : null;
   }
 }
+
+
