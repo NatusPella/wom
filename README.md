@@ -101,7 +101,7 @@ presentatie, het weer en de kou blijven hetzelfde.
 - **Afbouw naar v1**: `epics/06-afbouw.md` (dak, muren, betrouwbare checks, polish).
 - **Uitvoerbare contracten**: `contracts/` (TypeScript; `npm run check` = `tsc --noEmit`).
 - **Epics**: `epics/` — één GitHub-issue-body per epic.
-- **Planning en wat er nog open is**: `HANDOFF.md`.
+- **Stand, definitie van klaar en wat nog op echte hardware moet**: `HANDOFF.md`.
 
 ## Spelen en naspelen
 

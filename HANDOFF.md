@@ -152,7 +152,7 @@ De volgorde, de Samen-spelen-regel per functie en de state-impact staan in
 (#36, #38, #39) haalt `STATE_VERSION` en `PROTO_VERSION` samen op (ADR 0009), met
 een migratie en een lezer die de oude vorm nog kent.
 
-Die inhoud is klaar; wat overblijft is **afbouw naar v1**, gepland als **epic #57
+Die inhoud is klaar; wat overbleef was **afbouw naar v1**, gepland als **epic #57
 "Afbouw naar v1 — dak, muren, betrouwbare checks en polish"**:
 
 - #51 een dak boven je hoofd (beschutting afmaken), #52 muren die de speler
@@ -161,11 +161,14 @@ Die inhoud is klaar; wat overblijft is **afbouw naar v1**, gepland als **epic #5
   meten en vastleggen.
 - #55 HUD, menu en touch afbouwen, #56 het sluitstuk (docs, bord, eindverificatie).
 
+**Die afbouw is klaar.** Wat overblijft is geen werk in de code maar bewijs op
+echte hardware; dat staat in de "Definition of done" hieronder. Nieuwe wensen
+horen als issue op het bord, niet in dit bestand.
+
 De volgorde en de grenzen staan in `.specs-fire/intents/afbouw-v1/brief.md`. Wat
-dit epic bewust niet doet: tag, release of publicatie (eerst akkoord van de
+dat epic bewust niet deed: tag, release of publicatie (eerst akkoord van de
 eigenaar) en de echte-hardwaremetingen (GPU, zwakke laptop, gamepad, P2P tussen
-machines); die laatste staan als "nog niet bekeken" in de checklist van het
-sluitstuk.
+machines).
 
 ### Gladheid (#25)
 
@@ -589,6 +592,36 @@ Drie fouten die hier duur waren, staan in de commits en in PR #21 (gemerged als 
   een wintertick, het profiel is per run uniek en wordt opgeruimd, en de
   statische server stuurt `cache-control: no-store`. Drie runs achter elkaar
   groen zijn het bewijs, niet één.
+
+## Definition of done (v1)
+
+Een sessie is klaar met v1 als:
+
+- `npm run check`, `npm run test` (53 testbestanden) en `npm run build:web` groen
+  zijn.
+- `node scripts/browser-check.mjs` **drie keer achter elkaar** groen eindigt
+  (221 controles).
+- Elke wijziging aan `Sim` of `contracts/sim.ts` een determinisme-test heeft;
+  elke wijziging aan de staat `STATE_VERSION` én `PROTO_VERSION` omhoog doet
+  (ADR 0009) met een migratie en een lezer voor de oude vorm.
+- De handeling die een speler doet in een echte browser bewezen is, niet alleen
+  in een unit-test.
+- HANDOFF, README en de ADR-lijst kloppen met de code.
+- Nieuwe wensen als issue op het bord staan; geen roadmap-markdown in git.
+
+Bewust open: dit vraagt een toestel, geen code.
+
+| wat | waarom het open blijft |
+|---|---|
+| vuurlicht op een echte GPU | de controle meet lamp-objecten, geen pixels |
+| prestaties op een zwakke laptop | gemeten op SwiftShader, niet op een echte GPU |
+| gamepad in de hand | de mapping is getest, niet de hardware |
+| P2P tussen twee machines | de browsercontrole doet twee tabs op één machine |
+| acht touch-knoppen op een telefoon | gemeten op 1280×800 headless, geen duim |
+
+Bewust niet in v1 (met de reden in het bijbehorende issue of de ADR): een dak van
+meerdere blokken in één handeling, over een muur springen, materiaalsoorten,
+slijtage, een inventory-UI en een echte dedicated server.
 
 ## Checks voor je begint
 
