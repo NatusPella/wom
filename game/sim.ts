@@ -1224,7 +1224,11 @@ export class TerrainSim implements Sim {
           speed = 0;
           break;
         }
+        case AnimalAction.FLY:
         default: {
+          speed = animal.action === AnimalAction.FLY
+            ? (species.flySpeed ?? species.walkSpeed)
+            : species.walkSpeed;
           if (animal.targetX === 0 && animal.targetZ === 0) {
             const spot = this.randomSpot(x, z, 10);
             animal.targetX = Math.round(spot.x * 100);
@@ -1243,6 +1247,17 @@ export class TerrainSim implements Sim {
           }
           break;
         }
+      }
+
+      // Hoogte (#71): een vogel klimt naar zijn kruishoogte en zakt naar de grond
+      // voor drinken, grazen en rusten.
+      if (species.canFly) {
+        const targetY = animal.action === AnimalAction.FLY ? Math.round((species.cruiseHeight ?? 0) * 100) : 0;
+        const climb = Math.round(((species.flySpeed ?? species.walkSpeed) * 100) / STEP_HZ);
+        if (animal.y < targetY) animal.y = Math.min(targetY, animal.y + climb);
+        else if (animal.y > targetY) animal.y = Math.max(targetY, animal.y - climb);
+      } else if (animal.y !== 0) {
+        animal.y = 0;
       }
 
       if (speed > 0) {
@@ -1378,6 +1393,7 @@ export class TerrainSim implements Sim {
         species: i % SPECIES_ORDER.length,
         x: Math.round(spot.x * 100),
         z: Math.round(spot.z * 100),
+        y: 0,
         yaw: 0,
         action: AnimalAction.WANDER,
         thirst: 200 + (i * 37) % 300,
@@ -1450,6 +1466,9 @@ function clamp(value: number, min: number, max: number): number {
 function clampCm(value: number, worldSize: number): number {
   return Math.round(clamp(value, 0, worldSize * 100));
 }
+
+
+
 
 
 

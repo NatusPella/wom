@@ -484,6 +484,8 @@ async function start(): Promise<void> {
       // Which species are in the world (#35). The list, not a count, so a check
       // can prove the two new ones are actually there.
       animalSpecies: sim.animalStates.map((a) => a.species),
+      // #71: hoeveel dieren er nu boven de grond hangen (de vogel).
+      airborneAnimals: sim.animalStates.filter((a) => a.y > 0).length,
       // Planten (#36): soort en eetbaarheid uit dezelfde seizoensregel als het
       // eten, plus wat er getekend is. Zo bewijst een check dat paddenstoelen
       // alleen in de herfst bestaan.
@@ -1681,6 +1683,7 @@ start().catch((error: unknown) => {
   console.error('wom: start mislukt', error);
   hudStatus.textContent = 'Starten mislukte. Zie de console.';
 });
+
 
 
 

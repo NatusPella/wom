@@ -649,8 +649,12 @@ async function main() {
     // sim (species-index per dier), dus dit bewijst dat de nieuwe soorten echt
     // spawnen en niet alleen in SPECIES staan.
     const species = await solo.eval('window.__womStats().animalSpecies');
-    check(Array.isArray(species) && new Set(species).size >= 5,
-      `de wereld heeft vijf diersoorten (${Array.isArray(species) ? [...new Set(species)].sort().join(', ') : species})`);
+    check(Array.isArray(species) && new Set(species).size >= 6,
+      `de wereld heeft zes diersoorten (${Array.isArray(species) ? [...new Set(species)].sort().join(', ') : species})`);
+    // #71: de vogel hangt ook echt boven de grond; poll even, want hij landt ook
+    // om te drinken of te rusten.
+    check(await solo.poll('window.__womStats().airborneAnimals > 0', 15000),
+      'de vogel vliegt boven de grond');
 
     // #37: het terrein-look is begrensd en echt geverfd. De driehoeken komen uit
     // de mesh die de pagina tekent, het kleurbereik uit de vertexkleuren die de
@@ -1965,6 +1969,8 @@ main().catch((error) => {
   console.error('BROWSERCONTROLE MISLUKT:', error.message);
   process.exit(1);
 });
+
+
 
 
 

@@ -12,7 +12,7 @@
 import { Reader, Writer } from './codec.ts';
 import type { TerrainDelta, TerrainNode } from './terrain-delta.ts';
 
-export const STATE_VERSION = 9;
+export const STATE_VERSION = 10;
 /**
  * Older formats stay readable. A save is a player's world; adding a field must
  * never make it vanish from the menu.
@@ -27,6 +27,7 @@ export const STATE_VERSION = 9;
  *  - v6 had no building; v7 adds placed blocks (#39).
  *  - v7 had no hotbar; v8 gives a player a chosen hotbar slot (#70).
  *  - v8 had no tool wear; v9 adds the remaining uses of the tool (#69).
+ *  - v9 had no height for animals; v10 gives a flying animal a height (#71).
  *
  * The reader is therefore "present since vN" per field, not one branch per
  * version: a fourth field later only touches its own line.
@@ -83,6 +84,8 @@ export interface AnimalState {
   species: number;
   x: number;
   z: number;
+  /** Hoogte boven de grond in cm (#71); 0 voor dieren die lopen. */
+  y: number;
   yaw: number;
   action: number;
   thirst: number;
@@ -211,7 +214,7 @@ export function decodeSnapshot(bytes: Uint8Array): Snapshot | null {
 
     const animals: AnimalState[] = [];
     const animalCount = r.u8();
-    for (let i = 0; i < animalCount; i++) animals.push(readAnimal(r));
+    for (let i = 0; i < animalCount; i++) animals.push(readAnimal(r, version));
 
     const bushes: BushState[] = [];
     const bushCount = r.u8();
@@ -294,7 +297,7 @@ export function decodeState(bytes: Uint8Array): { state: WorldState; heights: Ui
 
     const animals: AnimalState[] = [];
     const animalCount = r.u8();
-    for (let i = 0; i < animalCount; i++) animals.push(readAnimal(r));
+    for (let i = 0; i < animalCount; i++) animals.push(readAnimal(r, version));
 
     const bushes: BushState[] = [];
     const bushCount = r.u8();
@@ -388,16 +391,19 @@ function writeAnimal(w: Writer, a: AnimalState): void {
   w.u16(clampInt(a.decideMs, 0, 0xffff));
   w.i16(a.targetX);
   w.i16(a.targetZ);
+  // v10: de hoogte boven de grond (#71).
+  w.u16(clampInt(a.y, 0, 0xffff));
 }
 
-function readAnimal(r: Reader): AnimalState {
-  return {
+function readAnimal(r: Reader, version: number): AnimalState {
+  const animal: AnimalState = {
     id: r.u8(),
     species: r.u8(),
     x: r.i16(),
     z: r.i16(),
     yaw: r.i16(),
     action: r.u8(),
+    y: 0,
     thirst: r.u16(),
     hunger: r.u16(),
     energy: r.u16(),
@@ -406,6 +412,9 @@ function readAnimal(r: Reader): AnimalState {
     targetX: r.i16(),
     targetZ: r.i16(),
   };
+  // Voor v10 liepen alle dieren over de grond.
+  animal.y = version >= 10 ? r.u16() : 0;
+  return animal;
 }
 
 function writeBush(w: Writer, b: BushState): void {
@@ -510,6 +519,9 @@ function clampInt(value: number, min: number, max: number): number {
   if (v > max) return max;
   return v;
 }
+
+
+
 
 
 

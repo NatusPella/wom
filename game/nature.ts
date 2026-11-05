@@ -19,6 +19,8 @@ export const AnimalAction = {
   WROET: 5,
   /** Waiting at the water's edge (#35). */
   WAK: 6,
+  /** Flying above the ground (#71). */
+  FLY: 7,
 } as const;
 export type AnimalAction = (typeof AnimalAction)[keyof typeof AnimalAction];
 
@@ -69,6 +71,15 @@ export interface Species {
    * still, recovers energy and lets its large alert range do the watching.
    */
   wade?: boolean;
+  /**
+   * Vliegt boven de grond (#71). Een vogel kiest FLY als standaardactie en
+   * zakt naar de grond voor drinken, grazen en rusten.
+   */
+  canFly?: boolean;
+  /** Vliegsnelheid in m/s; alleen voor soorten met canFly. */
+  flySpeed?: number;
+  /** Kruishoogte boven de grond in meters; alleen voor soorten met canFly. */
+  cruiseHeight?: number;
 }
 
 export const SPECIES: Record<string, Species> = {
@@ -91,6 +102,11 @@ export const SPECIES: Record<string, Species> = {
     name: 'everzwijn', thirstRate: 0.012, hungerRate: 0.013, restRate: 0.11,
     walkCost: 0.008, walkSpeed: 1.5, fleeSpeed: 4.1, alertRange: 8,
     decisionInterval: 0.8, root: true,
+  },
+  vogel: {
+    name: 'vogel', thirstRate: 0.010, hungerRate: 0.012, restRate: 0.13,
+    walkCost: 0.005, walkSpeed: 1.2, fleeSpeed: 6.5, alertRange: 18,
+    decisionInterval: 0.5, canFly: true, flySpeed: 3.2, cruiseHeight: 6,
   },
   reiger: {
     name: 'reiger', thirstRate: 0.018, hungerRate: 0.010, restRate: 0.12,
@@ -156,6 +172,9 @@ export function decideAction(needs: Needs, perception: Perception, species: Spec
     wak: species.wade
       ? proximityUtility(perception.waterDistance, 2, 8) * 0.45 * (1 - danger)
       : 0,
+    // Vliegen (#71): de standaardactie van een vogel. Honger en dorst winnen
+    // (hij moet landen om te eten), vermoeidheid laat hem landen om te rusten.
+    fly: species.canFly ? 0.24 + danger * 1.4 + (1 - energy) * 0.45 : 0,
     // Resting matters only when the animal is tired and not in danger.
     rest: needUtility(1 - energy, 0.35, 0.9) * (1 - danger) * 0.7,
     // Wandering is the baseline: never zero, so an idle animal still moves.
@@ -168,10 +187,11 @@ export function decideAction(needs: Needs, perception: Perception, species: Spec
     AnimalAction.GRAZE,
     AnimalAction.WROET,
     AnimalAction.WAK,
+    AnimalAction.FLY,
     AnimalAction.REST,
     AnimalAction.WANDER,
   ];
-  const names = ['flee', 'drink', 'graze', 'wroet', 'wak', 'rest', 'wander'];
+  const names = ['flee', 'drink', 'graze', 'wroet', 'wak', 'fly', 'rest', 'wander'];
 
   let best = 0;
   let bestScore = -1;
@@ -191,3 +211,5 @@ function clamp01(value: number): number {
   if (value > 1) return 1;
   return value;
 }
+
+
