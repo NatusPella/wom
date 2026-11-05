@@ -170,6 +170,14 @@ dat epic bewust niet deed: tag, release of publicatie (eerst akkoord van de
 eigenaar) en de echte-hardwaremetingen (GPU, zwakke laptop, gamepad, P2P tussen
 machines).
 
+**Wat daarna komt: de uitbouw.** De eigenaar wil ook de bewust uitgestelde
+onderdelen: materiaalsoorten, grotere bouwwerken, springen en plafonds, slijtage,
+een inventory, vliegende dieren, jagen, agressieve soorten, bomen, een grotere
+wereld, textures en een dedicated server. Dat is **epic #79 "Uitbouw — alles wat
+nog buiten scope stond"** met #66-#78 in vier mijlpalen; de volgorde, de
+afhankelijkheden en de Samen-spelen-regel staan in
+`.specs-fire/intents/uitbouw-v1/brief.md`.
+
 ### Gladheid (#25)
 
 Op natte of bevroren grond is de besturing niet meer onmiddellijk: de speler
