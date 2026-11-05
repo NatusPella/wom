@@ -98,6 +98,7 @@ presentatie, het weer en de kou blijven hetzelfde.
   `.specs-fire/standards/adr/0012-blokken-als-wereldstaat.md`.
 - **De game**: `epics/04-de-game.md` (survival + utility-AI-natuur).
 - **Inhoud**: `epics/05-inhoud.md` (vuur, levende wereld en bouwen).
+- **Afbouw naar v1**: `epics/06-afbouw.md` (dak, muren, betrouwbare checks, polish).
 - **Uitvoerbare contracten**: `contracts/` (TypeScript; `npm run check` = `tsc --noEmit`).
 - **Epics**: `epics/` — één GitHub-issue-body per epic.
 - **Planning en wat er nog open is**: `HANDOFF.md`.
