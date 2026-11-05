@@ -151,6 +151,8 @@ export interface InputFrame {
   pitch: number;
   /** Chosen hotbar slot (#70); 0 when the peer is older and sends no slot. */
   slot?: number;
+  /** Wall mode (#67): place three blocks wide instead of one. */
+  mode?: boolean;
 }
 
 /**
@@ -170,7 +172,7 @@ export function encodeInput(frame: InputFrame): Uint8Array {
   w.u8((frame.buttons >>> 8) & 0xff);
   // Slot 0..3; the byte is written even when it is zero, so a new guest and a new
   // host always agree on the frame length.
-  w.u8((frame.slot ?? 0) & 0x03);
+  w.u8(((frame.slot ?? 0) & 0x03) | (frame.mode ? 0x08 : 0));
   return w.finish();
 }
 
@@ -183,8 +185,10 @@ export function decodeInput(bytes: Uint8Array): InputFrame | null {
     // A frame from before #28 ends here; the new bit is simply absent.
     const high = r.remaining >= 1 ? r.u8() : 0;
     // A frame from before #70 ends here; slot 0 is the safe default.
-    const slot = r.remaining >= 1 ? (r.u8() & 0x03) : 0;
-    return { buttons: low | (high << 8), yaw, pitch, slot };
+    const extra = r.remaining >= 1 ? r.u8() : 0;
+    const slot = extra & 0x03;
+    const mode = (extra & 0x08) !== 0;
+    return { buttons: low | (high << 8), yaw, pitch, slot, mode };
   } catch {
     return null;
   }
@@ -625,7 +629,7 @@ export class TerrainSim implements Sim {
     }
 
     if (frame !== null && (frame.buttons & Input.CRAFT) !== 0) this.tryCraftAxe(player);
-    if (frame !== null && (frame.buttons & Input.PLACE) !== 0) this.tryPlaceBlock(player);
+    if (frame !== null && (frame.buttons & Input.PLACE) !== 0) this.tryPlaceBlock(player, frame.mode === true);
     if (frame !== null && (frame.buttons & Input.BREAK) !== 0) this.tryBreakBlock(player);
 
     const starving = player.thirst >= NEED_MAX || player.hunger >= NEED_MAX;
@@ -883,24 +887,54 @@ export class TerrainSim implements Sim {
    * omhoog kijkt (#51). Een dak hangt twee niveaus boven je voeten, zodat het
    * boven je hoofd zit en niet waar je hoofd in zit.
    */
-  private tryPlaceBlock(player: PlayerState): void {
+  private tryPlaceBlock(player: PlayerState, wallMode: boolean): void {
     // Welk vak in de hand is, bepaalt wat er komt en wat het kost (#70, #66).
     if (!isBlockSlot(player.hotbar)) return;
     const kind = blockKindForSlot(player.hotbar);
     const cost = blockCostForSlot(player.hotbar);
-    const ownCell = cellOf(player.x, player.z);
     const lookingUp = isLookingUp(player.pitch);
-    const cell = lookingUp ? ownCell : targetCell(player.x, player.z, player.yaw);
-    const feetLevel = this.blockLevelAt(cell.bx, cell.bz);
-    const level = lookingUp ? feetLevel + SHELTER_ROOF_LEVELS : feetLevel;
-    if (!canPlaceBlock(player.wood, level, cost)) return;
-    // Geen blok in het water: een blok hoort op de grond te staan.
-    if (this.map.heightAt(cell.bx + 0.5, cell.bz + 0.5) <= WATER_LEVEL) return;
-    // Op dat niveau staat er al iets (een dak plaats je maar één keer).
-    if (this.blockAt(cell.bx, cell.bz, level)) return;
-    player.wood -= cost;
-    this.blocks.push({ id: this.nextBlockId, bx: cell.bx, bz: cell.bz, by: level, kind });
-    this.nextBlockId = (this.nextBlockId + 1) & 0xffff;
+    const base = lookingUp ? cellOf(player.x, player.z) : targetCell(player.x, player.z, player.yaw);
+
+    // Een muur van drie breed (#67): de doelcel plus de cellen links en rechts,
+    // loodrecht op de kijkrichting. Kijken omhoog blijft één dakblok: een rij
+    // dakblokken is een eigen ontwerpvraag.
+    let cells = [base];
+    if (wallMode && !lookingUp) {
+      const rightX = Math.cos(player.yaw / 100);
+      const rightZ = -Math.sin(player.yaw / 100);
+      const cx = (base.bx + 0.5) * 100;
+      const cz = (base.bz + 0.5) * 100;
+      cells = [
+        cellOf(cx - rightX * 100, cz - rightZ * 100),
+        base,
+        cellOf(cx + rightX * 100, cz + rightZ * 100),
+      ];
+    }
+
+    // Elk blok staat op zijn eigen aaneengesloten stapel, dus een muur volgt het
+    // terrein. Het dak hangt op dakhoogte boven de eigen cel.
+    const targets = cells.map((cell) => ({
+      cell,
+      level: lookingUp
+        ? this.blockLevelAt(cell.bx, cell.bz) + SHELTER_ROOF_LEVELS
+        : this.blockLevelAt(cell.bx, cell.bz),
+    }));
+    const total = cost * targets.length;
+    const highest = Math.max(...targets.map((target) => target.level));
+    if (!canPlaceBlock(player.wood, highest, total)) return;
+    for (const target of targets) {
+      // Geen blok in het water: een blok hoort op de grond te staan.
+      if (this.map.heightAt(target.cell.bx + 0.5, target.cell.bz + 0.5) <= WATER_LEVEL) return;
+      // Op dat niveau staat er al iets (een dak plaats je maar één keer).
+      if (this.blockAt(target.cell.bx, target.cell.bz, target.level)) return;
+    }
+    player.wood -= total;
+    for (const target of targets) {
+      this.blocks.push({
+        id: this.nextBlockId, bx: target.cell.bx, bz: target.cell.bz, by: target.level, kind,
+      });
+      this.nextBlockId = (this.nextBlockId + 1) & 0xffff;
+    }
   }
 
   /** Breek het bovenste blok in de cel 1,5 m voor de speler. Geen teruggave. */
@@ -1346,6 +1380,8 @@ function clamp(value: number, min: number, max: number): number {
 function clampCm(value: number, worldSize: number): number {
   return Math.round(clamp(value, 0, worldSize * 100));
 }
+
+
 
 
 

@@ -263,6 +263,9 @@ async function start(): Promise<void> {
   let pitch = -0.1;
   /** Gekozen hotbar-vak (#70); cijfertoetsen kiezen, de Vak-knop fietst. */
   let hotbarSlot = 0;
+  /** Muur-modus (#67): Shift ingedrukt of de Muur-knop aan. */
+  let shiftHeld = false;
+  let wallToggle = false;
   let guestSession: GuestSession | null = null;
   /** Set once the end-of-session notice has been shown, so it is not re-shown per frame. */
   let endedTold = false;
@@ -386,6 +389,8 @@ async function start(): Promise<void> {
   }
   window.addEventListener('keydown', (event) => input.setKey(keyName(event), true));
   window.addEventListener('keyup', (event) => input.setKey(keyName(event), false));
+  window.addEventListener('keydown', (event) => { if (event.key === 'Shift') shiftHeld = true; });
+  window.addEventListener('keyup', (event) => { if (event.key === 'Shift') shiftHeld = false; });
   // De hotbar (#70): cijfertoetsen kiezen een vak. Dit is een keuze, geen
   // beweging, dus hij gaat niet via de bindings maar rechtstreeks naar de staat.
   window.addEventListener('keydown', (event) => {
@@ -628,9 +633,9 @@ async function start(): Promise<void> {
       pollGamepad(input, firstGamepad());
       if (guestSession) {
         // Send input; the host's snapshots already updated `sim`.
-        guestSession.setInput(encodeInput({ buttons: buttons(), yaw: yawToCm(), pitch: pitchToCm(), slot: hotbarSlot }));
+        guestSession.setInput(encodeInput({ buttons: buttons(), yaw: yawToCm(), pitch: pitchToCm(), slot: hotbarSlot, mode: shiftHeld || wallToggle }));
       } else {
-        sim.applyInput(localSlot, encodeInput({ buttons: buttons(), yaw: yawToCm(), pitch: pitchToCm(), slot: hotbarSlot }));
+        sim.applyInput(localSlot, encodeInput({ buttons: buttons(), yaw: yawToCm(), pitch: pitchToCm(), slot: hotbarSlot, mode: shiftHeld || wallToggle }));
         sim.step(FIXED_DT);
         hostSession?.tick(FIXED_DT);
       }
@@ -717,6 +722,8 @@ async function start(): Promise<void> {
     // #70: de Vak-knop (gamepad/touch) fietst door de hotbar; de cijfertoetsen
     // kiezen rechtstreeks. Alleen op de rand, anders fietst hij 60× per seconde.
     if (input.wasPressed('slotcycle')) hotbarSlot = (hotbarSlot + 1) % HOTBAR_SLOTS;
+    // #67: de Muur-knop is een schakelaar, niet vasthouden.
+    if (input.wasPressed('buildmode')) wallToggle = !wallToggle;
     return b;
   }
 
@@ -873,7 +880,7 @@ async function start(): Promise<void> {
     if (!player) return;
     // De hotbar (#70) verandert niet mee met de meters, dus hij staat vóór de
     // vroege return: een cijfertoets moet meteen zichtbaar zijn.
-    const bar = hotbarLine(hotbarSlot);
+    const bar = hotbarLine(hotbarSlot) + (shiftHeld || wallToggle ? ' · muur' : '');
     if (hudHotbar.textContent !== bar) hudHotbar.textContent = bar;
     const thirstPct = Math.round((1 - player.thirst / 1000) * 100);
     const hungerPct = Math.round((1 - player.hunger / 1000) * 100);
@@ -1372,7 +1379,7 @@ function wireTouch(input: InputState, enabled: boolean): () => void {
   for (const action of TOUCH_BUTTONS) {
     const el = document.createElement('button');
     el.className = `touch-btn touch-${action}`;
-    el.textContent = { jump: 'Spring', use: 'Gebruik', raise: 'Omhoog', lower: 'Omlaag', fire: 'Vuur', craft: 'Bijl', place: 'Bouw', break: 'Breek', slot: 'Vak' }[action];
+    el.textContent = { jump: 'Spring', use: 'Gebruik', raise: 'Omhoog', lower: 'Omlaag', fire: 'Vuur', craft: 'Bijl', place: 'Bouw', break: 'Breek', slot: 'Vak', buildmode: 'Muur' }[action];
     el.addEventListener('pointerdown', (event) => {
       event.preventDefault();
       input.setKey(`touch:${action}`, true);
@@ -1452,6 +1459,7 @@ const ACTION_LABELS: Record<string, string> = {
   place: 'Blok plaatsen',
   break: 'Blok breken',
   slotcycle: 'Vak kiezen (hotbar)',
+  buildmode: 'Muur-modus (drie breed)',
 };
 
 function keyLabel(key: string): string {
@@ -1673,6 +1681,8 @@ start().catch((error: unknown) => {
   console.error('wom: start mislukt', error);
   hudStatus.textContent = 'Starten mislukte. Zie de console.';
 });
+
+
 
 
 
