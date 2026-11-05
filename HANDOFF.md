@@ -422,6 +422,20 @@ software-renderer (de browsercontrole draait er bewust op), de getallen zijn een
 meting op deze machine en geen belofte. De grootste kostenposten zijn de
 deeltjes (3600 per frame) en het terrein (één mesh); blokken zijn losse kubussen.
 
+### HUD, menu en touch (#55)
+
+- De hint onder het menu noemt nu alle toetsen die het spel heeft: Q (vuur),
+  C (bijl), Z (blok, met "kijk omhoog voor een dak") en X (breken).
+- De herbindlijst noemt dezelfde acties (Bijl maken, Blok plaatsen, Blok breken);
+  de browsercontrole leest zowel de hint als de lijst.
+- De touch-indeling heeft acht knoppen met Nederlandse labels (Spring, Gebruik,
+  Vuur, Bijl, Bouw, Breek, Omhoog, Omlaag); de controle meet dat ze elkaar niet
+  raken en dat elk label bestaat.
+- De `#why`-regel toont hoogstens twee redenen: de kou/uitleg en de sim-regel
+  (vuur, bijl, beschutting). De volledige tekst staat in `title` en `aria-label`,
+  en de controle eist dat de regel binnen zijn vak blijft. De gladheid valt af
+  als de kou al een reden geeft - de HUD is geen logboek.
+
 ### Terrein-look (#37)
 
 Het terrein had al een palet per hoogte (gras, strand, zeebodem, aarde op
@@ -580,7 +594,7 @@ Drie fouten die hier duur waren, staan in de commits en in PR #21 (gemerged als 
 
 `npm run check` + `npm run test` moeten groen zijn (53 testbestanden), en
 `node scripts/browser-check.mjs` hoort te eindigen met "ALLE BROWSERCONTROLES OK"
-(213 controles; het script print het aantal zelf, dus de docs kunnen niet
+(221 controles; het script print het aantal zelf, dus de docs kunnen niet
 stilletjes achterlopen). Het script zoekt `chromium` op de `PATH`; staat die er
 niet, zet dan `CHROME` naar je browser, bijvoorbeeld
 `CHROME="C:\Program Files\Google\Chrome\Application\chrome.exe"` op Windows.
@@ -591,6 +605,7 @@ lijkt maar het niet is. Hetzelfde geldt voor een machine die krap bij geheugen
 zit: dan start Chromium wel, maar vallen de audio- en springcontroles om. Kijk
 eerst naar `free -m` en `ps aux | grep chrom` voor je code gaat zoeken. De controle gebruikt bewust `127.0.0.1` en niet
 `localhost` (zie `scripts/browser-check.mjs`).
+
 
 
 

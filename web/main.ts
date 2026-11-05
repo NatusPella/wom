@@ -793,10 +793,17 @@ async function start(): Promise<void> {
     // message - "this is why the world feels different right now". Wet clothes
     // and fires (#27, #28) join them: the sim owns that sentence because it needs
     // the weather, the fires and the player at once.
-    const why = [needExplanation(weather), slipExplanation(weather), sim.statusLine(localSlot)]
-      .filter(Boolean)
-      .join(' - ');
+    // De uitlegregel is één zin, dus hij mag niet eindeloos worden: hoogstens
+    // twee redenen (#55). De sim-regel (vuur, bijl, beschutting) is de meest
+    // concrete en staat daarom altijd tweede; de gladheid valt af als de kou al
+    // een reden geeft. De volledige tekst blijft bereikbaar via title/aria-label.
+    const parts = [needExplanation(weather), sim.statusLine(localSlot), slipExplanation(weather)]
+      .filter(Boolean);
+    const why = parts.slice(0, 2).join(' - ');
+    const full = parts.join(' - ');
     if (hudWhy.textContent !== why) hudWhy.textContent = why;
+    if (hudWhy.title !== full) hudWhy.title = full;
+    if (hudWhy.getAttribute('aria-label') !== full) hudWhy.setAttribute('aria-label', full);
     // Winter nights are the dangerous combination: cold and dark at once.
     const seasonNight = weather.season === Season.WINTER && weather.light < COLD_LIGHT;
     hudWeather.classList.toggle('koud', seasonNight);

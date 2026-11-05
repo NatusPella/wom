@@ -538,6 +538,16 @@ async function main() {
     await solo.waitFor("window.__womMode === 'menu'", 15000, 'de pagina die laadt');
     const menuVisible = await solo.eval("!document.getElementById('menu').hidden");
     check(menuVisible, 'het menu staat er bij het starten');
+    // #55: alle toetsen staan in de hint en in de herbindlijst, niet alleen in de
+    // README. De speler hoort ze in het spel te vinden.
+    const hint = await solo.eval("document.getElementById('hint').textContent");
+    check(/C .*bijl/.test(hint), `de hint noemt C voor de bijl (${hint.slice(0, 60)}…)`);
+    check(/Z .*blok/.test(hint) && /X .*blok/.test(hint),
+      'en Z en X voor blokken');
+    const bindLabels = await solo.eval("document.getElementById('bindlist').textContent");
+    check(/Bijl maken/.test(bindLabels), 'de herbindlijst noemt de bijl');
+    check(/Blok plaatsen/.test(bindLabels) && /Blok breken/.test(bindLabels),
+      'en het plaatsen en breken van blokken');
     // Het menu noemt het weer van de wereld die je binnengaat (#19), in het
     // Nederlands en met een seizoen dat uit het weermodel komt - niet uit een
     // tweede lijstje in de HTML.
@@ -625,6 +635,15 @@ async function main() {
     check(/%$/.test(hud.thirst) && /%$/.test(hud.hunger), `de HUD toont dorst en honger (${hud.thirst}, ${hud.hunger})`);
     check(/·/.test(hud.weather) && /°/.test(hud.weather), `de HUD toont het weer (${hud.weather})`);
     check(hud.status.length > 0, `de statusregel leeft (${hud.status})`);
+    // #55: de uitlegregel is begrensd (hoogstens twee redenen) en de volledige
+    // tekst blijft bereikbaar; hij loopt nooit over zijn vak heen.
+    const whyFit = await solo.eval(`(() => {
+      const el = document.getElementById('why');
+      return { over: el.scrollWidth > el.clientWidth + 1, text: el.textContent, title: el.title };
+    })()`);
+    check(whyFit.over === false, `de uitlegregel blijft binnen zijn vak (${whyFit.text})`);
+    check(whyFit.title.length >= whyFit.text.length,
+      'en de volledige uitleg staat in de title/aria-label');
     // #27: wetness is a need-like value the player must be able to read, so it
     // gets a bar with its own accessible value, not only a line of text.
     const wetHud = await solo.eval(`({
@@ -833,6 +852,25 @@ async function main() {
     check((await solo.eval("!!document.querySelector('.touch-place')")) === true
       && (await solo.eval("!!document.querySelector('.touch-break')")) === true,
     'en de knoppen Bouw en Breek');
+    // #55: acht knoppen moeten leesbaar zijn en elkaar niet raken.
+    const touchInfo = await solo.eval(`(() => {
+      const els = [...document.querySelectorAll('.touch-btn')];
+      const labels = els.map((el) => el.textContent.trim());
+      const rects = els.map((el) => el.getBoundingClientRect());
+      let overlap = false;
+      for (let i = 0; i < rects.length; i++) {
+        for (let j = i + 1; j < rects.length; j++) {
+          const a = rects[i];
+          const b = rects[j];
+          if (a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom) overlap = true;
+        }
+      }
+      return { labels, overlap };
+    })()`);
+    check(touchInfo.labels.every((label) => label.length > 0)
+      && ['Bijl', 'Bouw', 'Breek'].every((label) => touchInfo.labels.includes(label)),
+    `de touchknoppen hebben Nederlandse labels (${touchInfo.labels.join(', ')})`);
+    check(touchInfo.overlap === false, 'en ze overlappen elkaar niet');
     const touchTarget = await solo.eval("(() => { const r = document.querySelector('.touch-jump').getBoundingClientRect(); return Math.min(r.width, r.height); })()");
     check(touchTarget >= 44, `de touchknoppen zijn groot genoeg voor een duim (${touchTarget}px)`);
 
