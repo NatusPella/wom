@@ -43,8 +43,16 @@ import {
   AXE_WOOD_COST,
   Tool,
   canCraftAxe,
+  TOOL_USES,
+  canBreakKind,
+  canCraftPick,
+  isBroken,
   toolExplanation,
+  toolName,
+  usesToolForPickup,
+  wearDown,
   woodPerPickup,
+  PICK_WOOD_COST,
 } from './tools.ts';
 import { Reader, Writer } from './codec.ts';
 import { FIXED_DT, STEP_HZ } from './step.ts';
@@ -220,6 +228,8 @@ export class TerrainSim implements Sim {
   private tickCount = 0;
   private rngState: number;
   private players = new Map<number, PlayerState>();
+  /** Vorige frame met de craft-toets, per speler: craften is een rand, geen hold. */
+  private craftHeld = new Map<number, boolean>();
   private animals: AnimalState[] = [];
   private bushes: BushState[] = [];
   private fires: FireState[] = [];
@@ -475,6 +485,7 @@ export class TerrainSim implements Sim {
       wood: 0,
       tool: Tool.NONE,
       hotbar: 0,
+      toolWear: 0,
     });
   }
 
@@ -628,7 +639,11 @@ export class TerrainSim implements Sim {
       else this.tryLightFire(player, x, z);
     }
 
-    if (frame !== null && (frame.buttons & Input.CRAFT) !== 0) this.tryCraftAxe(player);
+    // Craften op de rand (#38, #69): één druk maakt één gereedschap, ook als de
+    // toets drie frames ingedrukt blijft.
+    const craftDown = frame !== null && (frame.buttons & Input.CRAFT) !== 0;
+    if (craftDown && !this.craftHeld.get(player.slot)) this.tryCraftAxe(player);
+    this.craftHeld.set(player.slot, craftDown);
     if (frame !== null && (frame.buttons & Input.PLACE) !== 0) this.tryPlaceBlock(player, frame.mode === true);
     if (frame !== null && (frame.buttons & Input.BREAK) !== 0) this.tryBreakBlock(player);
 
@@ -719,6 +734,11 @@ export class TerrainSim implements Sim {
     if (!near) return;
     // An axe turns branches into a bundle: three wood instead of one (#38).
     player.wood = Math.min(WOOD_MAX, player.wood + woodPerPickup(player.tool));
+    // #69: elke oogst slijt het gereedschap; op is op.
+    if (usesToolForPickup(player.tool)) {
+      player.toolWear = wearDown(player.tool, player.toolWear);
+      if (isBroken(player.tool, player.toolWear)) player.tool = Tool.NONE;
+    }
   }
 
   // ---- nat en vuur (#27, #28) ----------------------------------------------
@@ -817,9 +837,18 @@ export class TerrainSim implements Sim {
    * answer is no.
    */
   private tryCraftAxe(player: PlayerState): void {
-    if (!canCraftAxe(player.tool, player.wood)) return;
-    player.wood -= AXE_WOOD_COST;
-    player.tool = Tool.AXE;
+    // #69: eerst een bijl, daarna een pikhouweel; elk kost twee hout.
+    if (canCraftAxe(player.tool, player.wood)) {
+      player.wood -= AXE_WOOD_COST;
+      player.tool = Tool.AXE;
+      player.toolWear = TOOL_USES;
+      return;
+    }
+    if (canCraftPick(player.tool, player.wood)) {
+      player.wood -= PICK_WOOD_COST;
+      player.tool = Tool.PICK;
+      player.toolWear = TOOL_USES;
+    }
   }
 
   // ---- bouwen (#39) --------------------------------------------------------
@@ -950,7 +979,16 @@ export class TerrainSim implements Sim {
         topIndex = i;
       }
     }
-    if (topIndex >= 0) this.blocks.splice(topIndex, 1);
+    if (topIndex < 0) return;
+    const block = this.blocks[topIndex]!;
+    // #69: steen breekt alleen met een pikhouweel.
+    if (!canBreakKind(player.tool, block.kind)) return;
+    this.blocks.splice(topIndex, 1);
+    // Een pikhouweel slijt op steen; hout en klei breek je met de hand.
+    if (block.kind === 1 && player.tool === Tool.PICK) {
+      player.toolWear = wearDown(player.tool, player.toolWear);
+      if (isBroken(player.tool, player.toolWear)) player.tool = Tool.NONE;
+    }
   }
 
   /**
@@ -1012,7 +1050,7 @@ export class TerrainSim implements Sim {
     const shelter = shelterExplanation(this.shelterAt(slot));
     if (shelter !== null) return shelter;
     // Gereedschap (#38): alleen als de bijl nog gemaakt kan worden.
-    const tool = toolExplanation(player.tool, player.wood);
+    const tool = toolExplanation(player.tool, player.wood, player.toolWear);
     if (tool !== null) return tool;
     // Vuur en bouwen (#28, #39) zijn twee bestedingen van hetzelfde hout, dus ze
     // staan samen op de regel: eerst het vuur (overleven), dan de bouw-hint.
@@ -1380,6 +1418,9 @@ function clamp(value: number, min: number, max: number): number {
 function clampCm(value: number, worldSize: number): number {
   return Math.round(clamp(value, 0, worldSize * 100));
 }
+
+
+
 
 
 

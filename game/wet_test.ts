@@ -38,7 +38,7 @@ import {
   warms,
 } from './fire.ts';
 import { SAVE_VERSION, SAVE_MIGRATIONS } from '../web/save-game.ts';
-import { Tool } from './tools.ts';
+import { TOOL_USES, Tool } from './tools.ts';
 
 let failed = 0;
 function check(ok: boolean, message: string): void {
@@ -438,6 +438,10 @@ function run(sim: TerrainSim, steps: number, buttons = 0): number {
   // komt pas als er niets beters te doen is.
   check(sim.statusLine(0).includes('bijl'), 'met genoeg hout vertelt de HUD dat C een bijl maakt');
   player.tool = Tool.AXE;
+  player.toolWear = TOOL_USES;
+  // #69: met een bijl is het advies nu de pikhouweel; het vuur komt daarna.
+  check(sim.statusLine(0).includes('pikhouweel'), 'met een bijl vertelt de HUD dat C een pikhouweel maakt');
+  player.tool = Tool.PICK;
   check(sim.statusLine(0).includes('vuur'), 'en met gereedschap dat je een vuur kunt aanleggen');
   player.wood = 1;
   check(fireExplanation(1, false, false)?.includes('te weinig') === true, 'met te weinig hout zegt hij dat ook');
@@ -501,13 +505,13 @@ function run(sim: TerrainSim, steps: number, buttons = 0): number {
 // ---- oude saves blijven leesbaar -----------------------------------------
 
 {
-  check(SAVE_VERSION === 8, `de saveversie is opgehoogd (${SAVE_VERSION})`);
+  check(SAVE_VERSION === 9, `de saveversie is opgehoogd (${SAVE_VERSION})`);
   check(SAVE_MIGRATIONS[2] !== undefined, 'en er is een migratie van v2 naar v3');
   check(SAVE_MIGRATIONS[3] !== undefined, 'en een van v3 naar v4');
   check(SAVE_MIGRATIONS[4] !== undefined, 'en een van v4 naar v5');
   check(SAVE_MIGRATIONS[5] !== undefined, 'en een van v5 naar v6');
   check(SAVE_MIGRATIONS[6] !== undefined, 'en een van v6 naar v7');
-  check(STATE_VERSION === 8, `de staatsversie is opgehoogd (${STATE_VERSION})`);
+  check(STATE_VERSION === 9, `de staatsversie is opgehoogd (${STATE_VERSION})`);
 
   // Bouw met de hand een v2-save na: precies de kop die v2 schreef, zonder
   // natheid, hout en vuren. Die moet leesbaar zijn en "droog, geen vuur"
@@ -623,6 +627,8 @@ function run(sim: TerrainSim, steps: number, buttons = 0): number {
 
 console.log(failed === 0 ? 'alle nat-en-vuur-controles ok' : `${failed} controle(s) gefaald`);
 process.exit(failed === 0 ? 0 : 1);
+
+
 
 
 
