@@ -299,7 +299,10 @@ function check(cond: boolean, msg: string) {
 
   await new Promise((r) => setTimeout(r, 40));
   check(world.terrainMeshCount === before + 1, 'de mesh landt zodra de worker klaar is');
-  check(starts === 1, 'precies een mesh-aanvraag voor een wijziging');
+  // #75: het terrein bestaat uit chunks op twee LOD-niveaus, dus één wijziging
+  // vraagt een mesh per chunk per niveau.
+  const CHUNK_REQUESTS = 16 * 2;
+  check(starts === CHUNK_REQUESTS, 'een mesh-aanvraag per chunk en LOD-niveau');
 
   // A second edit while the first is still running must not be applied twice in
   // the wrong order: the newest height map wins.
@@ -309,7 +312,7 @@ function check(cond: boolean, msg: string) {
   world.update(FIXED_DT, { x: 0, y: 0, z: 0 });
   await new Promise((r) => setTimeout(r, 60));
   check(world.terrainMeshCount === before + 2, 'twee wijzigingen geven twee meshes, niet drie');
-  check(starts === 3, 'elke wijziging vroeg precies een mesh');
+  check(starts === 3 * CHUNK_REQUESTS, 'elke wijziging vroeg een mesh per chunk en niveau');
   world.dispose();
 }
 
@@ -385,3 +388,4 @@ if (failures > 0) {
   process.exit(1);
 }
 console.log('\nALLE WERELD-TESTS OK');
+

@@ -24,14 +24,21 @@ import type { TerrainSim } from './sim.ts';
 import { Season, WET_MAX } from './weather.ts';
 import { InterpolatedView, type ViewAnimal, type ViewBush, type ViewPlayer } from './interp-view.ts';
 import {
+  TERRAIN_CHUNK_CELLS,
   TERRAIN_SAMPLES,
   WORLD_SIZE,
+  buildTerrainChunkGeometry,
   buildTerrainGeometry,
   buildWaterGeometry,
 } from './terrain-data.ts';
 
 /** Renderable ids are grouped so the backend can cache them by identity. */
 const TERRAIN_ID = 0;
+/** Chunks krijgen elk een eigen renderable (#75); de basis ligt ver buiten de andere ids. */
+const TERRAIN_CHUNK_ID_BASE = 20_000;
+/** Binnen deze afstand (m) tekent een chunk op vol detail, daarbuiten op LOD 2. */
+const CHUNK_NEAR_M = 72;
+const CHUNK_FAR_M = 56;
 const WATER_ID = 1;
 const BUSH_BASE_ID = 100;
 const ANIMAL_BASE_ID = 500;
@@ -214,7 +221,13 @@ export class GameWorld implements WorldProvider {
   private sim: TerrainSim;
   private localSlot: number;
   private items: Renderable[] = [];
-  private terrain: GeometryData;
+  /** Eén geometry per chunk en LOD-niveau (#75). */
+  private terrainChunks: Array<{
+    x: number;
+    z: number;
+    step: number;
+    geometries: Map<number, GeometryData>;
+  }> = [];
   private water: GeometryData;
   /** Heightmap snapshot the current terrain mesh was built from. */
   private heightsSeen: Uint8Array;
@@ -247,7 +260,7 @@ export class GameWorld implements WorldProvider {
     this.localSlot = options.localSlot ?? 0;
     this.mesher = options.mesher ?? null;
     if (options.interpolate) this.view = new InterpolatedView();
-    this.terrain = buildTerrainGeometry(sim.map);
+    this.buildTerrainChunksSync();
     this.water = buildWaterGeometry();
     this.heightsSeen = this.heightSignature();
 
@@ -302,6 +315,45 @@ export class GameWorld implements WorldProvider {
     this.rebuild();
   }
 
+  /** Alle chunks van de wereld, in een vaste volgorde (#75). */
+  private chunkCoords(): Array<{ x: number; z: number }> {
+    const perSide = Math.max(1, Math.round(WORLD_SIZE / TERRAIN_CHUNK_CELLS));
+    const coords: Array<{ x: number; z: number }> = [];
+    for (let z = 0; z < perSide; z++) {
+      for (let x = 0; x < perSide; x++) coords.push({ x, z });
+    }
+    return coords;
+  }
+
+  /** Bouw alle chunks op de hoofdthread, beide LOD-niveaus (#75). */
+  private buildTerrainChunksSync(): void {
+    this.terrainChunks = this.chunkCoords().map(({ x, z }) => {
+      const geometries = new Map<number, GeometryData>();
+      geometries.set(1, buildTerrainChunkGeometry(this.sim.map, x, z, 1));
+      geometries.set(2, buildTerrainChunkGeometry(this.sim.map, x, z, 2));
+      return { x, z, step: 1, geometries };
+    });
+  }
+
+  /** Afstand van de speler tot het midden van een chunk, in meters. */
+  private chunkDistance(x: number, z: number): number {
+    const player = this.sim.playerAt(this.localSlot);
+    const cx = (x + 0.5) * TERRAIN_CHUNK_CELLS;
+    const cz = (z + 0.5) * TERRAIN_CHUNK_CELLS;
+    if (!player) return Infinity;
+    return Math.hypot(player.x / 100 - cx, player.z / 100 - cz);
+  }
+
+  /**
+   * LOD met hysteresis (#75): dichtbij vol detail, ver weg grof. De drempels
+   * liggen uit elkaar, zodat een speler op de grens niet elke frame wisselt.
+   */
+  private chunkLodFor(chunk: { x: number; z: number; step: number }): number {
+    const distance = this.chunkDistance(chunk.x, chunk.z);
+    if (chunk.step === 1) return distance > CHUNK_NEAR_M ? 2 : 1;
+    return distance < CHUNK_FAR_M ? 1 : 2;
+  }
+
   /**
    * Rebuild the terrain mesh, off-thread when a mesher was given.
    *
@@ -313,7 +365,7 @@ export class GameWorld implements WorldProvider {
   private remeshTerrain(): void {
     const heights = this.sim.map.heights;
     if (!this.mesher) {
-      this.terrain = buildTerrainGeometry(this.sim.map);
+      this.buildTerrainChunksSync();
       this.heightsSeen = this.heightSignature();
       this.meshCount++;
       return;
@@ -322,11 +374,25 @@ export class GameWorld implements WorldProvider {
     const generation = this.meshWins.next();
     const snapshot = heights.slice();
     this.heightsSeen = this.heightSignature();
-    this.mesher.build({ heights: snapshot, seed: this.sim.map.seed }).then((built) => {
+    const coords = this.chunkCoords();
+    const jobs: Array<Promise<{ x: number; z: number; step: number; geometry: GeometryData }>> = [];
+    for (const { x, z } of coords) {
+      for (const step of [1, 2]) {
+        jobs.push(this.mesher.build({ heights: snapshot, seed: this.sim.map.seed, chunk: { x, z, step } })
+          .then((built) => ({ x, z, step, geometry: built.geometry })));
+      }
+    }
+    Promise.all(jobs).then((built) => {
       // A worker can finish after the world was thrown away, or after a newer
       // request was issued; both must be ignored.
       if (this.disposed || !this.meshWins.isCurrent(generation)) return;
-      this.terrain = built.geometry;
+      this.terrainChunks = coords.map(({ x, z }) => ({
+        x, z, step: 1, geometries: new Map<number, GeometryData>(),
+      }));
+      for (const chunk of built) {
+        const target = this.terrainChunks.find((entry) => entry.x === chunk.x && entry.z === chunk.z);
+        target?.geometries.set(chunk.step, chunk.geometry);
+      }
       this.meshCount++;
       this.rebuild();
     }).catch((error: unknown) => {
@@ -334,7 +400,7 @@ export class GameWorld implements WorldProvider {
       // explanation: fall back to meshing here and say so once.
       console.error('terrein-mesh in de worker mislukte, nu op de hoofdthread', error);
       if (this.disposed) return;
-      this.terrain = buildTerrainGeometry(this.sim.map);
+      this.buildTerrainChunksSync();
       this.meshCount++;
       this.rebuild();
     });
@@ -381,8 +447,22 @@ export class GameWorld implements WorldProvider {
   }
 
   private rebuild(): void {
+    // #75: elke chunk is een eigen renderable met zijn eigen LOD. Verre chunks
+    // gebruiken de grove mesh (step 2); de renderer kan ze daardoor ook los
+    // cullen in plaats van de hele wereld te tekenen.
+    const terrainItems: Renderable[] = this.terrainChunks.map((chunk, index) => {
+      const step = this.chunkLodFor(chunk);
+      chunk.step = step;
+      const geometry = chunk.geometries.get(step) ?? chunk.geometries.get(1);
+      return {
+        id: TERRAIN_CHUNK_ID_BASE + index,
+        lod: step - 1,
+        geometry: geometry!,
+        materialKey: 'terrain',
+      };
+    });
     const items: Renderable[] = [
-      { id: TERRAIN_ID, lod: 0, geometry: this.terrain, materialKey: 'terrain' },
+      ...terrainItems,
       { id: WATER_ID, lod: 0, geometry: this.water, materialKey: 'water' },
     ];
 
@@ -545,6 +625,9 @@ export class GameWorld implements WorldProvider {
 
 export const WORLD_GRID = { samples: TERRAIN_SAMPLES, size: WORLD_SIZE };
 export const BERRY_COLOR = BUSH_BERRY_COLOR;
+
+
+
 
 
 

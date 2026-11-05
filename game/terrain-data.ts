@@ -416,6 +416,83 @@ export function buildTerrainGeometry(map: Heightmap): GeometryData {
   return { positions, normals, uvs, indices, colors };
 }
 
+/**
+ * Grootte van een terrein-chunk in cellen (#75). De wereld is 192 cellen breed,
+ * dus 4×4 chunks van 48. Chunks maken culling en LOD mogelijk: verre chunks
+ * worden grover gemesht en wat buiten beeld valt wordt niet getekend.
+ */
+export const TERRAIN_CHUNK_CELLS = 48;
+
+/**
+ * Bouw de mesh van één chunk, op een gekozen detailniveau (#75).
+ *
+ * `step` 1 is volledig detail, 2 slaat elke tweede rij/kolom over (LOD). De
+ * posities en kleuren komen uit dezelfde `heightAtNode` en `paintVertex` als de
+ * volledige mesh, dus een chunk ziet er hetzelfde uit, alleen grover.
+ */
+export function buildTerrainChunkGeometry(
+  map: Heightmap,
+  chunkX: number,
+  chunkZ: number,
+  step = 1,
+): GeometryData {
+  const detail = Math.max(1, Math.trunc(step));
+  const nodes = Math.floor(TERRAIN_CHUNK_CELLS / detail) + 1;
+  const cells = nodes - 1;
+  const vertexCount = nodes * nodes;
+  const positions = new Float32Array(vertexCount * 3);
+  const normals = new Float32Array(vertexCount * 3);
+  const uvs = new Float32Array(vertexCount * 2);
+  const colors = new Float32Array(vertexCount * 3);
+  const indices = new Uint32Array(cells * cells * 6);
+
+  let p = 0;
+  let u = 0;
+  for (let j = 0; j < nodes; j++) {
+    for (let i = 0; i < nodes; i++) {
+      const ix = Math.min(chunkX * TERRAIN_CHUNK_CELLS + i * detail, TERRAIN_SAMPLES - 1);
+      const iz = Math.min(chunkZ * TERRAIN_CHUNK_CELLS + j * detail, TERRAIN_SAMPLES - 1);
+      const height = map.heightAtNode(ix, iz);
+      const normal = gradientNormal(
+        map.heightAtNode(ix - detail, iz),
+        map.heightAtNode(ix + detail, iz),
+        map.heightAtNode(ix, iz - detail),
+        map.heightAtNode(ix, iz + detail),
+        CELL_SIZE * detail,
+      );
+      positions[p] = ix * CELL_SIZE;
+      positions[p + 1] = height;
+      positions[p + 2] = iz * CELL_SIZE;
+      normals[p] = normal.x;
+      normals[p + 1] = normal.y;
+      normals[p + 2] = normal.z;
+      uvs[u] = ix / TERRAIN_CELLS;
+      uvs[u + 1] = iz / TERRAIN_CELLS;
+      u += 2;
+      paintVertex(colors, p, ix, iz, height, normal.y, map.seed);
+      p += 3;
+    }
+  }
+
+  let index = 0;
+  for (let j = 0; j < cells; j++) {
+    for (let i = 0; i < cells; i++) {
+      const a = j * nodes + i;
+      const b = a + 1;
+      const c = a + nodes;
+      const d = c + 1;
+      indices[index++] = a;
+      indices[index++] = c;
+      indices[index++] = b;
+      indices[index++] = b;
+      indices[index++] = c;
+      indices[index++] = d;
+    }
+  }
+
+  return { positions, normals, uvs, indices, colors };
+}
+
 /** One flat quad at WATER_LEVEL covering the whole world. */
 export function buildWaterGeometry(): GeometryData {
   const s = WORLD_SIZE;
