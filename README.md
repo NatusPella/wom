@@ -99,6 +99,7 @@ presentatie, het weer en de kou blijven hetzelfde.
 - **De game**: `epics/04-de-game.md` (survival + utility-AI-natuur).
 - **Inhoud**: `epics/05-inhoud.md` (vuur, levende wereld en bouwen).
 - **Afbouw naar v1**: `epics/06-afbouw.md` (dak, muren, betrouwbare checks, polish).
+- **Uitbouw**: `epics/07-uitbouw.md` (materiaal, natuur, grotere wereld, dedicated server).
 - **Uitvoerbare contracten**: `contracts/` (TypeScript; `npm run check` = `tsc --noEmit`).
 - **Epics**: `epics/` — één GitHub-issue-body per epic.
 - **Stand, definitie van klaar en wat nog op echte hardware moet**: `HANDOFF.md`.
