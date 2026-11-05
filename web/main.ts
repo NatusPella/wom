@@ -497,7 +497,11 @@ async function start(): Promise<void> {
         const weather = sim.weather;
         let mushrooms = 0;
         let edibleMushrooms = 0;
+        let trees = 0;
+        let saplings = 0;
         for (const plant of sim.bushStates) {
+          if (plant.kind === PlantKind.TREE) { trees++; continue; }
+          if (plant.kind === PlantKind.SAPLING) { saplings++; continue; }
           if (plant.kind !== PlantKind.MUSHROOM) continue;
           mushrooms++;
           if (plant.berries > 0 && plantCapacity(plant.kind, weather) > 0) edibleMushrooms++;
@@ -506,6 +510,11 @@ async function start(): Promise<void> {
           mushrooms,
           edibleMushrooms,
           drawnMushrooms: world.renderables().filter((r) => r.materialKey === 'mushroom').length,
+          // #74: bomen en zaailingen in de sim en in beeld.
+          trees,
+          saplings,
+          drawnTrees: world.renderables().filter((r) => r.materialKey === 'tree').length,
+          drawnSaplings: world.renderables().filter((r) => r.materialKey === 'sapling').length,
         };
       })(),
       // Proof that the fire reached the drawing and not only the sim (#28).

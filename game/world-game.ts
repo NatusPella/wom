@@ -235,6 +235,9 @@ export class GameWorld implements WorldProvider {
   /** #36: an edible mushroom and the stump that is left after picking. */
   private mushroomGeometry: GeometryData;
   private mushroomBareGeometry: GeometryData;
+  /** #74: een boom en een zaailing. */
+  private treeGeometry: GeometryData;
+  private saplingGeometry: GeometryData;
   private playerGeometry: GeometryData;
   private fireGeometry: GeometryData;
   private blockGeometry: GeometryData;
@@ -260,6 +263,8 @@ export class GameWorld implements WorldProvider {
     // #36: a small dome on a short stem reads as a mushroom next to a bush.
     this.mushroomGeometry = buildBox(0.55, 0.45, 0.55, [1, 1, 1]);
     this.mushroomBareGeometry = buildBox(0.22, 0.16, 0.22, [1, 1, 1]);
+    this.treeGeometry = buildBox(0.9, 3.4, 0.9, [1, 1, 1]);
+    this.saplingGeometry = buildBox(0.3, 0.5, 0.3, [1, 1, 1]);
     this.playerGeometry = buildBox(0.6, 1.8, 0.6, [1, 1, 1]);
     // A low, wide pyramid of sticks: clearly not a player, clearly a fire.
     this.fireGeometry = buildBox(0.8, 0.5, 0.8, [1, 1, 1]);
@@ -437,6 +442,24 @@ export class GameWorld implements WorldProvider {
     const y = this.sim.heightAt(x, z);
     const bare = bush.berries <= 0;
     const mushroom = bush.kind === PlantKind.MUSHROOM;
+    if (bush.kind === PlantKind.TREE) {
+      return {
+        id: BUSH_BASE_ID + bush.id,
+        lod: 0,
+        geometry: this.treeGeometry,
+        materialKey: 'tree',
+        matrix: transformAt(x, y, z, 0),
+      };
+    }
+    if (bush.kind === PlantKind.SAPLING) {
+      return {
+        id: BUSH_BASE_ID + bush.id,
+        lod: 0,
+        geometry: this.saplingGeometry,
+        materialKey: 'sapling',
+        matrix: transformAt(x, y, z, 0),
+      };
+    }
     return {
       id: BUSH_BASE_ID + bush.id,
       lod: 0,
@@ -498,6 +521,8 @@ export class GameWorld implements WorldProvider {
       bush: BUSH_COLOR,
       'bush-bare': [0.30, 0.26, 0.18],
       mushroom: MUSHROOM_COLOR,
+      tree: [0.34, 0.24, 0.15],
+      sapling: [0.42, 0.55, 0.28],
       'mushroom-bare': MUSHROOM_BARE_COLOR,
       player: PLAYER_COLOR,
       'player-dead': [0.35, 0.20, 0.20],
@@ -520,6 +545,7 @@ export class GameWorld implements WorldProvider {
 
 export const WORLD_GRID = { samples: TERRAIN_SAMPLES, size: WORLD_SIZE };
 export const BERRY_COLOR = BUSH_BERRY_COLOR;
+
 
 
 

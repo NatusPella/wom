@@ -16,7 +16,10 @@ import {
 import {
   AUTUMN_BUSH_CAPACITY,
   BUSH_CAPACITY,
+  SAPLING_GROW_MS,
+  TREE_WOOD,
   MUSHROOM_CAPACITY,
+  isEdible,
   plantCapacity,
   plantExplanation,
 } from './plants.ts';
@@ -92,7 +95,8 @@ function jumpTo(sim: TerrainSim, tick: number): Uint8Array {
   // Winter: alles kaal, ook als er nog een bes in de staat stond.
   sim.deserialize(jumpTo(sim, winterTick));
   for (let i = 0; i < 3; i++) { sim.applyInput(0, IDLE); sim.step(FIXED_DT); }
-  check(sim.bushStates.every((plant) => plant.berries === 0), 'in de winter is alles kaal');
+  // Bomen houden hun hout (#74); de eetbare planten zijn kaal.
+  check(sim.bushStates.every((plant) => plant.berries === 0 || plant.kind === PlantKind.TREE), 'in de winter is alles kaal');
 
   // Herfst: de paddenstoelen komen op en zijn eetbaar; struiken niet boven 2.
   sim.deserialize(jumpTo(sim, autumnTick));
@@ -177,4 +181,31 @@ if (failures > 0) {
   console.error(`\n${failures} test(s) gefaald`);
   process.exit(1);
 }
+// ---- bomen en zaailingen (#74) -------------------------------------------
+{
+  const spring = weatherAt(SEED, 0);
+  check(plantCapacity(PlantKind.TREE, spring) === 0, 'een boom draagt geen bessen');
+  check(plantCapacity(PlantKind.SAPLING, spring) === 0, 'een zaailing ook niet');
+  check(!isEdible({ kind: PlantKind.TREE, berries: 3 }, spring), 'en je eet geen boom');
+  check(plantExplanation(PlantKind.TREE).includes('hak'), 'de HUD zegt dat je een boom hakt');
+  check(plantExplanation(PlantKind.SAPLING).includes('groeit'), 'en dat een zaailing groeit');
+  check(TREE_WOOD > 0 && SAPLING_GROW_MS > 0, 'de boom levert hout en de zaailing heeft tijd nodig');
+
+  // De bytevorm: een boom blijft een boom.
+  const state: WorldState = {
+    seed: SEED, tick: 0, players: [], animals: [],
+    bushes: [{ id: 1, kind: PlantKind.TREE, x: 10, z: 20, berries: 3, regrowMs: 0 }],
+    fires: [], blocks: [], rngState: 3,
+  };
+  const again = decodeState(encodeState(state, new Uint8Array(0)))!;
+  check(again.state.bushes[0]!.kind === PlantKind.TREE, 'een boom overleeft de save');
+  check(again.state.bushes[0]!.berries === 3, 'met zijn hout');
+}
+
 console.log('\nALLE PLANTEN-TESTS OK');
+
+
+
+
+
+

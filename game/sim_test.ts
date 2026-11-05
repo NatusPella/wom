@@ -14,7 +14,7 @@ import {
 import { decodeSnapshot, decodeState } from './state.ts';
 import { decodeState as decodeStateAgain } from './state.ts';
 import { AnimalAction, SPECIES } from './nature.ts';
-import { NEED_MAX, type AnimalState } from './state.ts';
+import { NEED_MAX, type AnimalState, type BushState } from './state.ts';
 
 let failures = 0;
 function check(cond: boolean, msg: string) {
@@ -468,6 +468,43 @@ if (failures > 0) {
   console.error(`\n${failures} test(s) gefaald`);
   process.exit(1);
 }
+// ---- bomen en zaailingen (#74) -------------------------------------------
+{
+  const sim = new TerrainSim({ seed: 4242, animals: 0, bushes: 0 });
+  sim.ensurePlayer(0);
+  const player = sim.playerAt(0)!;
+  player.yaw = 0;
+  // Plant een zaailing: zoek een kijkrichting met droge, lege grond voor de speler.
+  let sapling: BushState | null = null;
+  for (const yaw of [0, 157, -157, 314]) {
+    player.wood = 1;
+    player.yaw = yaw;
+    sim.applyInput(0, encodeInput({ buttons: Input.USE, yaw, pitch: 0 }));
+    sim.step(FIXED_DT);
+    const found = sim.bushStates.find((plant) => plant.kind === 3);
+    if (found) { sapling = found; break; }
+  }
+  check(sapling !== null && player.wood === 0, `USE plant een zaailing van één hout (${player.wood})`);
+
+  // De zaailing groeit na verloop van tijd uit tot een boom.
+  for (let i = 0; i < 2600 && sapling !== null && sapling.kind === 3; i++) sim.step(FIXED_DT);
+  check(sapling !== null && sapling.kind === 2, `de zaailing wordt een boom (${sapling?.kind})`);
+
+  // Omhakken met de bijl: drie hout erbij en de boom verdwijnt.
+  player.x = sapling!.x;
+  player.z = sapling!.z;
+  player.wood = 0;
+  player.tool = 1; // Tool.AXE
+  player.toolWear = 24;
+  sim.applyInput(0, encodeInput({ buttons: Input.USE, yaw: 0, pitch: 0 }));
+  sim.step(FIXED_DT);
+  check(player.wood === 3, `de boom levert drie hout (${player.wood})`);
+  check(sim.bushStates.length === 0, 'en de boom verdwijnt uit de wereld');
+  check(player.toolWear === 23, `de bijl slijt van het hakken (${player.toolWear})`);
+}
+
 console.log('\nALLE SIM-TESTS OK');
+
+
 
 
