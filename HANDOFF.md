@@ -590,6 +590,48 @@ in plaats van u8 (192 past niet in een byte). `STATE_VERSION`, `SAVE_VERSION` en
 chunks en zichtbare LOD zijn de volgende stap, met een meting van renderables en
 frame-tijd voor en na.
 
+### Hardware en de laatste notities (#78)
+
+Elke "nog niet bekeken"-noot uit de gesloten issues heeft nu een stand.
+
+| noot | stand |
+|---|---|
+| vuurlicht op een echte GPU | wacht op eigenaar (plan A) |
+| prestaties op een zwakke laptop | wacht op eigenaar (plan B) |
+| gamepad in de hand | wacht op eigenaar (plan C); de mapping is met een synthetische pad getest |
+| P2P tussen twee machines | wacht op eigenaar (plan D); twee tabs op één machine zijn getest |
+| tien touch-knoppen op een telefoon | wacht op eigenaar (plan E); de indeling is op 1280×800 gemeten |
+| een oude save in de browser | meetbaar; de migratie is getest, een v4-fixture in de browser staat op de lijst |
+| het menu in een P2P-gastsessie vóór join | gemeten in de browsercontrole |
+| frametijd per scène | gemeten via `__womStats().perf`; de cijfers staan in de perf-sectie |
+| blijft de bijl na de dood | beslist: ja, uitrusting blijft; hout vervalt (staat in `respawn()`) |
+| eten dieren van paddenstoelen | beslist: nee; paddenstoelen zijn spelersvoedsel |
+| `chillFor` een eigen HUD-regel geven | beslist: nee; de kou staat al in de weersregel en de natheidsbalk |
+
+#### Verificatiestappenplannen (wacht op eigenaar)
+
+**A. Vuurlicht op een echte GPU.** Open `?mode=solo&weer=regen&dev`, maak een
+vuur (Q met twee hout) en kijk of de omgeving warm kleurt en de lamp flikkert.
+Noteer fps. Verwacht: `__womFireLights` telt lampen en het licht is zichtbaar.
+
+**B. Prestaties op een zwakke laptop.** Open `?perf`, loop 60 s en noteer fps en
+ms; herhaal met de deeltjes op "uit". Doel: vastleggen of het speelbaar is
+(minder dan 33 ms per frame).
+
+**C. Gamepad.** Sluit een controller aan, open het spel en test A/E/Q/C/Z/X en de
+d-pad (Vak/Muur); herhaal met de herbindlijst.
+
+**D. P2P tussen twee machines.** Host op machine 1
+(`?mode=host&p2p&room=test`), gast op machine 2
+(`?mode=join&p2p&room=test`), wissel de codes uit, speel twee minuten en kijk of
+de wereld gelijk blijft.
+
+**E. Telefoon.** Open `?mode=solo&touch` op een telefoon, controleer of de tien
+knoppen elkaar niet raken en of de duim ze haalt; test ook de HUD-regel op een
+smal scherm.
+
+Die vijf vragen een toestel; ze staan bewust niet als "klaar".
+
 ### Terrein-look (#37)
 
 Het terrein had al een palet per hoogte (gras, strand, zeebodem, aarde op
