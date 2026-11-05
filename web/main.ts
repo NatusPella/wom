@@ -24,6 +24,7 @@ import {
   TOUCH_BUTTONS, applyStick, loadBindings, pollGamepad, rebindKey, releaseTouch, saveBindings,
   stickVector,
 } from './input-sources.ts';
+import { connectWebSocket } from '../net/ws-client.ts';
 import { SAVE_MIGRATIONS, SAVE_VERSION, browserStorage, bytesToBase64, loadInto, savedTick } from './save-game.ts';
 import { createRenderBackend } from './render-three.ts';
 import { AudioMixer } from '../engine/audio.ts';
@@ -91,7 +92,7 @@ const SLOT_LOCAL = 0;
 const SLOT_GUEST = 1;
 const SEED = 1337;
 
-function readParams(): { mode: Mode; room: string; p2p: boolean } {
+function readParams(): { mode: Mode; room: string; p2p: boolean; ws: string | null } {
   const params = new URLSearchParams(location.search);
   const mode = params.get('mode');
   const room = params.get('room') ?? '';
@@ -99,10 +100,13 @@ function readParams(): { mode: Mode; room: string; p2p: boolean } {
   // players in one browser use the channel; two players on different machines
   // must use WebRTC, so this is a choice, not a setting.
   const p2p = params.has('p2p');
-  if (mode === 'host') return { mode: 'host', room: room || 'demo', p2p };
-  if (mode === 'join') return { mode: 'join', room, p2p };
-  if (mode === 'solo') return { mode: 'solo', room, p2p };
-  return { mode: 'menu', room, p2p };
+  // #77: met ws joint de gast een dedicated server in plaats van een tab.
+  const wsParam = params.get('ws');
+  const ws = wsParam && wsParam.startsWith('ws') ? wsParam : null;
+  if (mode === 'host') return { mode: 'host', room: room || 'demo', p2p, ws };
+  if (mode === 'join') return { mode: 'join', room, p2p, ws };
+  if (mode === 'solo') return { mode: 'solo', room, p2p, ws };
+  return { mode: 'menu', room, p2p, ws };
 }
 
 /**
@@ -221,7 +225,7 @@ async function start(): Promise<void> {
     wireParticleSelect(browserStorage(), loadParticles(browserStorage()), () => {});
     return;
   }
-  if (config.mode === 'join' && !config.room) {
+  if (config.mode === 'join' && !config.room && !config.ws) {
     menu.hidden = false;
     hudStatus.textContent = 'Vul een kamercode in om mee te doen.';
     paintMenuWeather(saves);
@@ -274,7 +278,7 @@ async function start(): Promise<void> {
   // How the two sides reach each other. Same-browser play uses the channel; two
   // machines need WebRTC, and a WebRTC link only exists after the players have
   // swapped codes, so connecting is a separate step from starting the game.
-  const linkKind: 'kanaal' | 'p2p' = config.p2p ? 'p2p' : 'kanaal';
+  const linkKind: 'kanaal' | 'p2p' | 'dedicated' = config.ws ? 'dedicated' : config.p2p ? 'p2p' : 'kanaal';
   /** Set while a P2P handshake is in progress; null once connected or aborted. */
   let pendingHandshake: (() => void) | null = null;
   // Declared before use: a P2P guest is created after the world exists, and the
@@ -301,6 +305,13 @@ async function start(): Promise<void> {
       hudStatus.textContent = `Samen spelen — host van kamer ${config.room}`;
       (window as any).__womClose = () => listener.close();
     }
+  } else if (config.mode === 'join' && linkKind === 'dedicated' && config.ws) {
+    // #77: een dedicated server is een host zonder tab. De gast krijgt een
+    // gewone Transport (WebSocket) en dezelfde GuestSession als bij P2P.
+    const transport = await connectWebSocket(config.ws, SLOT_GUEST);
+    adoptGuest(transport, () => transport.close());
+    localSlot = SLOT_GUEST;
+    hudStatus.textContent = 'Samen spelen — dedicated server';
   } else if (config.mode === 'join' && linkKind === 'p2p') {
     localSlot = SLOT_GUEST;
     hudStatus.textContent = `Samen spelen — P2P-gast in kamer ${config.room}`;
@@ -1708,6 +1719,8 @@ start().catch((error: unknown) => {
   console.error('wom: start mislukt', error);
   hudStatus.textContent = 'Starten mislukte. Zie de console.';
 });
+
+
 
 
 

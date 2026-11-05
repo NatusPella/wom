@@ -642,6 +642,29 @@ smal scherm.
 
 Die vijf vragen een toestel; ze staan bewust niet als "klaar".
 
+### Dedicated server (#77)
+
+Een dedicated server is een deployment, geen andere kern: `net/dedicated-server.ts`
+start een HTTP- en WebSocket-server, laat dezelfde `Sim` en `HostSession` draaien
+en geeft elke WebSocket als `Transport` aan de host. De browser joint met
+`?mode=join&ws=ws://127.0.0.1:8124/ws`; de gast gebruikt dezelfde `GuestSession`
+als bij P2P, dus slots, snapshots, late join en kick gelden ongewijzigd.
+
+De wereld gaat periodiek naar schijf (`--save=`, atomaar via een tmp-bestand) en
+wordt bij de start geladen: een herstart zet dezelfde wereld neer. Geen accounts
+en geen matchmaking; één wereld per proces. Starten:
+
+```
+node scripts/dedicated.ts --port=8124 --save=saves/dedicated-world.bin
+```
+
+De WebSocket-framing is zelf geschreven (geen dependency): `net/ws-frames.ts`
+voor de frames, `net/ws-server.ts` voor de Node-kant en `net/ws-client.ts` voor
+de browser én de tests. Bewijs: `net/dedicated_test.ts` joint via diezelfde
+client, laat de gast bewegen en herstart de server uit hetzelfde bestand; de
+browsercontrole start een echt dedicated proces en laat een pagina meespelen
+(join, lichaam, beweging).
+
 ### Terrein-look (#37)
 
 Het terrein had al een palet per hoogte (gras, strand, zeebodem, aarde op
@@ -800,10 +823,10 @@ Drie fouten die hier duur waren, staan in de commits en in PR #21 (gemerged als 
 
 Een sessie is klaar met v1 als:
 
-- `npm run check`, `npm run test` (54 testbestanden) en `npm run build:web` groen
+- `npm run check`, `npm run test` (55 testbestanden) en `npm run build:web` groen
   zijn.
 - `node scripts/browser-check.mjs` **drie keer achter elkaar** groen eindigt
-  (254 controles).
+  (258 controles).
 - Elke wijziging aan `Sim` of `contracts/sim.ts` een determinisme-test heeft;
   elke wijziging aan de staat `STATE_VERSION` én `PROTO_VERSION` omhoog doet
   (ADR 0009) met een migratie en een lezer voor de oude vorm.
@@ -828,9 +851,9 @@ slijtage, een inventory-UI en een echte dedicated server.
 
 ## Checks voor je begint
 
-`npm run check` + `npm run test` moeten groen zijn (54 testbestanden), en
+`npm run check` + `npm run test` moeten groen zijn (55 testbestanden), en
 `node scripts/browser-check.mjs` hoort te eindigen met "ALLE BROWSERCONTROLES OK"
-(254 controles; het script print het aantal zelf, dus de docs kunnen niet
+(258 controles; het script print het aantal zelf, dus de docs kunnen niet
 stilletjes achterlopen). Het script zoekt `chromium` op de `PATH`; staat die er
 niet, zet dan `CHROME` naar je browser, bijvoorbeeld
 `CHROME="C:\Program Files\Google\Chrome\Application\chrome.exe"` op Windows.
@@ -841,6 +864,7 @@ lijkt maar het niet is. Hetzelfde geldt voor een machine die krap bij geheugen
 zit: dan start Chromium wel, maar vallen de audio- en springcontroles om. Kijk
 eerst naar `free -m` en `ps aux | grep chrom` voor je code gaat zoeken. De controle gebruikt bewust `127.0.0.1` en niet
 `localhost` (zie `scripts/browser-check.mjs`).
+
 
 
 
