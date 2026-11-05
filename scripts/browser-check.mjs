@@ -784,13 +784,22 @@ async function main() {
     check(await solo.poll('window.__womStats().airborneAnimals > 0', 15000),
       'de vogel vliegt boven de grond');
 
-    // #37: het terrein-look is begrensd en echt geverfd. De driehoeken komen uit
-    // de mesh die de pagina tekent, het kleurbereik uit de vertexkleuren die de
-    // (worker-)mesher heeft gepaint.
+    // #37: het terrein-look is begrensd en echt geverfd. #75: het terrein is nu
+    // opgedeeld in chunks met LOD, dus de check telt de chunks op en eist dat er
+    // zowel fijne als grove chunks in beeld zijn.
     const terrain = await solo.eval('window.__womStats().terrain');
     const { TERRAIN_CELLS } = await import('../game/terrain-data.ts');
-    check(terrain !== null && terrain.triangles === TERRAIN_CELLS * TERRAIN_CELLS * 2,
-      `het terrein heeft twee driehoeken per cel (${terrain ? terrain.triangles : 'geen'})`);
+    const fullDetail = TERRAIN_CELLS * TERRAIN_CELLS * 2;
+    check(terrain !== null && terrain.chunks === 16,
+      `het terrein bestaat uit zestien chunks (${terrain ? terrain.chunks : 'geen'})`);
+    // LOD moet echt schelen: nooit meer dan vol detail, en minstens de som van
+    // alle chunks op het grove niveau.
+    const coarseOnly = 16 * 24 * 24 * 2;
+    check(terrain !== null && terrain.triangles <= fullDetail && terrain.triangles >= coarseOnly,
+      `en LOD bespaart driehoeken (` + (terrain ? terrain.triangles : 'geen') + ` van ` + fullDetail + `)`);
+    check(terrain !== null && Array.isArray(terrain.lods)
+      && terrain.lods.includes(0) && terrain.lods.includes(1),
+    `met zichtbare LOD-niveaus (${terrain ? JSON.stringify(terrain.lods) : 'geen'})`);
     check(terrain !== null && terrain.colours !== null
       && terrain.colours.max - terrain.colours.min > 0.2,
       `en de vertexkleuren variëren echt (${terrain && terrain.colours ? `${terrain.colours.min}..${terrain.colours.max}` : 'geen'})`);
@@ -2181,6 +2190,7 @@ main().catch((error) => {
   console.error('BROWSERCONTROLE MISLUKT:', error.message);
   process.exit(1);
 });
+
 
 
 

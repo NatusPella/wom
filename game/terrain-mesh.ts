@@ -16,7 +16,13 @@
 //
 // Pure: no DOM, no worker construction at import time.
 
-import { CELL_SIZE, TERRAIN_CELLS, TERRAIN_SAMPLES, buildTerrainGeometry } from './terrain-data.ts';
+import {
+  CELL_SIZE,
+  TERRAIN_CELLS,
+  TERRAIN_SAMPLES,
+  buildTerrainChunkGeometry,
+  buildTerrainGeometry,
+} from './terrain-data.ts';
 import type { GeometryData } from '../contracts/world-provider.ts';
 import {
   inlineOffloader,
@@ -31,6 +37,8 @@ export interface TerrainRequest {
   /** Row-major heights, index = iz * TERRAIN_SAMPLES + ix. */
   heights: Float32Array;
   seed: number;
+  /** Alleen deze chunk meshen (#75); zonder veld wordt de hele wereld gemesht. */
+  chunk?: { x: number; z: number; step: number };
 }
 
 /** What comes back. Arrays are transferred, not copied. */
@@ -68,7 +76,9 @@ export function meshFromHeights(request: TerrainRequest): TerrainResponse {
       return heights[z * TERRAIN_SAMPLES + x];
     },
   };
-  const g = buildTerrainGeometry(map as never);
+  const g = request.chunk
+    ? buildTerrainChunkGeometry(map as never, request.chunk.x, request.chunk.z, request.chunk.step)
+    : buildTerrainGeometry(map as never);
   return {
     heights,
     positions: g.positions,
@@ -149,3 +159,4 @@ export function inlineMesher(): TerrainMesher {
 export function workerMesher(createWorker: () => Worker): TerrainMesher {
   return wrap(workerOffloader<TerrainRequest, TerrainResponse>({ createWorker, toGeometry }));
 }
+

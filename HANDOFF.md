@@ -586,9 +586,19 @@ De draad veranderde mee: een blokcel en een terrein-delta-knooppunt zijn nu u16
 in plaats van u8 (192 past niet in een byte). `STATE_VERSION`, `SAVE_VERSION` en
 `PROTO_VERSION` gingen van 11 naar 12, met een migratie voor de oude save.
 
-**Nog niet gedaan:** streaming en LOD. De wereld wordt nog als één mesh getekend;
-chunks en zichtbare LOD zijn de volgende stap, met een meting van renderables en
-frame-tijd voor en na.
+**Streaming en LOD.** Het terrein is nu opgedeeld in 4×4 chunks van 48 cellen.
+Elke chunk is een eigen renderable met een eigen LOD-niveau: binnen 72 m vol
+detail, daar buiten elke tweede rij/kolom (step 2), met hysteresis tussen 56 en
+72 m zodat een speler op de grens niet elke frame wisselt. De renderer culled
+elke chunk apart in plaats van de hele wereld in één mesh.
+
+Gemeten in de browsercontrole (headless Chromium op SwiftShader): met de speler
+in de buurt van een hoek zijn 3 van de 16 chunks fijn en 13 grof, samen 28.800
+driehoeken in plaats van 73.728 voor de volle wereld (61% minder), met 40
+renderables in plaats van 41 (16 chunk-meshes + water + objecten). Frametijd op
+die renderer: 56,0 ms in de regen met 3.600 deeltjes en 69,8 ms met honderd
+blokken — een meting op software, geen belofte voor een GPU. Een echte A/B op
+hardware staat nog open (zie #78).
 
 ### Hardware en de laatste notities (#78)
 
@@ -793,7 +803,7 @@ Een sessie is klaar met v1 als:
 - `npm run check`, `npm run test` (54 testbestanden) en `npm run build:web` groen
   zijn.
 - `node scripts/browser-check.mjs` **drie keer achter elkaar** groen eindigt
-  (252 controles).
+  (254 controles).
 - Elke wijziging aan `Sim` of `contracts/sim.ts` een determinisme-test heeft;
   elke wijziging aan de staat `STATE_VERSION` én `PROTO_VERSION` omhoog doet
   (ADR 0009) met een migratie en een lezer voor de oude vorm.
@@ -820,7 +830,7 @@ slijtage, een inventory-UI en een echte dedicated server.
 
 `npm run check` + `npm run test` moeten groen zijn (54 testbestanden), en
 `node scripts/browser-check.mjs` hoort te eindigen met "ALLE BROWSERCONTROLES OK"
-(252 controles; het script print het aantal zelf, dus de docs kunnen niet
+(254 controles; het script print het aantal zelf, dus de docs kunnen niet
 stilletjes achterlopen). Het script zoekt `chromium` op de `PATH`; staat die er
 niet, zet dan `CHROME` naar je browser, bijvoorbeeld
 `CHROME="C:\Program Files\Google\Chrome\Application\chrome.exe"` op Windows.
@@ -831,6 +841,7 @@ lijkt maar het niet is. Hetzelfde geldt voor een machine die krap bij geheugen
 zit: dan start Chromium wel, maar vallen de audio- en springcontroles om. Kijk
 eerst naar `free -m` en `ps aux | grep chrom` voor je code gaat zoeken. De controle gebruikt bewust `127.0.0.1` en niet
 `localhost` (zie `scripts/browser-check.mjs`).
+
 
 
 

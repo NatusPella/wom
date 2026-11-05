@@ -453,13 +453,21 @@ async function start(): Promise<void> {
       // dat de mesh echt draagt, zodat een controle het palet op de pagina kan
       // bewijzen zonder screenshot.
       terrain: (() => {
-        const mesh = world.renderables().find((r) => r.materialKey === 'terrain');
-        const geometry = mesh?.geometry;
-        if (!geometry) return null;
+        // #75: het terrein bestaat uit chunks, elk met een eigen LOD. De check
+        // telt ze op, zodat culling en LOD zichtbaar zijn in dezelfde cijfers.
+        const meshes = world.renderables().filter((r) => r.materialKey === 'terrain');
+        if (meshes.length === 0) return null;
+        let triangles = 0;
+        let vertices = 0;
         let min = 1;
         let max = 0;
-        const colours = geometry.colors;
-        if (colours) {
+        const lods = new Set<number>();
+        for (const mesh of meshes) {
+          triangles += mesh.geometry.indices.length / 3;
+          vertices += mesh.geometry.positions.length / 3;
+          lods.add(mesh.lod);
+          const colours = mesh.geometry.colors;
+          if (!colours) continue;
           for (let i = 0; i < colours.length; i++) {
             const value = colours[i];
             if (value < min) min = value;
@@ -467,9 +475,11 @@ async function start(): Promise<void> {
           }
         }
         return {
-          triangles: geometry.indices.length / 3,
-          vertices: geometry.positions.length / 3,
-          colours: colours ? { min: Number(min.toFixed(3)), max: Number(max.toFixed(3)) } : null,
+          triangles,
+          vertices,
+          chunks: meshes.length,
+          lods: [...lods].sort((a, b) => a - b),
+          colours: max > 0 ? { min: Number(min.toFixed(3)), max: Number(max.toFixed(3)) } : null,
         };
       })(),
       slots: sim.playerList().map((p) => ({
@@ -1698,6 +1708,7 @@ start().catch((error: unknown) => {
   console.error('wom: start mislukt', error);
   hudStatus.textContent = 'Starten mislukte. Zie de console.';
 });
+
 
 
 
