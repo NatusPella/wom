@@ -23,6 +23,20 @@ export function isLookingUp(pitchCentis: number): boolean {
   return pitchCentis >= ROOF_PITCH_CM;
 }
 
+/** Hoeveel hoger de grond mag zijn om er nog op te stappen (iets meer dan 1 m). */
+export const MAX_STEP_UP_M = 1.05;
+
+/**
+ * Mag de speler van `fromGround` naar `toGround` lopen (#52)?
+ *
+ * Eén blok opstappen mag (de grond wordt 1 m hoger), een muur van twee blokken
+ * niet. De marge van 0,05 m is er voor het raster: de hoogtes zijn integers, dus
+ * zonder marge zou een stap van precies 1 m op het randje vallen.
+ */
+export function canStepUp(fromGround: number, toGround: number): boolean {
+  return toGround - fromGround <= MAX_STEP_UP_M;
+}
+
 /** Een cel op het terrein-raster. */
 export interface Cell {
   bx: number;
