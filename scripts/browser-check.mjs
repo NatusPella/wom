@@ -166,13 +166,13 @@ async function openPage() {
   return cdp;
 }
 
-async function press(cdp, key, code, keyCode) {
+async function press(cdp, key, code, keyCode, modifiers = 0) {
   await cdp.send('Input.dispatchKeyEvent', {
-    type: 'keyDown', key, code, windowsVirtualKeyCode: keyCode, nativeVirtualKeyCode: keyCode,
+    type: 'keyDown', key, code, windowsVirtualKeyCode: keyCode, nativeVirtualKeyCode: keyCode, modifiers,
   });
   await sleep(60);
   await cdp.send('Input.dispatchKeyEvent', {
-    type: 'keyUp', key, code, windowsVirtualKeyCode: keyCode, nativeVirtualKeyCode: keyCode,
+    type: 'keyUp', key, code, windowsVirtualKeyCode: keyCode, nativeVirtualKeyCode: keyCode, modifiers,
   });
 }
 
@@ -871,7 +871,7 @@ async function main() {
     await solo.send('Page.navigate', { url: BASE + '?mode=solo&touch' });
     await solo.waitFor("!!window.__womStats && window.__womStats().mode === 'solo'", 25000, 'de touchpagina');
     const touchButtons = await solo.eval("document.querySelectorAll('.touch-btn').length");
-    check(touchButtons === 9, `?touch toont negen knoppen (` + touchButtons + `)`);
+    check(touchButtons === 10, `?touch toont tien knoppen (` + touchButtons + `)`);
     // #28: the fire button must be reachable on a phone too, not only on Q.
     check((await solo.eval("!!document.querySelector('.touch-fire')")) === true,
       'de knop Vuur staat er ook');
@@ -898,7 +898,7 @@ async function main() {
       return { labels, overlap };
     })()`);
     check(touchInfo.labels.every((label) => label.length > 0)
-      && ['Bijl', 'Bouw', 'Breek'].every((label) => touchInfo.labels.includes(label)),
+      && ['Bijl', 'Bouw', 'Breek', 'Vak', 'Muur'].every((label) => touchInfo.labels.includes(label)),
     `de touchknoppen hebben Nederlandse labels (${touchInfo.labels.join(', ')})`);
     check(touchInfo.overlap === false, 'en ze overlappen elkaar niet');
     const touchTarget = await solo.eval("(() => { const r = document.querySelector('.touch-jump').getBoundingClientRect(); return Math.min(r.width, r.height); })()");
@@ -1308,6 +1308,30 @@ async function main() {
     check(stoneNow.blockCells[0].kind === 1, `en het is steen (${stoneNow.blockCells[0].kind})`);
     check(stoneNow.player.wood === 1, `steen kost twee hout (${stoneNow.player.wood})`);
     check(stoneNow.drawnBlocks === 1, 'en het steenblok wordt getekend');
+    await solo.eval("localStorage.removeItem('wom-save-v1'); true");
+
+    // ---- een muur van drie breed (#67) -----------------------------------
+    // Dezelfde wereld met drie hout. Shift ingedrukt + Z moet drie blokken op
+    // één rij zetten en precies drie hout kosten.
+    const wallRowSave = await makeHotbarSave();
+    await solo.eval(`localStorage.setItem('wom-save-v1', ${JSON.stringify(JSON.stringify(wallRowSave))})`);
+    await solo.send('Page.navigate', { url: BASE });
+    await solo.waitFor("window.__womMode === 'menu'", 15000, 'het menu met de muurwereld');
+    await solo.eval("document.getElementById('start-solo').click()");
+    await solo.waitFor('!!window.__womStats && window.__womStats().frames > 10', 30000, 'de muurwereld die laadt');
+    await solo.send('Input.dispatchKeyEvent', {
+      type: 'keyDown', key: 'Shift', code: 'ShiftLeft', windowsVirtualKeyCode: 16, nativeVirtualKeyCode: 16, modifiers: 8,
+    });
+    await press(solo, 'z', 'KeyZ', 90, 8);
+    await solo.send('Input.dispatchKeyEvent', {
+      type: 'keyUp', key: 'Shift', code: 'ShiftLeft', windowsVirtualKeyCode: 16, nativeVirtualKeyCode: 16,
+    });
+    await sleep(300);
+    const wallRow = await solo.eval('window.__womStats()');
+    check(wallRow.blocks === 3, `shift+Z zet drie blokken (${wallRow.blocks})`);
+    check(wallRow.player.wood === 0, `en kost drie hout (${wallRow.player.wood})`);
+    check(new Set(wallRow.blockCells.map((block) => block.bz)).size === 1, 'op één rij');
+    check(wallRow.drawnBlocks === 3, 'en alle drie worden getekend');
     await solo.eval("localStorage.removeItem('wom-save-v1'); true");
 
     await solo.send('Page.navigate', { url: BASE + '?mode=solo&weer=sneeuw' });
@@ -1852,4 +1876,7 @@ main().catch((error) => {
   console.error('BROWSERCONTROLE MISLUKT:', error.message);
   process.exit(1);
 });
+
+
+
 

@@ -439,9 +439,9 @@ deeltjes (3600 per frame) en het terrein (één mesh); blokken zijn losse kubuss
   C (bijl), Z (blok, met "kijk omhoog voor een dak") en X (breken).
 - De herbindlijst noemt dezelfde acties (Bijl maken, Blok plaatsen, Blok breken);
   de browsercontrole leest zowel de hint als de lijst.
-- De touch-indeling heeft negen knoppen met Nederlandse labels (Spring, Gebruik,
-  Vuur, Bijl, Bouw, Breek, Vak, Omhoog, Omlaag); de controle meet dat ze elkaar
-  niet raken en dat elk label bestaat.
+- De touch-indeling heeft tien knoppen met Nederlandse labels (Spring, Gebruik,
+  Vuur, Bijl, Bouw, Breek, Vak, Muur, Omhoog, Omlaag); de controle meet dat ze
+  elkaar niet raken en dat elk label bestaat.
 - De `#why`-regel toont hoogstens twee redenen: de kou/uitleg en de sim-regel
   (vuur, bijl, beschutting). De volledige tekst staat in `title` en `aria-label`,
   en de controle eist dat de regel binnen zijn vak blijft. De gladheid valt af
@@ -463,6 +463,18 @@ hand plaatst niets. Elke soort heeft een eigen kleur en material key
 Het invoerframe kreeg een zevende byte voor het vak; een ouder frame leest als
 vak 0. `STATE_VERSION`, `SAVE_VERSION` en `PROTO_VERSION` gingen van 7 naar 8 met
 een migratie voor de oude save.
+
+### Bouwen over meerdere cellen (#67)
+
+Shift+Z (of de Muur-knop op touch/gamepad) plaatst drie blokken breed in één
+handeling, loodrecht op de kijkrichting. Elk blok staat op zijn eigen
+aaneengesloten stapel, dus een muur volgt het terrein; het kost de prijs van het
+gekozen materiaal maal drie, en als één cel niet kan (water, bezet, te weinig
+hout) gebeurt er niets - geen halve muur.
+
+Het muur-bit reist in dezelfde zevende invoerbyte als het hotbar-vak (bit 3), dus
+de draad blijft zeven bytes en een ouder frame leest "geen muur". Kijken omhoog
+blijft één dakblok: een rij dakblokken is een eigen ontwerpvraag.
 
 ### Terrein-look (#37)
 
@@ -625,7 +637,7 @@ Een sessie is klaar met v1 als:
 - `npm run check`, `npm run test` (53 testbestanden) en `npm run build:web` groen
   zijn.
 - `node scripts/browser-check.mjs` **drie keer achter elkaar** groen eindigt
-  (228 controles).
+  (232 controles).
 - Elke wijziging aan `Sim` of `contracts/sim.ts` een determinisme-test heeft;
   elke wijziging aan de staat `STATE_VERSION` én `PROTO_VERSION` omhoog doet
   (ADR 0009) met een migratie en een lezer voor de oude vorm.
@@ -652,7 +664,7 @@ slijtage, een inventory-UI en een echte dedicated server.
 
 `npm run check` + `npm run test` moeten groen zijn (53 testbestanden), en
 `node scripts/browser-check.mjs` hoort te eindigen met "ALLE BROWSERCONTROLES OK"
-(228 controles; het script print het aantal zelf, dus de docs kunnen niet
+(232 controles; het script print het aantal zelf, dus de docs kunnen niet
 stilletjes achterlopen). Het script zoekt `chromium` op de `PATH`; staat die er
 niet, zet dan `CHROME` naar je browser, bijvoorbeeld
 `CHROME="C:\Program Files\Google\Chrome\Application\chrome.exe"` op Windows.
@@ -663,6 +675,7 @@ lijkt maar het niet is. Hetzelfde geldt voor een machine die krap bij geheugen
 zit: dan start Chromium wel, maar vallen de audio- en springcontroles om. Kijk
 eerst naar `free -m` en `ps aux | grep chrom` voor je code gaat zoeken. De controle gebruikt bewust `127.0.0.1` en niet
 `localhost` (zie `scripts/browser-check.mjs`).
+
 
 
 

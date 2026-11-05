@@ -365,6 +365,74 @@ function step(sim: TerrainSim, buttons: number, pitch = 0): void {
   check(decodeInput(oldFrame)!.slot === 0, 'een oud frame zonder vak leest als 0');
 }
 
+// ---- een muur van drie breed (#67) --------------------------------------
+{
+  const sim = newSim();
+  const player = sim.playerAt(0)!;
+  player.wood = 3;
+  sim.applyInput(0, encodeInput({ buttons: Input.PLACE, yaw: 0, pitch: 0, slot: 0, mode: true }));
+  sim.step(FIXED_DT);
+  check(sim.blockStates.length === 3, `drie blokken in één handeling (${sim.blockStates.length})`);
+  check(player.wood === 0, `en dat kost precies drie hout (${player.wood})`);
+  const bz = sim.blockStates[0]!.bz;
+  check(sim.blockStates.every((block) => block.bz === bz && block.by === 0 && block.kind === 0),
+    'op één rij op de grond');
+  const xs = sim.blockStates.map((block) => block.bx).sort((a, b) => a - b);
+  check(xs[1] === xs[0]! + 1 && xs[2] === xs[1]! + 1, `en aaneengesloten (${xs.join(',')})`);
+
+  // Te weinig hout voor drie blokken: niets, geen halve muur.
+  const poor = newSim();
+  poor.playerAt(0)!.wood = 2;
+  poor.applyInput(0, encodeInput({ buttons: Input.PLACE, yaw: 0, pitch: 0, slot: 0, mode: true }));
+  poor.step(FIXED_DT);
+  check(poor.blockStates.length === 0, 'te weinig hout: geen halve muur');
+
+  // Steen kost per blok twee, dus een rij van drie kost zes.
+  const stone = newSim();
+  const stonePlayer = stone.playerAt(0)!;
+  stonePlayer.wood = 5;
+  stone.applyInput(0, encodeInput({ buttons: Input.PLACE, yaw: 0, pitch: 0, slot: 1, mode: true }));
+  stone.step(FIXED_DT);
+  check(stone.blockStates.length === 0, 'vijf hout is niet genoeg voor drie steenblokken');
+  stonePlayer.wood = 6;
+  stone.applyInput(0, encodeInput({ buttons: Input.PLACE, yaw: 0, pitch: 0, slot: 1, mode: true }));
+  stone.step(FIXED_DT);
+  check(stone.blockStates.length === 3 && stone.blockStates.every((block) => block.kind === 1),
+    'zes hout geeft drie steenblokken');
+}
+
+// ---- Samen spelen: de gast ziet de rij van de host (#67) -----------------
+{
+  const link = createLink({ latency: 0.02, jitter: 0.01, seed: 11 });
+  const hostSim = new TerrainSim({ seed: 11, animals: 0, bushes: 0 });
+  const host = new HostSession(hostSim);
+  host.accept(link.a);
+  const guestSim = new TerrainSim({ seed: 1, animals: 0, bushes: 0 });
+  const guest = new GuestSession(link.b, () => 0.5, 'wallrow00001'.slice(0, 12), guestSim);
+  const drive = (steps: number) => {
+    for (let i = 0; i < steps; i++) {
+      host.tick(FIXED_DT);
+      guest.tick(FIXED_DT);
+      link.advance(FIXED_DT);
+    }
+  };
+  drive(60);
+  hostSim.ensurePlayer(0);
+  const spot = drySpot(hostSim);
+  const player = hostSim.playerAt(0)!;
+  player.x = spot.x;
+  player.z = spot.z;
+  player.yaw = 0;
+  player.wood = 3;
+  hostSim.applyInput(0, encodeInput({ buttons: Input.PLACE, yaw: 0, pitch: 0, slot: 0, mode: true }));
+  hostSim.step(FIXED_DT);
+  drive(10);
+  check(guestSim.blockStates.length === 3, `de gast ziet de rij (${guestSim.blockStates.length})`);
+  check(guestSim.blockStates.map((block) => `${block.bx},${block.bz}`).sort().join(' ')
+    === hostSim.blockStates.map((block) => `${block.bx},${block.bz}`).sort().join(' '),
+  'op dezelfde cellen');
+}
+
 // ---- determinisme: dezelfde seed en invoer geven dezelfde bytes ---------
 {
   const make = (): Uint8Array => {
@@ -387,4 +455,5 @@ if (failures > 0) {
   process.exit(1);
 }
 console.log('\nALLE BOUW-TESTS OK');
+
 

@@ -38,6 +38,7 @@ export const PAD_BUTTONS = {
   place: 6, // LT: building (#39)
   break: 7, // RT: removing a block (#39)
   slotcycle: 12, // d-pad up: cycle the hotbar (#70)
+  buildmode: 13, // d-pad down: toggle wall mode (#67)
 } as const;
 
 /** Which action an axis direction drives. Axis 0 = left stick X, 1 = left stick Y. */
@@ -119,7 +120,7 @@ export function releaseTouch(input: InputState): void {
 }
 
 /** The touch action buttons, as `[action, synthetic key suffix]`. */
-export const TOUCH_BUTTONS = ['jump', 'use', 'fire', 'craft', 'place', 'break', 'slot', 'raise', 'lower'] as const;
+export const TOUCH_BUTTONS = ['jump', 'use', 'fire', 'craft', 'place', 'break', 'slot', 'buildmode', 'raise', 'lower'] as const;
 
 // ---- rebinding ------------------------------------------------------------
 
@@ -140,6 +141,7 @@ export function defaultBindings(): Bindings {
     raise: ['r', 'R', 'pad:raise', 'touch:raise'],
     lower: ['f', 'F', 'pad:lower', 'touch:lower'],
     slotcycle: ['pad:slotcycle', 'touch:slot'],
+    buildmode: ['pad:buildmode', 'touch:buildmode'],
     // #28: light a fire from carried wood. Q is free (R/F already own the ground
     // tools) and sits next to E, the button it belongs to in spirit.
     fire: ['q', 'Q', 'pad:fire', 'touch:fire'],
@@ -211,4 +213,5 @@ export function saveBindings(storage: Storage, bindings: Bindings): void {
   }
   bindingStore(storage).save(keyboardOnly);
 }
+
 
