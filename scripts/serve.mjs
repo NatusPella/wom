@@ -20,7 +20,12 @@ createServer(async (req, res) => {
   try {
     const path = join(root, decodeURIComponent(rel));
     const data = await readFile(path);
-    res.writeHead(200, { 'content-type': types[extname(path)] || 'application/octet-stream' });
+    // Never cache: a browser check that reuses a profile must not get yesterday's
+    // bundle out of the HTTP cache, or it tests code that no longer exists.
+    res.writeHead(200, {
+      'content-type': types[extname(path)] || 'application/octet-stream',
+      'cache-control': 'no-store',
+    });
     res.end(data);
   } catch {
     res.writeHead(404);

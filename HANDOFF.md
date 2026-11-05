@@ -528,14 +528,18 @@ Drie fouten die hier duur waren, staan in de commits en in PR #21 (gemerged als 
   `PROTO_VERSION >= STATE_VERSION` een test, en een weigering krijgt een reden
   mee in plaats van een dichte verbinding.
 - **Een controle die af en toe rood is, is geen controle.** De browsercontrole
-  faalde soms op twee plaatsen, en allebei waren het echte races: (1) een klik op
-  "Verder" die tussen twee iteraties van de P2P-wachtlus viel en dus verloren
-  ging, en een pagina die nog niet liep toen er geklikt werd; (2) een bes die
-  tussen twee `USE`-drukken teruggroeide, waarna het spel at in plaats van hout
-  sprokkelde. De oplossing is de oorzaak, geen langere slaap: `__wom.p2pArmed`
-  zegt wanneer het paneel luistert, de check wacht op frames en op die vlag, en
-  de bijlsave staat op een wintertick waarin een struik niet kan teruggroeien.
-  Drie runs achter elkaar groen zijn het bewijs, niet één.
+  faalde soms op drie plaatsen, en alle drie waren het echte oorzaken: (1) een
+  klik op "Verder" die tussen twee iteraties van de P2P-wachtlus viel en dus
+  verloren ging, en een pagina die nog niet liep toen er geklikt werd; (2) een
+  bes die tussen twee `USE`-drukken teruggroeide, waarna het spel at in plaats
+  van hout sprokkelde; (3) een Chrome-profiel dat per run dezelfde naam had
+  (`/tmp/wom-chrome-<pid>`), zodat een run met een hergebruikt PID een oude
+  localStorage-save en een oude HTTP-cache van een vorige run erfde. De
+  oplossing is de oorzaak, geen langere slaap: `__wom.p2pArmed` zegt wanneer het
+  paneel luistert, de check wacht op frames en op die vlag, de bijlsave staat op
+  een wintertick, het profiel is per run uniek en wordt opgeruimd, en de
+  statische server stuurt `cache-control: no-store`. Drie runs achter elkaar
+  groen zijn het bewijs, niet één.
 
 ## Checks voor je begint
 
