@@ -141,6 +141,8 @@ const ANIMAL_LOOKS: Record<string, { colour: [number, number, number]; size: [nu
   geit: { colour: [0.80, 0.78, 0.70], size: [0.7, 0.8, 1.2] }, // off-white
   everzwijn: { colour: [0.33, 0.28, 0.24], size: [0.9, 0.7, 1.3] }, // dark, low
   reiger: { colour: [0.70, 0.72, 0.74], size: [0.4, 1.3, 0.5] }, // tall, thin
+  wolf: { colour: [0.38, 0.38, 0.40], size: [0.7, 0.8, 1.3] }, // grey hunter (#72)
+  vogel: { colour: [0.62, 0.58, 0.52], size: [0.4, 0.35, 0.6] }, // small flyer (#71)
 };
 const ANIMAL_DEFAULT_LOOK = { colour: [0.6, 0.5, 0.4] as [number, number, number], size: [0.9, 0.9, 1.5] as [number, number, number] };
 const BUSH_COLOR: [number, number, number] = [0.20, 0.42, 0.24];
@@ -518,6 +520,7 @@ export class GameWorld implements WorldProvider {
 
 export const WORLD_GRID = { samples: TERRAIN_SAMPLES, size: WORLD_SIZE };
 export const BERRY_COLOR = BUSH_BERRY_COLOR;
+
 
 
 

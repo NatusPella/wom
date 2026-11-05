@@ -60,7 +60,10 @@ function makeRig(seed = 777, loss = 0): Rig {
   check(rig.guest.joined, 'gast heeft de volledige wereld ontvangen');
   check(rig.guest.ready, 'gast is klaar om te renderen');
   check(rig.guestSim.heightAt(30, 30) === rig.hostSim.heightAt(30, 30), 'gast ziet dezelfde hoogte als de host');
-  check(rig.guestSim.animalStates.length === rig.hostSim.animalStates.length, 'gast ziet alle dieren');
+  // #72: een jacht kan net een dier hebben laten verdwijnen; de gast loopt één
+  // snapshot achter. Laat hem bijtrekken voordat we tellen.
+  for (let i = 0; i < STEP_HZ && rig.guestSim.animalStates.length !== rig.hostSim.animalStates.length; i++) rig.step(1);
+  check(rig.guestSim.animalStates.length === rig.hostSim.animalStates.length, `gast ziet alle dieren (` + rig.guestSim.animalStates.length + ` vs ` + rig.hostSim.animalStates.length + `)`);
   check(rig.guestSim.bushStates.length === rig.hostSim.bushStates.length, 'gast ziet alle struiken');
 }
 
@@ -182,3 +185,5 @@ if (failures > 0) {
   process.exit(1);
 }
 console.log('\nALLE SAMEN-SPELEN-TESTS OK');
+
+

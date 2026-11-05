@@ -488,6 +488,7 @@ export class TerrainSim implements Sim {
       tool: Tool.NONE,
       hotbar: 0,
       toolWear: 0,
+      meat: 0,
     });
   }
 
@@ -645,7 +646,11 @@ export class TerrainSim implements Sim {
         // Drinking works in the shallows; otherwise USE eats the nearest bush.
         const atWater = !this.map.isUnderWater(x, z) && this.map.heightAt(x, z) <= WATER_LEVEL + 0.3;
         if (atWater) player.thirst = Math.max(0, player.thirst - DRINK_STEP);
-        else this.eatNearby(player, x, z);
+        // Vlees van de jacht (#72) gaat voor op bessen: het is het meeste waard.
+        else if (player.meat > 0) {
+          player.meat -= 1;
+          player.hunger = Math.max(0, player.hunger - 300);
+        } else this.eatNearby(player, x, z);
       }
     }
 
@@ -1081,6 +1086,8 @@ export class TerrainSim implements Sim {
     // geen advies, dus die komt voor de hints over wat je met hout kunt doen.
     const shelter = shelterExplanation(this.shelterAt(slot));
     if (shelter !== null) return shelter;
+    // Vlees (#72): de speler draagt het en eet het met USE.
+    if (player.meat > 0) return 'vlees: E eet het op';
     // Gereedschap (#38): alleen als de bijl nog gemaakt kan worden.
     const tool = toolExplanation(player.tool, player.wood, player.toolWear);
     if (tool !== null) return tool;
@@ -1117,6 +1124,9 @@ export class TerrainSim implements Sim {
 
   private stepAnimals(): void {
     const stepMs = Math.round(1000 / STEP_HZ);
+    // Een prooi die deze stap sterft, wordt na de lus uit de lijst gehaald: tijdens
+    // de lus verwijderen zou de iteratie overslaan (#72).
+    const killed: AnimalState[] = [];
     for (const animal of this.animals) {
       const species = speciesOf(animal);
       const needs: Needs = {
@@ -1127,8 +1137,12 @@ export class TerrainSim implements Sim {
       const x = animal.x / 100;
       const z = animal.z / 100;
       const threat = this.nearestPlayer(x, z);
-      const threatDistance = threat ? Math.hypot(threat.x - x, threat.z - z) : Infinity;
+      const playerDistance = threat ? Math.hypot(threat.x - x, threat.z - z) : Infinity;
+      // #72: een prooi ziet een roofdier als gevaar, en een roofdier ziet een prooi.
+      const predatorDistance = species.predator ? Infinity : this.nearestPredatorDistance(animal);
+      const threatDistance = Math.min(playerDistance, predatorDistance);
       const perception = this.perceive(x, z, threatDistance, species);
+      if (species.predator) perception.preyDistance = this.nearestPreyDistance(animal, species);
 
       animal.actionMs += stepMs;
       animal.decideMs -= stepMs;
@@ -1224,6 +1238,27 @@ export class TerrainSim implements Sim {
           speed = 0;
           break;
         }
+        case AnimalAction.HUNT: {
+          // Jagen (#72): het roofdier jaagt op de dichtstbijzijnde prooi en
+          // vangt hem binnen 1,2 m. Het vlees gaat naar een speler in de buurt.
+          const prey = this.nearestPrey(animal, species);
+          if (!prey) {
+            animal.action = AnimalAction.WANDER;
+            break;
+          }
+          const preyX = prey.x / 100;
+          const preyZ = prey.z / 100;
+          const d = Math.hypot(preyX - x, preyZ - z);
+          if (d < 1.2) {
+            if (!killed.some((dead) => dead.id === prey.id)) killed.push(prey);
+            speed = 0;
+          } else {
+            dirX = (preyX - x) / d;
+            dirZ = (preyZ - z) / d;
+            speed = species.huntSpeed ?? species.fleeSpeed;
+          }
+          break;
+        }
         case AnimalAction.FLY:
         default: {
           speed = animal.action === AnimalAction.FLY
@@ -1273,6 +1308,25 @@ export class TerrainSim implements Sim {
       animal.thirst = Math.min(NEED_MAX, animal.thirst + species.thirstRate * NEED_MAX * rates.thirst);
       animal.hunger = Math.min(NEED_MAX, animal.hunger + species.hungerRate * NEED_MAX * rates.hunger);
     }
+    for (const dead of killed) this.awardMeat(dead);
+  }
+
+  /** Na de dierenlus: de prooi verdwijnt en de speler in de buurt krijgt vlees (#72). */
+  private awardMeat(dead: AnimalState): void {
+    const index = this.animals.indexOf(dead);
+    if (index >= 0) this.animals.splice(index, 1);
+    let best: PlayerState | null = null;
+    let bestDistance = Infinity;
+    for (const player of this.players.values()) {
+      if (!player.alive) continue;
+      const d = Math.hypot(player.x / 100 - dead.x / 100, player.z / 100 - dead.z / 100);
+      if (d < bestDistance) {
+        bestDistance = d;
+        best = player;
+      }
+    }
+    // Binnen 25 m: je ziet de jacht, dus je raapt het vlees op (#72).
+    if (best && bestDistance <= 25) best.meat = Math.min(0xff, best.meat + 1);
   }
 
   private perceive(x: number, z: number, threatDistance: number, species: Species): Perception {
@@ -1333,6 +1387,49 @@ export class TerrainSim implements Sim {
       if (d < bestDistance) {
         bestDistance = d;
         best = { x: player.x / 100, z: player.z / 100 };
+      }
+    }
+    return best;
+  }
+
+  /** Afstand tot het dichtstbijzijnde roofdier, voor de vlucht van een prooi (#72). */
+  private nearestPredatorDistance(animal: AnimalState): number {
+    let best = Infinity;
+    for (const other of this.animals) {
+      if (other.id === animal.id) continue;
+      const species = speciesOf(other);
+      if (!species.predator) continue;
+      const d = Math.hypot(other.x / 100 - animal.x / 100, other.z / 100 - animal.z / 100);
+      if (d < best) best = d;
+    }
+    return best;
+  }
+
+  /** Afstand tot de dichtstbijzijnde prooi binnen het jachtbereik (#72). */
+  private nearestPreyDistance(animal: AnimalState, species: Species): number {
+    const range = species.huntRange ?? 12;
+    let best = Infinity;
+    for (const other of this.animals) {
+      if (other.id === animal.id) continue;
+      if (speciesOf(other).predator) continue;
+      const d = Math.hypot(other.x / 100 - animal.x / 100, other.z / 100 - animal.z / 100);
+      if (d < best && d <= range) best = d;
+    }
+    return best;
+  }
+
+  /** De dichtstbijzijnde prooi zelf, voor de jacht (#72). */
+  private nearestPrey(animal: AnimalState, species: Species): AnimalState | null {
+    const range = species.huntRange ?? 12;
+    let best: AnimalState | null = null;
+    let bestDistance = Infinity;
+    for (const other of this.animals) {
+      if (other.id === animal.id) continue;
+      if (speciesOf(other).predator) continue;
+      const d = Math.hypot(other.x / 100 - animal.x / 100, other.z / 100 - animal.z / 100);
+      if (d < bestDistance && d <= range) {
+        bestDistance = d;
+        best = other;
       }
     }
     return best;
@@ -1466,6 +1563,11 @@ function clamp(value: number, min: number, max: number): number {
 function clampCm(value: number, worldSize: number): number {
   return Math.round(clamp(value, 0, worldSize * 100));
 }
+
+
+
+
+
 
 
 

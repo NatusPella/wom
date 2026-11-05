@@ -38,7 +38,10 @@ await run(STEP_HZ * 3);
 check(guest.assignedSlot === 1, `gast krijgt een slot (${guest.assignedSlot})`);
 check(guest.joined, 'gast heeft de wereld via BroadcastChannel ontvangen');
 check(guestSim.heightAt(37, 41) === hostSim.heightAt(37, 41), 'gast ziet hetzelfde terrein als de host');
-check(guestSim.animalStates.length === 6, 'gast ziet alle dieren');
+// #72: een jacht kan een dier laten verdwijnen; de gast loopt één snapshot achter.
+// Laat hem bijtrekken en vergelijk met de host in plaats van een vast aantal.
+for (let i = 0; i < STEP_HZ && guestSim.animalStates.length !== hostSim.animalStates.length; i++) await run(1);
+check(guestSim.animalStates.length === hostSim.animalStates.length, `gast ziet alle dieren (` + guestSim.animalStates.length + ` vs ` + hostSim.animalStates.length + `)`);
 
 // Input over the channel moves the guest's player on the host.
 const begin = hostSim.playerAt(1);
@@ -72,3 +75,4 @@ if (failures > 0) {
 }
 console.log('\nALLE E2E-KANAAL-TESTS OK');
 process.exit(0);
+

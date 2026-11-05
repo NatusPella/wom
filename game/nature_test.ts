@@ -156,9 +156,24 @@ function sees(water: number, food: number, threat: number) {
     'een hert kent het vliegen niet');
 }
 
+// ---- jagen (#72) ----------------------------------------------------------
+{
+  const wolf = SPECIES.wolf;
+  check(wolf.predator === true && (wolf.huntRange ?? 0) > 0, 'de wolf is een roofdier');
+  check((wolf.huntSpeed ?? 0) > SPECIES.konijn.fleeSpeed, 'en sneller dan een vluchtend konijn');
+  const sight = { waterDistance: 20, foodDistance: 20, threatDistance: Infinity, preyDistance: 6 };
+  const hunt = decideAction(needs(0.2, 0.2, 0.8), sight, wolf);
+  check(hunt.action === AnimalAction.HUNT, `de wolf jaagt met een prooi in zicht (actie ${hunt.action})`);
+  const noPrey = decideAction(needs(0.2, 0.2, 0.8), { ...sight, preyDistance: Infinity }, wolf);
+  check(noPrey.action !== AnimalAction.HUNT, 'zonder prooi jaagt hij niet');
+  check(decideAction(needs(0.2, 0.2, 0.8), sight, SPECIES.hert).scores.hunt === 0,
+    'en een hert jaagt niet');
+}
+
 if (failures > 0) {
   console.error(`\n${failures} test(s) gefaald`);
   process.exit(1);
 }
 console.log('\nALLE NATUUR-TESTS OK');
+
 

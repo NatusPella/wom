@@ -21,6 +21,8 @@ export const AnimalAction = {
   WAK: 6,
   /** Flying above the ground (#71). */
   FLY: 7,
+  /** Hunting another animal (#72). */
+  HUNT: 8,
 } as const;
 export type AnimalAction = (typeof AnimalAction)[keyof typeof AnimalAction];
 
@@ -38,8 +40,10 @@ export interface Perception {
   waterDistance: number;
   /** Distance to the nearest berry bush with food, or Infinity. */
   foodDistance: number;
-  /** Distance to the nearest threat (a player), or Infinity. */
+  /** Distance to the nearest threat (a player or a predator), or Infinity. */
   threatDistance: number;
+  /** Distance to the nearest prey (for a predator), or Infinity. */
+  preyDistance?: number;
 }
 
 /** Species parameters: how fast needs build up and how the curves bend. */
@@ -76,6 +80,12 @@ export interface Species {
    * zakt naar de grond voor drinken, grazen en rusten.
    */
   canFly?: boolean;
+  /** Jaagt op andere dieren (#72). */
+  predator?: boolean;
+  /** Afstand waarop een roofdier een prooi ziet, in meters. */
+  huntRange?: number;
+  /** Snelheid van de jacht in m/s. */
+  huntSpeed?: number;
   /** Vliegsnelheid in m/s; alleen voor soorten met canFly. */
   flySpeed?: number;
   /** Kruishoogte boven de grond in meters; alleen voor soorten met canFly. */
@@ -102,6 +112,11 @@ export const SPECIES: Record<string, Species> = {
     name: 'everzwijn', thirstRate: 0.012, hungerRate: 0.013, restRate: 0.11,
     walkCost: 0.008, walkSpeed: 1.5, fleeSpeed: 4.1, alertRange: 8,
     decisionInterval: 0.8, root: true,
+  },
+  wolf: {
+    name: 'wolf', thirstRate: 0.012, hungerRate: 0.015, restRate: 0.11,
+    walkCost: 0.008, walkSpeed: 1.8, fleeSpeed: 5.0, alertRange: 15,
+    decisionInterval: 0.6, predator: true, huntRange: 16, huntSpeed: 9.0,
   },
   vogel: {
     name: 'vogel', thirstRate: 0.010, hungerRate: 0.012, restRate: 0.13,
@@ -172,6 +187,11 @@ export function decideAction(needs: Needs, perception: Perception, species: Spec
     wak: species.wade
       ? proximityUtility(perception.waterDistance, 2, 8) * 0.45 * (1 - danger)
       : 0,
+    // Jagen (#72): een roofdier met een prooi in zicht kiest de jacht, en wint
+    // van honger en dorst zolang er iets te vangen is.
+    hunt: species.predator && Number.isFinite(perception.preyDistance ?? Infinity)
+      ? 1.2 + (1 - proximityUtility(perception.preyDistance ?? Infinity, 2, species.huntRange ?? 12)) * 0.4
+      : 0,
     // Vliegen (#71): de standaardactie van een vogel. Honger en dorst winnen
     // (hij moet landen om te eten), vermoeidheid laat hem landen om te rusten.
     fly: species.canFly ? 0.24 + danger * 1.4 + (1 - energy) * 0.45 : 0,
@@ -187,11 +207,12 @@ export function decideAction(needs: Needs, perception: Perception, species: Spec
     AnimalAction.GRAZE,
     AnimalAction.WROET,
     AnimalAction.WAK,
+    AnimalAction.HUNT,
     AnimalAction.FLY,
     AnimalAction.REST,
     AnimalAction.WANDER,
   ];
-  const names = ['flee', 'drink', 'graze', 'wroet', 'wak', 'fly', 'rest', 'wander'];
+  const names = ['flee', 'drink', 'graze', 'wroet', 'wak', 'hunt', 'fly', 'rest', 'wander'];
 
   let best = 0;
   let bestScore = -1;
@@ -211,5 +232,8 @@ function clamp01(value: number): number {
   if (value > 1) return 1;
   return value;
 }
+
+
+
 
 
