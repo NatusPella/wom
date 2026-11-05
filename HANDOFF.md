@@ -574,6 +574,22 @@ de paletkleur, dus een steenblok blijft steen en een hert blijft bruin.
 `__womStats().textures` telt hoeveel textures de renderer heeft gemaakt (9 in de
 standaardwereld).
 
+### Een grotere wereld (#75)
+
+De wereld is van 96 naar 192 cellen gegaan: vier keer zoveel oppervlak. De
+hoogtekaart en de mesh groeien mee. Een oude save wordt gemigreerd: zijn
+heightmap komt in de linkerbovenhoek van de nieuwe wereld te staan en de rest
+wordt uit de seed gegenereerd, dus oude gebouwen en planten blijven op hun plek
+en er komt nieuwe grond bij.
+
+De draad veranderde mee: een blokcel en een terrein-delta-knooppunt zijn nu u16
+in plaats van u8 (192 past niet in een byte). `STATE_VERSION`, `SAVE_VERSION` en
+`PROTO_VERSION` gingen van 11 naar 12, met een migratie voor de oude save.
+
+**Nog niet gedaan:** streaming en LOD. De wereld wordt nog als één mesh getekend;
+chunks en zichtbare LOD zijn de volgende stap, met een meting van renderables en
+frame-tijd voor en na.
+
 ### Terrein-look (#37)
 
 Het terrein had al een palet per hoogte (gras, strand, zeebodem, aarde op

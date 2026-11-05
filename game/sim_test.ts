@@ -235,7 +235,8 @@ function drive(sim: TerrainSim, steps: number): void {
     if (`${a.x},${a.z}` !== start[i]) moved++;
   });
   check(moved > 0, `dieren bewegen zich (${moved} van ${start.length})`);
-  const inWorld = sim.animalStates.every((a) => a.x >= 0 && a.x <= 9600 && a.z >= 0 && a.z <= 9600);
+  const limit = 19200; // WORLD_SIZE 192 m in cm
+  const inWorld = sim.animalStates.every((a) => a.x >= 0 && a.x <= limit && a.z >= 0 && a.z <= limit);
   check(inWorld, 'dieren blijven binnen de wereld');
 }
 
@@ -504,6 +505,7 @@ if (failures > 0) {
 }
 
 console.log('\nALLE SIM-TESTS OK');
+
 
 
 

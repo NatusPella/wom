@@ -10,7 +10,7 @@
 import type { GeometryData, RaycastHit, V3 } from '../contracts/world-provider.ts';
 
 /** World extent along x and z: the terrain spans 0 .. WORLD_SIZE. */
-export const WORLD_SIZE = 96;
+export const WORLD_SIZE = 192;
 /** Distance between two heightmap samples. */
 export const CELL_SIZE = 1;
 /** Number of cells (quads) per axis. */
@@ -440,3 +440,4 @@ export function buildWaterGeometry(): GeometryData {
   const indices = new Uint32Array([0, 1, 2, 2, 1, 3]);
   return { positions, normals, uvs, indices };
 }
+

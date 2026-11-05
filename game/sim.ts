@@ -669,7 +669,7 @@ export class TerrainSim implements Sim {
         else if (player.meat > 0) {
           player.meat -= 1;
           player.hunger = Math.max(0, player.hunger - 300);
-        } else if (!this.tryPlantSapling(player)) this.eatNearby(player, x, z);
+        } else if (!this.eatNearby(player, x, z)) this.tryPlantSapling(player);
       }
     }
 
@@ -743,7 +743,7 @@ export class TerrainSim implements Sim {
     this.deaths.delete(player.slot);
   }
 
-  private eatNearby(player: PlayerState, x: number, z: number): void {
+  private eatNearby(player: PlayerState, x: number, z: number): boolean {
     const weather = this.weather;
     let best: BushState | null = null;
     let bestDistance = Infinity;
@@ -761,15 +761,15 @@ export class TerrainSim implements Sim {
       // A bush that has been picked bare still has branches. Without this the
       // only way to get wood would be to wait for berries, which turns "make a
       // fire before you freeze" into a waiting game (#28).
-      this.pickUpWood(player, x, z);
-      return;
+      return this.pickUpWood(player, x, z);
     }
     player.hunger = Math.max(0, player.hunger - EAT_STEP);
     if (this.tickCount % STEP_HZ === 0) best.berries = Math.max(0, best.berries - 1);
+    return true;
   }
 
-  private pickUpWood(player: PlayerState, x: number, z: number): void {
-    if (player.wood >= WOOD_MAX) return;
+  private pickUpWood(player: PlayerState, x: number, z: number): boolean {
+    if (player.wood >= WOOD_MAX) return false;
     let near = false;
     for (const plant of this.bushes) {
       // Branches come from bushes, not from mushrooms (#36).
@@ -779,7 +779,7 @@ export class TerrainSim implements Sim {
         break;
       }
     }
-    if (!near) return;
+    if (!near) return false;
     // An axe turns branches into a bundle: three wood instead of one (#38).
     player.wood = Math.min(WOOD_MAX, player.wood + woodPerPickup(player.tool));
     // #69: elke oogst slijt het gereedschap; op is op.
@@ -787,6 +787,7 @@ export class TerrainSim implements Sim {
       player.toolWear = wearDown(player.tool, player.toolWear);
       if (isBroken(player.tool, player.toolWear)) player.tool = Tool.NONE;
     }
+    return true;
   }
 
   // ---- nat en vuur (#27, #28) ----------------------------------------------
@@ -1715,6 +1716,7 @@ function clamp(value: number, min: number, max: number): number {
 function clampCm(value: number, worldSize: number): number {
   return Math.round(clamp(value, 0, worldSize * 100));
 }
+
 
 
 

@@ -6,7 +6,7 @@
 
 import { SaveStore, type Migration } from '../engine/save.ts';
 import { FIXED_DT, Input, TerrainSim, encodeInput } from '../game/sim.ts';
-import { SAVE_VERSION, SAVE_MIGRATIONS, base64ToBytes, bytesToBase64, loadInto, savedTick } from './save-game.ts';
+import { SAVE_VERSION, SAVE_MIGRATIONS, base64ToBytes, bytesToBase64, growWorldHeights, loadInto, savedTick } from './save-game.ts';
 import { decodeState, stateTick } from '../game/state.ts';
 
 let failures = 0;
@@ -209,4 +209,23 @@ if (failures > 0) {
   console.error(`\n${failures} test(s) gefaald`);
   process.exit(1);
 }
+// ---- de wereld groeide (#75): een oude heightmap past in de nieuwe -------------
+{
+  const oldSize = 97; // de oude wereld was 96 cellen breed
+  const old = new Uint8Array(oldSize * oldSize);
+  for (let i = 0; i < old.length; i++) old[i] = i % 7;
+  const grown = growWorldHeights(old, 1337);
+  const newSize = 193; // de nieuwe wereld is 192 cellen breed
+  check(grown.length === newSize * newSize, `de nieuwe heightmap is 193² (${grown.length})`);
+  check(grown[0] === old[0], 'de linkerbovenhoek houdt de oude waarde');
+  const corner = (97 - 1) * newSize + (97 - 1);
+  check(grown[corner] === old[(97 - 1) * 97 + (97 - 1)], 'en de oude hoek rechtsonder ook');
+  check(grown[newSize * newSize - 1] >= 0, 'de nieuwe grond is gegenereerd');
+  check(SAVE_VERSION === 12, `de saveversie is opgehoogd (${SAVE_VERSION})`);
+  check(typeof SAVE_MIGRATIONS[11] === 'function', 'en er is een migratie van v11 naar v12');
+  const again = growWorldHeights(old, 1337);
+  check(grown.every((value, index) => value === again[index]), 'de groei is deterministisch');
+}
+
 console.log('\nALLE SAVE-TESTS OK');
+
