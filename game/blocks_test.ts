@@ -4,12 +4,13 @@
 // cel-rekenkunde en de kosten (puur), de sim-tak (plaatsen, stapelen, breken,
 // erop staan) en de bytevorm plus Samen spelen (een gast ziet het blok).
 import { FIXED_DT, Input, TerrainSim, encodeInput } from './sim.ts';
-import { decodeSnapshot, decodeState } from './state.ts';
+import { decodeSnapshot, decodeState, type BlockState } from './state.ts';
 import {
   BLOCK_COST,
   BLOCK_KIND_WOOD,
   MAX_BLOCKS_PER_CELL,
   canPlaceBlock,
+  canStepUp,
   cellOf,
   targetCell,
 } from './build.ts';
@@ -71,6 +72,11 @@ function step(sim: TerrainSim, buttons: number, pitch = 0): void {
   check(canPlaceBlock(BLOCK_COST, 0), 'met hout kan er een blok bij');
   check(!canPlaceBlock(0, 0), 'zonder hout niet');
   check(!canPlaceBlock(99, MAX_BLOCKS_PER_CELL), 'en boven de stapellimiet niet');
+
+  // Op één blok stappen mag, een muur van twee niet (#52).
+  check(canStepUp(4, 5), 'één blok hoger is opstapbaar');
+  check(!canStepUp(4, 6), 'twee blokken hoger niet');
+  check(canStepUp(5, 4), 'naar beneden mag altijd');
 }
 
 // ---- plaatsen kost hout, stapelt, en breekt weer -------------------------
@@ -232,6 +238,89 @@ function step(sim: TerrainSim, buttons: number, pitch = 0): void {
   check(guestSim.blockStates[0]!.bx === hostSim.blockStates[0]!.bx
     && guestSim.blockStates[0]!.by === hostSim.blockStates[0]!.by,
   'op dezelfde cel en hetzelfde niveau');
+}
+
+// ---- muren die tegenhouden (#52) --------------------------------------
+{
+  // Een muur van twee blokken in de cel voor de speler: daar kom je niet in.
+  const sim = newSim();
+  const player = sim.playerAt(0)!;
+  const wallCell = targetCell(player.x, player.z, player.yaw);
+  const blocks = sim.blockStates as BlockState[];
+  blocks.push({ id: 20, bx: wallCell.bx, bz: wallCell.bz, by: 0, kind: 0 });
+  blocks.push({ id: 21, bx: wallCell.bx, bz: wallCell.bz, by: 1, kind: 0 });
+  const startZ = player.z;
+  for (let i = 0; i < 60; i++) step(sim, Input.FORWARD);
+  check(player.z < startZ - 40, `de speler loopt richting de muur (${((startZ - player.z) / 100).toFixed(2)} m)`);
+  check(Math.floor(player.z / 100) >= wallCell.bz + 1,
+    `maar komt niet in de muurcel (${Math.floor(player.z / 100)} vs ${wallCell.bz})`);
+
+  // Op één blok stappen mag wel: de speler komt op het blok te staan.
+  const stepUp = newSim();
+  const stepper = stepUp.playerAt(0)!;
+  const stepCell = targetCell(stepper.x, stepper.z, stepper.yaw);
+  (stepUp.blockStates as BlockState[]).push({ id: 22, bx: stepCell.bx, bz: stepCell.bz, by: 0, kind: 0 });
+  for (let i = 0; i < 30 && Math.floor(stepper.z / 100) !== stepCell.bz; i++) step(stepUp, Input.FORWARD);
+  check(Math.floor(stepper.z / 100) === stepCell.bz, 'op één blok stapt de speler wel');
+  const stepTerrain = stepUp.heightAt(stepper.x / 100, stepper.z / 100);
+  check(Math.abs(stepper.y - (stepTerrain + 1 + 1.7) * 100) < 200,
+    `en staat op de blokhoogte (${(stepper.y / 100).toFixed(2)} m)`);
+
+  // Langs de muur schuiven blijft mogelijk: vooruit wordt geblokkeerd, rechts niet.
+  // De muur is drie cellen breed, zodat de speler er niet meteen omheen schuift.
+  const slide = newSim();
+  const slider = slide.playerAt(0)!;
+  const slideCell = targetCell(slider.x, slider.z, slider.yaw);
+  const slideBlocks = slide.blockStates as BlockState[];
+  for (const dx of [-1, 0, 1]) {
+    slideBlocks.push({ id: 23 + dx, bx: slideCell.bx + dx, bz: slideCell.bz, by: 0, kind: 0 });
+    slideBlocks.push({ id: 30 + dx, bx: slideCell.bx + dx, bz: slideCell.bz, by: 1, kind: 0 });
+  }
+  const slideX = slider.x;
+  for (let i = 0; i < 12; i++) step(slide, Input.FORWARD | Input.RIGHT);
+  check(slider.x > slideX + 20, `de speler schuift langs de muur (${((slider.x - slideX) / 100).toFixed(2)} m)`);
+  check(Math.floor(slider.z / 100) >= slideCell.bz + 1, 'en blijft aan de goede kant');
+}
+
+// ---- Samen spelen: de gast ziet dezelfde muur en dezelfde blokkade ------
+{
+  const link = createLink({ latency: 0.02, jitter: 0.01, seed: 9 });
+  const hostSim = new TerrainSim({ seed: 9, animals: 0, bushes: 0 });
+  const host = new HostSession(hostSim);
+  host.accept(link.a);
+  const guestSim = new TerrainSim({ seed: 1, animals: 0, bushes: 0 });
+  const guest = new GuestSession(link.b, () => 0.5, 'walltest0001'.slice(0, 12), guestSim);
+  const drive = (steps: number) => {
+    for (let i = 0; i < steps; i++) {
+      host.tick(FIXED_DT);
+      guest.tick(FIXED_DT);
+      link.advance(FIXED_DT);
+    }
+  };
+  drive(60);
+  check(guest.joined, 'de gast heeft de wereld');
+
+  hostSim.ensurePlayer(0);
+  const spot = drySpot(hostSim);
+  const player = hostSim.playerAt(0)!;
+  player.x = spot.x;
+  player.z = spot.z;
+  player.yaw = 0;
+  const wallCell = targetCell(player.x, player.z, 0);
+  const blocks = hostSim.blockStates as BlockState[];
+  blocks.push({ id: 30, bx: wallCell.bx, bz: wallCell.bz, by: 0, kind: 0 });
+  blocks.push({ id: 31, bx: wallCell.bx, bz: wallCell.bz, by: 1, kind: 0 });
+  for (let i = 0; i < 60; i++) {
+    hostSim.applyInput(0, encodeInput({ buttons: Input.FORWARD, yaw: 0, pitch: 0 }));
+    drive(1);
+  }
+  check(Math.floor(player.z / 100) >= wallCell.bz + 1,
+    `de host loopt niet door de muur (${Math.floor(player.z / 100)} vs ${wallCell.bz})`);
+  drive(10);
+  check(guestSim.playerAt(0) !== undefined
+    && guestSim.playerAt(0)!.z === player.z,
+  `en de gast ziet dezelfde geblokkeerde positie (${guestSim.playerAt(0)?.z} vs ${player.z})`);
+  check(guestSim.blockStates.length === 2, 'de gast ziet de muur ook');
 }
 
 // ---- determinisme: dezelfde seed en invoer geven dezelfde bytes ---------

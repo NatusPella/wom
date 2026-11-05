@@ -412,6 +412,46 @@ async function makeRoofSave() {
   return { version: SAVE_VERSION, data: Buffer.from(finalBytes).toString('base64') };
 }
 
+/**
+ * A save with a two-block wall one step in front of the player (#52). The wall is
+ * world state, so it travels in the save; the page then has to do the only thing
+ * in question: walk into it and stop.
+ */
+async function makeWallSave() {
+  const { TerrainSim } = await import('../game/sim.ts');
+  const { targetCell } = await import('../game/build.ts');
+  const { WATER_LEVEL } = await import('../game/terrain-data.ts');
+  const { decodeState, encodeState } = await import('../game/state.ts');
+  const { SAVE_VERSION } = await import('../web/save-game.ts');
+  const sim = new TerrainSim({ seed: 4242 });
+  sim.ensurePlayer(0);
+  const player = sim.playerAt(0);
+  // Droge cel met een droge cel 1,5 m vooruit (yaw 0 kijkt naar -z).
+  for (let z = 4; z < 90; z++) {
+    let found = false;
+    for (let x = 4; x < 90; x++) {
+      const here = sim.heightAt(x + 0.5, z + 0.5);
+      const ahead = sim.heightAt(x + 0.5, z + 0.5 - 1.5);
+      if (here > WATER_LEVEL + 0.5 && ahead > WATER_LEVEL + 0.5) {
+        player.x = Math.round((x + 0.5) * 100);
+        player.z = Math.round((z + 0.5) * 100);
+        found = true;
+        break;
+      }
+    }
+    if (found) break;
+  }
+  player.yaw = 0;
+  player.wood = 0;
+  const cell = targetCell(player.x, player.z, 0);
+  const decoded = decodeState(sim.serialize());
+  decoded.state.blocks.push({ id: 0, bx: cell.bx, bz: cell.bz, by: 0, kind: 0 });
+  decoded.state.blocks.push({ id: 1, bx: cell.bx, bz: cell.bz, by: 1, kind: 0 });
+  sim.deserialize(encodeState(decoded.state, decoded.heights));
+  const finalBytes = sim.serialize();
+  return { version: SAVE_VERSION, data: Buffer.from(finalBytes).toString('base64') };
+}
+
 async function main() {
   // A fresh profile per run, with a random suffix, and removed afterwards.
   //
@@ -1130,6 +1170,29 @@ async function main() {
     const wetAfter = await solo.eval('window.__womStats().player.wetness');
     check(wetAfter <= wetBefore,
       `onder het dak word je niet nat in de regen (${wetBefore} -> ${wetAfter})`);
+    await solo.eval("localStorage.removeItem('wom-save-v1'); true");
+
+    // ---- muren die tegenhouden (#52) -------------------------------------
+    // De speler staat met een muur van twee blokken vlak voor zich. Hij loopt
+    // erheen en moet stoppen: zijn cel blijft aan de goede kant van de muurcel.
+    const wallSave = await makeWallSave();
+    await solo.eval(`localStorage.setItem('wom-save-v1', ${JSON.stringify(JSON.stringify(wallSave))})`);
+    await solo.send('Page.navigate', { url: BASE });
+    await solo.waitFor("window.__womMode === 'menu'", 15000, 'het menu met de muurwereld');
+    await solo.eval("document.getElementById('start-solo').click()");
+    await solo.waitFor('!!window.__womStats && window.__womStats().frames > 10', 30000, 'de muurwereld die laadt');
+    const wallNow = await solo.eval('window.__womStats()');
+    check(wallNow.blocks === 2 && wallNow.drawnBlocks === 2,
+      `de muur staat in de sim en in beeld (${wallNow.blocks}/${wallNow.drawnBlocks})`);
+    const wallCell = wallNow.blockCells[0];
+    const wallStart = wallNow.player;
+    await hold(solo, 'w', 'KeyW', 87, 1200);
+    await sleep(300);
+    const wallEnd = await solo.eval('window.__womStats().player');
+    check(Math.abs(wallEnd.z - wallStart.z) > 0.2,
+      `de speler loopt richting de muur (${Math.abs(wallEnd.z - wallStart.z).toFixed(2)} m)`);
+    check(Math.floor(wallEnd.z) >= wallCell.bz + 1,
+      `maar komt niet in de muurcel (${Math.floor(wallEnd.z)} vs ${wallCell.bz})`);
     await solo.eval("localStorage.removeItem('wom-save-v1'); true");
 
     await solo.send('Page.navigate', { url: BASE + '?mode=solo&weer=sneeuw' });

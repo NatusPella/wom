@@ -35,6 +35,7 @@ import {
   BLOCK_KIND_WOOD,
   blockExplanation,
   canPlaceBlock,
+  canStepUp,
   cellOf,
   isLookingUp,
   targetCell,
@@ -526,8 +527,22 @@ export class TerrainSim implements Sim {
       }
     }
 
-    player.x = clampCm(player.x + Math.round(player.vx * FIXED_DT), WORLD_SIZE);
-    player.z = clampCm(player.z + Math.round(player.vz * FIXED_DT), WORLD_SIZE);
+    // Horizontale beweging stuit op muren (#52): een cel waarvan de grond meer
+    // dan één blok hoger is dan de grond onder de speler is niet beloopbaar. Per
+    // as, zodat de speler langs een muur schuift in plaats van eraan te plakken.
+    const stepX = Math.round(player.vx * FIXED_DT);
+    const stepZ = Math.round(player.vz * FIXED_DT);
+    const feetGround = this.groundHeightAt(player.x / 100, player.z / 100);
+    if (stepX !== 0) {
+      const nx = clampCm(player.x + stepX, WORLD_SIZE);
+      if (canStepUp(feetGround, this.groundHeightAt(nx / 100, player.z / 100))) player.x = nx;
+      else player.vx = 0;
+    }
+    if (stepZ !== 0) {
+      const nz = clampCm(player.z + stepZ, WORLD_SIZE);
+      if (canStepUp(feetGround, this.groundHeightAt(player.x / 100, nz / 100))) player.z = nz;
+      else player.vz = 0;
+    }
 
     // Gravity + landing on the terrain surface (positions are in cm, vy in
     // cm/s). vy is a velocity, so it has to be scaled by the fixed step before
@@ -1318,6 +1333,7 @@ function clamp(value: number, min: number, max: number): number {
 function clampCm(value: number, worldSize: number): number {
   return Math.round(clamp(value, 0, worldSize * 100));
 }
+
 
 
 

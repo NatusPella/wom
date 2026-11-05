@@ -483,6 +483,9 @@ async function start(): Promise<void> {
       // Bouwen (#39): de blokken uit de sim en wat er getekend is.
       blocks: sim.blockStates.length,
       drawnBlocks: world.renderables().filter((r) => r.materialKey === 'block').length,
+      // Waar de blokken staan (#52): een check kan zo de muurcel vinden zonder
+      // de coördinaten in de save te hoeven kennen.
+      blockCells: sim.blockStates.map((block) => ({ bx: block.bx, bz: block.bz, by: block.by })),
       status: player ? sim.statusLine(player.slot) : '',
       // How much fire heat reaches the player (#34), 0..1. Derived, so it proves
       // the distance-and-weather rule on the page and not only in a unit test.

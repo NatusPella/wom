@@ -387,6 +387,19 @@ Waarom twee niveaus: één niveau is een blok waar je hoofd in zit.
 De HUD zet de beschutting vóór de bouw- en vuurhints, want "je bent beschut" is
 een toestand van je lichaam en geen advies over hout.
 
+### Muren die tegenhouden (#52)
+
+Bewegen stuit op een muur: de sim kijkt per as of de grond in de volgende cel
+meer dan één blok hoger is (`canStepUp`, marge 1,05 m). Eén blok opstappen mag,
+twee niet; langs de muur schuiven blijft mogelijk doordat de x- en z-as apart
+worden getoetst. De regel is afgeleid van de blokken, dus een gast heeft dezelfde
+muur en dezelfde blokkade zonder extra bytes.
+
+Waarom per as: één check op de hele beweging laat de speler aan de muur plakken;
+twee checks geven het "schuiven langs de muur" dat elke first-person game heeft.
+Waarom niet over de muur springen: spronghoogte en plafonds zijn een eigen
+werkitem, en de sprong is nu een vaste boog.
+
 ### Terrein-look (#37)
 
 Het terrein had al een palet per hoogte (gras, strand, zeebodem, aarde op
@@ -545,7 +558,7 @@ Drie fouten die hier duur waren, staan in de commits en in PR #21 (gemerged als 
 
 `npm run check` + `npm run test` moeten groen zijn (53 testbestanden), en
 `node scripts/browser-check.mjs` hoort te eindigen met "ALLE BROWSERCONTROLES OK"
-(206 controles; het script print het aantal zelf, dus de docs kunnen niet
+(209 controles; het script print het aantal zelf, dus de docs kunnen niet
 stilletjes achterlopen). Het script zoekt `chromium` op de `PATH`; staat die er
 niet, zet dan `CHROME` naar je browser, bijvoorbeeld
 `CHROME="C:\Program Files\Google\Chrome\Application\chrome.exe"` op Windows.
@@ -556,6 +569,7 @@ lijkt maar het niet is. Hetzelfde geldt voor een machine die krap bij geheugen
 zit: dan start Chromium wel, maar vallen de audio- en springcontroles om. Kijk
 eerst naar `free -m` en `ps aux | grep chrom` voor je code gaat zoeken. De controle gebruikt bewust `127.0.0.1` en niet
 `localhost` (zie `scripts/browser-check.mjs`).
+
 
 
 
