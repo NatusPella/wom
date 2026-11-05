@@ -29,13 +29,14 @@ import {
   type WorldState,
 } from './state.ts';
 import { plantCapacity, plantExplanation } from './plants.ts';
-import { shelterExplanation, shelterFromWalls } from './shelter.ts';
+import { SHELTER_ROOF_LEVELS, hasRoofAt, shelterExplanation, shelterFactor } from './shelter.ts';
 import {
   BLOCK_COST,
   BLOCK_KIND_WOOD,
   blockExplanation,
   canPlaceBlock,
   cellOf,
+  isLookingUp,
   targetCell,
 } from './build.ts';
 import {
@@ -795,17 +796,28 @@ export class TerrainSim implements Sim {
 
   // ---- bouwen (#39) --------------------------------------------------------
 
-  /** Hoeveel blokken er op deze cel liggen; dat is ook het volgende niveau. */
+  /** Ligt er op dit niveau een blok in deze cel? */
+  private blockAt(bx: number, bz: number, by: number): boolean {
+    for (const block of this.blocks) {
+      if (block.bx === bx && block.bz === bz && block.by === by) return true;
+    }
+    return false;
+  }
+
+  /**
+   * De hoogte van de aaneengesloten stapel vanaf de grond (#51).
+   *
+   * Alleen blokken op niveau 0, 1, 2, ... tellen: een dak dat boven de speler
+   * hangt tilt hem dus niet op, en een gat in de stapel is geen vloer.
+   */
   private blockLevelAt(bx: number, bz: number): number {
     let level = 0;
-    for (const block of this.blocks) {
-      if (block.bx === bx && block.bz === bz && block.by >= level) level = block.by + 1;
-    }
+    while (level < 0xff && this.blockAt(bx, bz, level)) level++;
     return level;
   }
 
   /**
-   * De grond onder een positie: het terrein plus de blokken die er liggen (#39).
+   * De grond onder een positie: het terrein plus de aaneengesloten stapel (#39).
    * Eén regel, zodat de speler op zijn bouwwerk staat en er niet doorheen zakt.
    */
   groundHeightAt(x: number, z: number): number {
@@ -814,14 +826,21 @@ export class TerrainSim implements Sim {
   }
 
   /**
-   * Hoe beschut deze speler staat, 0..1 (#40): de blokhoogte van de vier buren.
-   * Afgeleid uit de wereldstaat, dus een gast rekent hetzelfde uit en er gaat
-   * niets extra over de lijn.
+   * Hoe beschut deze speler staat, 0..1 (#40, #51): een dak boven zijn hoofd, of
+   * anders de blokhoogte van de vier buren. Afgeleid uit de wereldstaat, dus een
+   * gast rekent hetzelfde uit en er gaat niets extra over de lijn.
    */
   shelterAt(slot: number): number {
     const player = this.players.get(slot);
     if (!player) return 0;
     const cell = cellOf(player.x, player.z);
+    const feetLevel = this.blockLevelAt(cell.bx, cell.bz);
+    // De niveaus van de blokken in de eigen cel: een dak hangt daar boven.
+    const ownLevels: number[] = [];
+    for (const block of this.blocks) {
+      if (block.bx === cell.bx && block.bz === cell.bz) ownLevels.push(block.by);
+    }
+    const roof = hasRoofAt(ownLevels, feetLevel);
     const heights: number[] = [];
     for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
       const bx = cell.bx + dx;
@@ -832,16 +851,25 @@ export class TerrainSim implements Sim {
       }
       heights.push(this.blockLevelAt(bx, bz));
     }
-    return shelterFromWalls(heights);
+    return shelterFactor(roof, heights);
   }
 
-  /** Plaats een blok in de cel 1,5 m voor de speler, op de stapel daar. */
+  /**
+   * Plaats een blok (#39): 1,5 m vooruit op de stapel, of boven je hoofd als je
+   * omhoog kijkt (#51). Een dak hangt twee niveaus boven je voeten, zodat het
+   * boven je hoofd zit en niet waar je hoofd in zit.
+   */
   private tryPlaceBlock(player: PlayerState): void {
-    const cell = targetCell(player.x, player.z, player.yaw);
-    const level = this.blockLevelAt(cell.bx, cell.bz);
+    const ownCell = cellOf(player.x, player.z);
+    const lookingUp = isLookingUp(player.pitch);
+    const cell = lookingUp ? ownCell : targetCell(player.x, player.z, player.yaw);
+    const feetLevel = this.blockLevelAt(cell.bx, cell.bz);
+    const level = lookingUp ? feetLevel + SHELTER_ROOF_LEVELS : feetLevel;
     if (!canPlaceBlock(player.wood, level)) return;
     // Geen blok in het water: een blok hoort op de grond te staan.
     if (this.map.heightAt(cell.bx + 0.5, cell.bz + 0.5) <= WATER_LEVEL) return;
+    // Op dat niveau staat er al iets (een dak plaats je maar één keer).
+    if (this.blockAt(cell.bx, cell.bz, level)) return;
     player.wood -= BLOCK_COST;
     this.blocks.push({ id: this.nextBlockId, bx: cell.bx, bz: cell.bz, by: level, kind: BLOCK_KIND_WOOD });
     this.nextBlockId = (this.nextBlockId + 1) & 0xffff;
@@ -917,6 +945,10 @@ export class TerrainSim implements Sim {
       const near = fireExplanation(player.wood, true, stokable);
       if (near !== null) return near;
     }
+    // Beschutting (#40, #51): een dak of muur is een toestand van het lichaam,
+    // geen advies, dus die komt voor de hints over wat je met hout kunt doen.
+    const shelter = shelterExplanation(this.shelterAt(slot));
+    if (shelter !== null) return shelter;
     // Gereedschap (#38): alleen als de bijl nog gemaakt kan worden.
     const tool = toolExplanation(player.tool, player.wood);
     if (tool !== null) return tool;
@@ -927,9 +959,6 @@ export class TerrainSim implements Sim {
       blockExplanation(player.wood),
     ].filter((hint): hint is string => hint !== null);
     if (hints.length > 0) return hints.join(' - ');
-    // Beschutting (#40): een muur naast de speler houdt de regen tegen.
-    const shelter = shelterExplanation(this.shelterAt(slot));
-    if (shelter !== null) return shelter;
     // Last hint: what is actually edible here, from the same seasonal rule the
     // eating uses (#36). Nothing else to say means there is room for it.
     const food = this.nearestEdiblePlant(player.x, player.z);
@@ -1289,6 +1318,7 @@ function clamp(value: number, min: number, max: number): number {
 function clampCm(value: number, worldSize: number): number {
   return Math.round(clamp(value, 0, worldSize * 100));
 }
+
 
 
 

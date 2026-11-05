@@ -1,11 +1,18 @@
-// Beschutting (#40): een muur houdt de regen tegen. Run: node game/shelter_test.ts
+// Beschutting (#40, #51): een dak of muren houden de regen tegen. Run: node game/shelter_test.ts
 //
 // De regel is afgeleid uit de blokken naast de speler (geen eigen toestand), dus
 // deze test pint de pure factor, de sim (nat worden in de regen met en zonder
 // muur) en de HUD-woorden.
 import { FIXED_DT, TerrainSim, encodeInput } from './sim.ts';
 import { decodeState, encodeState, type BlockState } from './state.ts';
-import { SHELTER_WALL_BLOCKS, shelterExplanation, shelterFromWalls } from './shelter.ts';
+import {
+  SHELTER_ROOF_LEVELS,
+  SHELTER_WALL_BLOCKS,
+  hasRoofAt,
+  shelterExplanation,
+  shelterFactor,
+  shelterFromWalls,
+} from './shelter.ts';
 import { WET_MAX, rainIntensity, weatherAt } from './weather.ts';
 import { WATER_LEVEL } from './terrain-data.ts';
 
@@ -88,6 +95,17 @@ function run(sim: TerrainSim, steps: number): number {
   check(shelterExplanation(1)?.startsWith('beschut') === true, 'vol beschut heeft eigen woorden');
   check(shelterExplanation(0.5)?.includes('half') === true, 'half ook');
   check(shelterExplanation(0) === null, 'en zonder muur zegt de HUD niets');
+
+  // Dak (#51): minstens twee niveaus boven de voeten, anders is het een blok
+  // waar je hoofd in zit.
+  check(hasRoofAt([], 0) === false, 'geen blokken: geen dak');
+  check(hasRoofAt([1], 0) === false, 'een blok op hoofdhoogte is geen dak');
+  check(hasRoofAt([2], 0) === true, 'twee niveaus boven de voeten is een dak');
+  check(hasRoofAt([SHELTER_ROOF_LEVELS + 1], 1) === true, 'en het telt vanaf de voeten');
+  check(hasRoofAt([2], 1) === false, 'sta je op een blok, dan hangt niveau 2 te laag');
+
+  check(shelterFactor(true, []) === 1, 'een dak is vol beschut, ook zonder muren');
+  check(shelterFactor(false, [2, 0, 0, 0]) === 0.5, 'zonder dak tellen de muren');
 }
 
 // ---- de sim: in de regen word je nat, achter een muur niet ----------------
@@ -120,6 +138,30 @@ function run(sim: TerrainSim, steps: number): number {
   check(two.statusLine(0).includes('beschut'), `de HUD noemt de beschutting (${two.statusLine(0)})`);
 }
 
+// ---- een dak boven je hoofd (#51) ----------------------------------------
+{
+  const sim = newSim();
+  sim.deserialize(jumpTo(sim, rainTick));
+  const player = sim.playerAt(0)!;
+  // Een dak in de eigen cel, twee niveaus boven de voeten: hetzelfde wat
+  // "omhoog kijken + Z" plaatst, maar dan zonder de toets erbij.
+  const blocks = sim.blockStates as BlockState[];
+  blocks.push({
+    id: 900, bx: Math.floor(player.x / 100), bz: Math.floor(player.z / 100),
+    by: SHELTER_ROOF_LEVELS, kind: 0,
+  });
+  check(sim.shelterAt(0) === 1, `een dak geeft volle beschutting (${sim.shelterAt(0)})`);
+  check(sim.groundHeightAt(player.x / 100, player.z / 100) === sim.heightAt(player.x / 100, player.z / 100),
+    'en tilt de speler niet op: de grond blijft het terrein');
+
+  const gainRoof = run(sim, 200);
+  check(gainRoof <= 0, `onder een dak word je niet nat (${gainRoof})`);
+
+  player.wetness = 0;
+  player.wood = 0;
+  check(sim.statusLine(0).includes('beschut'), `de HUD zegt dat je beschut staat (${sim.statusLine(0)})`);
+}
+
 // ---- determinisme: beschutting verandert de bytes niet vanzelf -------------
 {
   const make = (): Uint8Array => {
@@ -143,3 +185,4 @@ if (failures > 0) {
   process.exit(1);
 }
 console.log('\nALLE BESCHUTTING-TESTS OK');
+
