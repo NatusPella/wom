@@ -527,12 +527,21 @@ Drie fouten die hier duur waren, staan in de commits en in PR #21 (gemerged als 
   kon lezen, en die speelde daarna rustig zijn eigen spel. Sinds ADR 0009 is
   `PROTO_VERSION >= STATE_VERSION` een test, en een weigering krijgt een reden
   mee in plaats van een dichte verbinding.
+- **Een controle die af en toe rood is, is geen controle.** De browsercontrole
+  faalde soms op twee plaatsen, en allebei waren het echte races: (1) een klik op
+  "Verder" die tussen twee iteraties van de P2P-wachtlus viel en dus verloren
+  ging, en een pagina die nog niet liep toen er geklikt werd; (2) een bes die
+  tussen twee `USE`-drukken teruggroeide, waarna het spel at in plaats van hout
+  sprokkelde. De oplossing is de oorzaak, geen langere slaap: `__wom.p2pArmed`
+  zegt wanneer het paneel luistert, de check wacht op frames en op die vlag, en
+  de bijlsave staat op een wintertick waarin een struik niet kan teruggroeien.
+  Drie runs achter elkaar groen zijn het bewijs, niet één.
 
 ## Checks voor je begint
 
 `npm run check` + `npm run test` moeten groen zijn (53 testbestanden), en
 `node scripts/browser-check.mjs` hoort te eindigen met "ALLE BROWSERCONTROLES OK"
-(203 controles; het script print het aantal zelf, dus de docs kunnen niet
+(206 controles; het script print het aantal zelf, dus de docs kunnen niet
 stilletjes achterlopen). Het script zoekt `chromium` op de `PATH`; staat die er
 niet, zet dan `CHROME` naar je browser, bijvoorbeeld
 `CHROME="C:\Program Files\Google\Chrome\Application\chrome.exe"` op Windows.

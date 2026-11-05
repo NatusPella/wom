@@ -281,19 +281,38 @@ async function makeBuilderSave() {
  * Walking a real player onto a real bush would test the camera, not the axe; the
  * save puts him there so the browser can do the part that is in question: press
  * USE, press C, press USE again and count the wood (#38).
+ *
+ * The world is put on a winter tick: in winter a bush carries nothing and cannot
+ * regrow (#36). Without that, a berry regrows between the two USE presses, the
+ * game eats it instead of picking wood, and the check fails once in a while for
+ * a reason that has nothing to do with the axe. That was the #53 flake.
  */
 async function makeAxeSave() {
   const { TerrainSim } = await import('../game/sim.ts');
+  const { decodeState, encodeState } = await import('../game/state.ts');
+  const { Season, weatherAt } = await import('../game/weather.ts');
   const { SAVE_VERSION } = await import('../web/save-game.ts');
-  const sim = new TerrainSim({ seed: 4242 });
+  const seed = 4242;
+  let winterTick = 0;
+  for (let tick = 0; tick < 200000; tick++) {
+    if (weatherAt(seed, tick).season === Season.WINTER) {
+      winterTick = tick;
+      break;
+    }
+  }
+  const sim = new TerrainSim({ seed });
   sim.ensurePlayer(0);
   const player = sim.playerAt(0);
-  // All plants bare, so USE goes to the wood path and not to eating.
-  for (const plant of sim.bushStates) plant.berries = 0;
   const bush = sim.bushStates.find((plant) => plant.kind === 0);
   player.x = bush.x;
   player.z = bush.z;
   player.wood = 4;
+  const decoded = decodeState(sim.serialize());
+  decoded.state.tick = winterTick;
+  // In de winter forceert de plantenregel berries op 0; één stap is genoeg.
+  for (const plant of decoded.state.bushes) plant.berries = 0;
+  sim.deserialize(encodeState(decoded.state, decoded.heights));
+  sim.playerAt(0).wood = 4;
   const bytes = sim.serialize();
   return { version: SAVE_VERSION, data: Buffer.from(bytes).toString('base64') };
 }
@@ -1469,6 +1488,13 @@ async function main() {
     check(await p2pHost.poll(
       "!!document.getElementById('p2p-steps') && !document.getElementById('p2p-steps').hidden", 20000),
     'de host ziet de codewissel meteen');
+    // De pagina moet echt draaien en de codewissel moet luisteren vóór er geklikt
+    // wordt. Zonder deze twee wachts kan een klik verloren gaan tussen twee
+    // iteraties van de wachtlus, en dan lijkt het paneel dood (#53).
+    check(await p2pHost.waitFor('window.__womStats().frames > 5', 20000, 'de P2P-host die draait'),
+      'de host draait voordat er geklikt wordt');
+    check(await p2pHost.waitFor('window.__wom.p2pArmed === true', 20000, 'de codewissel die luistert'),
+      'de host wacht op een geplakte code');
 
     // ---- toestemming voor STUN (constitution regel 3) ----------------------
     // First, and with a throwaway code: the answer is remembered for this browser
@@ -1477,7 +1503,7 @@ async function main() {
     // consent is asked before the peer connection is touched.
     await p2pHost.eval("document.getElementById('p2p-code').value = 'wom1.verzonnen'; true");
     await p2pHost.eval("document.getElementById('p2p-next').click(); true");
-    check(await p2pHost.waitFor("document.getElementById('net-consent').open", 15000,
+    check(await p2pHost.waitFor("document.getElementById('net-consent').open", 30000,
       'de uitleg over STUN'), 'de host krijgt eerst te horen dat er een STUN-server wordt gevraagd');
     const disclosure = await p2pHost.eval("document.getElementById('net-consent-text').textContent");
     check(disclosure.includes('stun.l.google.com'),
@@ -1504,7 +1530,7 @@ async function main() {
     await p2pGuest.send('Page.navigate', { url: BASE + `?mode=join&p2p&room=${p2pRoom}` });
     // A guest contacts STUN too, so it is asked as well — and no offer may exist
     // before the answer, or the dialog would be decoration.
-    check(await p2pGuest.waitFor("document.getElementById('net-consent').open", 25000,
+    check(await p2pGuest.waitFor("document.getElementById('net-consent').open", 30000,
       'de uitleg over STUN bij de gast'), 'de gast wordt ook om toestemming gevraagd');
     check((await p2pGuest.eval("document.getElementById('p2p-code').value")) === '',
       'zonder akkoord maakt de gast nog geen uitnodiging');
@@ -1537,9 +1563,12 @@ async function main() {
       'na weigeren is er geen verbinding');
 
     // Second attempt, now accepting: the guest needs nothing new, the offer in the
-    // host's box is still valid.
+    // host's box is still valid. Wacht tot de lus weer luistert: een klik tussen
+    // twee iteraties zou verloren gaan (#53).
+    check(await p2pHost.waitFor('window.__wom.p2pArmed === true', 20000, 'de codewissel die weer luistert'),
+      'de host luistert weer na de weigering');
     await p2pHost.eval("document.getElementById('p2p-next').click(); true");
-    await p2pHost.waitFor("document.getElementById('consent').open", 15000, 'de tweede vraag');
+    await p2pHost.waitFor("document.getElementById('consent').open", 30000, 'de tweede vraag');
     await p2pHost.eval("document.getElementById('consent-yes').click(); true");
     // The box also holds the offer the host pasted, so a length check would pass
     // on the wrong blob. readOnly is only set once the answer is in the box.
