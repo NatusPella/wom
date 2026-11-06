@@ -800,6 +800,22 @@ de wereld tikt door.
 Bewust niet: hostwissel over P2P (handmatige codes) en als de dedicated server
 wegvalt is er niets om over te nemen.
 
+### Dieren (#165)
+
+Elk dier is opgebouwd uit poten, een lijf, een kop met oren/hoorns/gewei en een
+staart, in plaats van één doos die met zijn midden op de grondhoogte stond (de
+helft zakte in het terrein). De poten staan op `y = 0`, de neus wijst naar +Z,
+dus dezelfde matrix als de spelers en de vogels plaatsen het hele dier op de
+grond. De maten volgen ADR 0014: hert ~1,77 m (met gewei), reiger 1,27 m, geit
+1,18 m, wolf 0,92 m, everzwijn 0,62 m, konijn 0,56 m, vogel 0,14 m.
+
+De geometry wordt één keer per soort gebouwd (`buildAnimalGeometry` in
+`game/scatter-mesh.ts`) en gedeeld door alle dieren van die soort; de
+palette-kleur blijft per soort. `game/world-game_test.ts` bewaakt dat de poten
+op de grond staan, dat elk dier uit meerdere blokken bestaat, dat de zeven
+soorten elk hun eigen lichaam hebben en dat de verhoudingen kloppen (hert groter
+dan konijn, reiger langer dan wolf, vogel klein).
+
 ### Wereldvulling (#117)
 
 De wereld is gevuld met deterministische decoratie: rotsen (drie maten),

@@ -640,3 +640,121 @@ export function buildBirdGeometry(): GeometryData {
   );
   return shapeToGeometry(shape);
 }
+
+/**
+ * The body of a land species (#165), built from a few boxes: four legs, a body,
+ * a neck and head with ears/horns/antlers, and a tail. Feet start at y = 0 and
+ * the nose points towards +Z, the same convention as the bird body and the
+ * renderer's yaw, so one matrix places the whole animal on the ground.
+ *
+ * Before this the renderer drew every species as ONE box centred on the ground:
+ * half of it sank into the terrain and a deer, a wolf and a heron all looked the
+ * same. The sizes follow ADR 0014 (a deer is 1.5 m long, a rabbit 0.35 m tall,
+ * a heron 1.3 m), so the world reads at a human scale.
+ */
+export function buildAnimalGeometry(species: string): GeometryData {
+  const shape = emptyShape();
+  const box = (cx: number, cy: number, cz: number, w: number, h: number, d: number): void =>
+    addBox(shape, cx, cy, cz, w, h, d);
+
+  switch (species) {
+    case 'hert': {
+      // Legs, body, neck, head, ears and antlers; a red deer stands ~1.35 m.
+      for (const side of [-1, 1]) {
+        box(side * 0.18, 0.32, 0.42, 0.1, 0.64, 0.1);
+        box(side * 0.18, 0.32, -0.42, 0.1, 0.64, 0.1);
+      }
+      box(0, 0.85, 0, 0.55, 0.45, 1.2);
+      box(0, 1.08, 0.5, 0.24, 0.38, 0.3);
+      box(0, 1.3, 0.68, 0.24, 0.24, 0.36);
+      for (const side of [-1, 1]) {
+        box(side * 0.09, 1.47, 0.62, 0.07, 0.18, 0.06);
+        box(side * 0.1, 1.62, 0.71, 0.05, 0.3, 0.05);
+        box(side * 0.16, 1.72, 0.71, 0.16, 0.05, 0.05);
+      }
+      box(0, 0.98, -0.66, 0.12, 0.28, 0.12);
+      break;
+    }
+    case 'konijn': {
+      for (const side of [-1, 1]) box(side * 0.07, 0.06, 0.1, 0.05, 0.12, 0.05);
+      box(0, 0.18, 0, 0.22, 0.22, 0.34);
+      box(0, 0.28, 0.18, 0.17, 0.16, 0.18);
+      for (const side of [-1, 1]) box(side * 0.06, 0.44, 0.16, 0.05, 0.24, 0.05);
+      box(0, 0.2, -0.2, 0.09, 0.09, 0.09);
+      break;
+    }
+    case 'geit': {
+      for (const side of [-1, 1]) {
+        box(side * 0.14, 0.24, 0.3, 0.08, 0.48, 0.08);
+        box(side * 0.14, 0.24, -0.3, 0.08, 0.48, 0.08);
+      }
+      box(0, 0.62, 0, 0.4, 0.36, 0.85);
+      box(0, 0.82, 0.42, 0.2, 0.28, 0.24);
+      box(0, 0.92, 0.55, 0.2, 0.2, 0.26);
+      for (const side of [-1, 1]) {
+        box(side * 0.07, 1.06, 0.48, 0.06, 0.16, 0.06);
+        box(side * 0.09, 1.08, 0.4, 0.05, 0.2, 0.05);
+      }
+      box(0, 0.72, -0.5, 0.1, 0.16, 0.1);
+      break;
+    }
+    case 'everzwijn': {
+      for (const side of [-1, 1]) {
+        box(side * 0.16, 0.16, 0.32, 0.09, 0.32, 0.09);
+        box(side * 0.16, 0.16, -0.32, 0.09, 0.32, 0.09);
+      }
+      box(0, 0.42, 0, 0.52, 0.4, 1.0);
+      box(0, 0.4, 0.6, 0.34, 0.3, 0.32);
+      box(0, 0.42, 0.78, 0.16, 0.12, 0.12);
+      for (const side of [-1, 1]) {
+        box(side * 0.08, 0.52, 0.52, 0.04, 0.14, 0.04);
+        box(side * 0.12, 0.5, 0.72, 0.04, 0.04, 0.12);
+      }
+      box(0, 0.5, -0.55, 0.08, 0.16, 0.08);
+      break;
+    }
+    case 'wolf': {
+      for (const side of [-1, 1]) {
+        box(side * 0.12, 0.2, 0.3, 0.07, 0.4, 0.07);
+        box(side * 0.12, 0.2, -0.3, 0.07, 0.4, 0.07);
+      }
+      box(0, 0.52, 0, 0.34, 0.3, 0.9);
+      box(0, 0.68, 0.52, 0.26, 0.26, 0.3);
+      box(0, 0.62, 0.72, 0.14, 0.12, 0.18);
+      for (const side of [-1, 1]) box(side * 0.09, 0.84, 0.5, 0.06, 0.16, 0.05);
+      box(0, 0.66, -0.55, 0.09, 0.3, 0.09);
+      break;
+    }
+    case 'reiger': {
+      // Long thin legs, a small body and a long neck with a pointed beak.
+      for (const side of [-1, 1]) {
+        box(side * 0.06, 0.28, 0.05, 0.04, 0.56, 0.04);
+        box(side * 0.06, 0.02, 0.09, 0.12, 0.04, 0.16);
+      }
+      box(0, 0.72, 0, 0.24, 0.26, 0.42);
+      box(0, 0.98, 0.12, 0.1, 0.34, 0.1);
+      box(0, 1.2, 0.18, 0.14, 0.14, 0.16);
+      box(0, 1.18, 0.38, 0.06, 0.06, 0.3);
+      box(0, 0.7, -0.28, 0.12, 0.16, 0.16);
+      break;
+    }
+    case 'vogel': {
+      // The flying species: a compact body, tail and two wings; feet at y = 0.
+      box(0, 0.07, 0, 0.16, 0.14, 0.34);
+      box(0, 0.09, 0.22, 0.1, 0.1, 0.12);
+      box(0, 0.05, -0.22, 0.08, 0.05, 0.16);
+      addDoubleSidedQuad(shape,
+        [0, 0.09, 0.1], [0, 0.09, -0.1], [-0.34, 0.13, -0.05], [-0.34, 0.09, 0.02]);
+      addDoubleSidedQuad(shape,
+        [0, 0.09, 0.1], [0, 0.09, -0.1], [0.34, 0.13, -0.05], [0.34, 0.09, 0.02]);
+      break;
+    }
+    default:
+      // An unknown species still gets a body instead of nothing.
+      box(0, 0.35, 0, 0.5, 0.4, 0.9);
+      for (const side of [-1, 1]) box(side * 0.15, 0.14, 0.25, 0.08, 0.28, 0.08);
+      break;
+  }
+  return shapeToGeometry(shape);
+}
+
