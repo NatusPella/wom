@@ -29,8 +29,9 @@ const IDLE = encodeInput({ buttons: 0, yaw: 0, pitch: 0 });
 
 /** Een droge cel met een droge buur 1,5 m vooruit (yaw 0 kijkt naar -z). */
 function drySpot(sim: TerrainSim): { x: number; z: number } {
-  for (let z = 4; z < 90; z++) {
-    for (let x = 4; x < 90; x++) {
+  // #164: de kust kan verder liggen; zoek over de grotere wereld.
+  for (let z = 4; z < 400; z++) {
+    for (let x = 4; x < 400; x++) {
       const here = sim.heightAt(x + 0.5, z + 0.5);
       const ahead = sim.heightAt(x + 0.5, z + 0.5 - 1.5);
       if (here > WATER_LEVEL + 0.5 && ahead > WATER_LEVEL + 0.5) {
@@ -135,8 +136,9 @@ function step(sim: TerrainSim, buttons: number, pitch = 0): void {
   player.wood = 1;
   // Zoek een natte cel en zet de speler er 1,5 m vandaan (yaw 0 kijkt naar -z).
   let water: { x: number; z: number } | null = null;
-  for (let z = 3; z < 93 && water === null; z++) {
-    for (let x = 3; x < 93 && water === null; x++) {
+  // #164: zoek over de grotere wereld naar de kust.
+  for (let z = 3; z < 400 && water === null; z++) {
+    for (let x = 3; x < 400 && water === null; x++) {
       if (sim.heightAt(x + 0.5, z + 0.5) <= WATER_LEVEL) water = { x, z };
     }
   }
@@ -509,6 +511,8 @@ if (failures > 0) {
   process.exit(1);
 }
 console.log('\nALLE BOUW-TESTS OK');
+
+
 
 
 

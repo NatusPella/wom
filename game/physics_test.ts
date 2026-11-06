@@ -93,6 +93,19 @@ function walkDistance(seconds: number): number {
 {
   const sim = fresh();
   const player = sim.playerAt(1)!;
+  // #164: zoek een droge, redelijk vlakke plek; de oude vaste spawn kan nu aan
+  // de kust liggen en dan eindigt de wandeling in zee.
+  let spot: { x: number; z: number } | null = null;
+  for (let z = 4; z < 400 && spot === null; z++) {
+    for (let x = 4; x < 400 && spot === null; x++) {
+      if (sim.heightAt(x, z) > 1.6 + 2 && sim.heightAt(x, z + 2) > 1.6 + 2
+        && sim.heightAt(x, z + 4) > 1.6 + 2) spot = { x, z };
+    }
+  }
+  player.x = Math.round(spot!.x * 100);
+  player.z = Math.round(spot!.z * 100);
+  player.y = Math.round((sim.heightAt(spot!.x, spot!.z) + 1.7) * 100);
+  player.onGround = true;
   // Terraform a step down in front of the player, then walk off it.
   const px = player.x / 100;
   const pz = player.z / 100;
@@ -149,3 +162,4 @@ if (failures > 0) {
   process.exit(1);
 }
 console.log('\nALLE PHYSICA-TESTS OK');
+

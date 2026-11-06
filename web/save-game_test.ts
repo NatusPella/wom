@@ -14,7 +14,7 @@ import {
   SAVE_VERSION, SAVE_MIGRATIONS, base64ToBytes, bytesToBase64, loadInto, savedTick,
 } from './save-game.ts';
 import { STATE_VERSION, decodeState, stateTick } from '../game/state.ts';
-import { MAX_HEIGHT, TERRAIN_SAMPLES, baseHeightAt, clamp } from '../game/terrain-data.ts';
+import { MAX_HEIGHT, TERRAIN_SAMPLES, clamp, legacyBaseHeightAt } from '../game/terrain-data.ts';
 import { TerrainWorld } from '../game/terrain-world.ts';
 
 let failures = 0;
@@ -189,8 +189,10 @@ const IDLE = encodeInput({ buttons: 0, yaw: 0, pitch: 0 });
 {
   const seed = 4242;
   const edited = { ix: 10, iz: 10 };
-  const heights = new TerrainWorld(seed).heights.slice();
-  const base = baseHeightAt(edited.ix, edited.iz, seed);
+  // Een v12-save komt van de oude vaste kaart (#164): de grond is de oude
+  // eilandregel, niet het nieuwe reliëf.
+  const heights = new TerrainWorld(seed, { legacyIsland: { x0: 0, z0: 0, size: 192 } }).heights.slice();
+  const base = legacyBaseHeightAt(edited.ix, edited.iz, seed);
   heights[edited.iz * TERRAIN_SAMPLES + edited.ix] = clamp(base + 1, 0, MAX_HEIGHT);
   const v12 = writeV12({
     seed,
@@ -340,4 +342,5 @@ if (failures > 0) {
   process.exit(1);
 }
 console.log('\nALLE SAVE-TESTS OK');
+
 

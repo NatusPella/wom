@@ -16,7 +16,7 @@
 // seed, the cell coordinate and the terrain it is handed, so a test can pin the
 // rules without building a mesh.
 
-import { hash2, smoothstep, WATER_LEVEL } from './terrain-data.ts';
+import { MAX_HEIGHT, hash2, smoothstep, WATER_LEVEL } from './terrain-data.ts';
 import type { V3 } from '../contracts/world-provider.ts';
 
 /** Size of one scatter cell, in metres. Smaller = denser but more work. */
@@ -226,8 +226,12 @@ export function scatterCell(
   const centreNormal = sampler.normalAt(centreX, centreZ);
   const centreUnder = sampler.isUnderWater(centreX, centreZ);
   const slope = 1 - centreNormal.y;
-  // 0 on a slope steeper than ~54 degrees, 1 on ground flatter than ~40 degrees.
-  const flat = smoothstep((centreNormal.y - 0.58) / 0.18);
+  // #164: de wereld heeft nu echt reliëf, dus de drempels zijn ruimer en de
+  // boomgrens volgt het reliëf in plaats van een vaste 5,8 m.
+  const treeLine = MAX_HEIGHT * 0.72;
+  const vegLine = MAX_HEIGHT * 0.8;
+  // 0 on a slope steeper than ~60 degrees, 1 on ground flatter than ~40 degrees.
+  const flat = smoothstep((centreNormal.y - 0.48) / 0.22);
 
   const tryPlace = (
     kind: ScatterKind,
@@ -263,29 +267,29 @@ export function scatterCell(
   tryPlace(
     treeKind,
     SALT_TREE,
-    (forest > 0.56 ? 0.16 : 0.004) * flat,
-    (ground, ny) => ground > WATER_LEVEL + 0.45 && ny > 0.74 && ground < 5.8,
+    (forest > 0.56 ? 0.22 : 0.006) * flat,
+    (ground, ny) => ground > WATER_LEVEL + 0.45 && ny > 0.7 && ground < treeLine,
   );
 
   const bushRoll = roll(seed, cellX, cellZ, SALT_BUSH + 50);
   tryPlace(
     bushRoll < 0.55 ? ScatterKind.BUSH_ROUND : ScatterKind.BUSH_LOW,
     SALT_BUSH,
-    (0.02 + 0.05 * (1 - forest)) * flat,
-    (ground, ny) => ground > WATER_LEVEL + 0.3 && ny > 0.7 && ground < 5.6,
+    (0.03 + 0.07 * (1 - forest)) * flat,
+    (ground, ny) => ground > WATER_LEVEL + 0.3 && ny > 0.66 && ground < vegLine,
   );
 
   tryPlace(
     ScatterKind.ROCK_LARGE,
     SALT_ROCK_LARGE,
     0.006 + slope * 0.035,
-    (ground) => ground > WATER_LEVEL - 0.8,
+    (ground) => ground > WATER_LEVEL - 0.6,
   );
   tryPlace(
     ScatterKind.ROCK,
     SALT_ROCK,
     0.03 + slope * 0.2,
-    (ground) => ground > WATER_LEVEL - 0.8,
+    (ground) => ground > WATER_LEVEL - 0.6,
   );
   tryPlace(
     ScatterKind.REED,
@@ -297,37 +301,37 @@ export function scatterCell(
     ScatterKind.ROCK_SMALL,
     SALT_ROCK_SMALL,
     0.06 + slope * 0.14,
-    (ground) => ground > WATER_LEVEL - 1.0,
+    (ground) => ground > WATER_LEVEL - 0.6,
   );
   tryPlace(
     ScatterKind.BRANCH,
     SALT_BRANCH,
-    (0.015 + 0.075 * forest) * flat,
-    (ground, ny) => ground > WATER_LEVEL + 0.4 && ny > 0.6 && ground < 5.4,
+    (0.03 + 0.12 * forest) * flat,
+    (ground, ny) => ground > WATER_LEVEL + 0.4 && ny > 0.55 && ground < vegLine,
   );
   tryPlace(
     ScatterKind.MUSHROOM,
     SALT_MUSHROOM,
-    (forest > 0.42 ? 0.1 : 0.004) * flat,
-    (ground, ny) => ground > WATER_LEVEL + 0.4 && ny > 0.55 && ground < 5.5,
+    (forest > 0.42 ? 0.14 : 0.006) * flat,
+    (ground, ny) => ground > WATER_LEVEL + 0.4 && ny > 0.5 && ground < vegLine,
   );
   tryPlace(
     ScatterKind.FLOWER_WHITE,
     SALT_FLOWER_WHITE,
-    (0.06 + 0.16 * (1 - forest)) * (0.4 + 0.6 * meadow) * flat,
-    (ground, ny, under) => !under && ny > 0.78 && ground < 5.2,
+    (0.13 + 0.3 * (1 - forest)) * (0.4 + 0.6 * meadow) * flat,
+    (ground, ny, under) => !under && ny > 0.72 && ground < vegLine,
   );
   tryPlace(
     ScatterKind.FLOWER_GOLD,
     SALT_FLOWER_GOLD,
-    (0.05 + 0.14 * (1 - forest)) * (0.4 + 0.6 * (1 - meadow)) * flat,
-    (ground, ny, under) => !under && ny > 0.78 && ground < 5.2,
+    (0.11 + 0.27 * (1 - forest)) * (0.4 + 0.6 * (1 - meadow)) * flat,
+    (ground, ny, under) => !under && ny > 0.72 && ground < vegLine,
   );
   tryPlace(
     ScatterKind.GRASS,
     SALT_GRASS,
-    (0.45 + 0.45 * meadow) * flat,
-    (ground, ny, under) => !under && ny > 0.7 && ground < 5.6,
+    (1.1 + 0.9 * meadow) * flat,
+    (ground, ny, under) => !under && ny > 0.62 && ground < vegLine,
   );
   tryPlace(
     ScatterKind.PEBBLE,
@@ -388,3 +392,5 @@ export function ambientBirds(
   }
   return birds;
 }
+
+

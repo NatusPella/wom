@@ -238,8 +238,12 @@ function run(sim: TerrainSim, steps: number, buttons = 0): number {
   const sim = newSim();
   const player = sim.playerAt(0)!;
   let wet: { x: number; z: number } | null = null;
-  for (let x = 1; x < 96 && wet === null; x++) {
-    for (let z = 1; z < 96 && wet === null; z++) {
+  // #164: de kust kan verder liggen dan de oude 96 m.
+  for (let x = 1; x < 400 && wet === null; x++) {
+    for (let z = 1; z < 400 && wet === null; z++) {
+      // De waterkant: droge voeten, net boven WATER_LEVEL (#164).
+      const h = sim.heightAt(x, z);
+      if (h > 1.6 && h <= 1.9) { wet = { x, z }; break; }
       if (sim.heightAt(x, z) <= 1.6) wet = { x, z };
     }
   }
@@ -627,6 +631,8 @@ function run(sim: TerrainSim, steps: number, buttons = 0): number {
 
 console.log(failed === 0 ? 'alle nat-en-vuur-controles ok' : `${failed} controle(s) gefaald`);
 process.exit(failed === 0 ? 0 : 1);
+
+
 
 
 

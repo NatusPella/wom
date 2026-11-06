@@ -134,7 +134,8 @@ function JS(items: ReadonlyArray<ScatterItem>): string {
   const stats = scatterStats(MAP.seed, MAP, CELLS_PER_SIDE, CELLS_PER_SIDE);
   const total = totalScatter(stats);
   const cells = CELLS_PER_SIDE * CELLS_PER_SIDE;
-  check(total > cells, `de wereld is gevuld (${total} props op ${cells} cellen)`);
+  // #164: een derde van de wereld is zee; de dichtheid wordt verderop per landcel gecontroleerd.
+  check(total > cells * 0.6, `de wereld is gevuld (${total} props op ${cells} cellen)`);
   check(total <= cells * MAX_ITEMS_PER_CELL,
     `en blijft onder het cellenplafond (${total} <= ${cells * MAX_ITEMS_PER_CELL})`);
   // Every kind must occur in a normal world: a kind that never spawns is dead
@@ -165,8 +166,16 @@ function JS(items: ReadonlyArray<ScatterItem>): string {
   check(placed, 'elk item staat in zijn cel, op de grond, met geldige schaal en rotatie');
 
   // A sensible average keeps the world filled without becoming a wall of props.
-  const average = total / cells;
-  check(average > 0.6 && average < 2.5, `gemiddeld ${average.toFixed(2)} props per cel`);
+  // #164: de wereld heeft nu echte zeeën en hellingen; meet de dichtheid op
+  // land, niet over het water dat per definitie leeg is.
+  let dryCells = 0;
+  for (let cz = 0; cz < CELLS_PER_SIDE; cz++) {
+    for (let cx = 0; cx < CELLS_PER_SIDE; cx++) {
+      if (!MAP.isUnderWater((cx + 0.5) * SCATTER_CELL, (cz + 0.5) * SCATTER_CELL)) dryCells++;
+    }
+  }
+  const average = total / Math.max(1, dryCells);
+  check(average > 0.9 && average < 3, `gemiddeld ${average.toFixed(2)} props per landcel (${dryCells} droog)`);
 }
 
 // ---- regels: water en helling ----------------------------------------------
@@ -413,4 +422,5 @@ if (failures > 0) {
   process.exit(1);
 }
 console.log('\nALLE SCATTER-TESTS OK');
+
 

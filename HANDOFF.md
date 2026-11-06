@@ -800,6 +800,32 @@ de wereld tikt door.
 Bewust niet: hostwissel over P2P (handmatige codes) en als de dedicated server
 wegvalt is er niets om over te nemen.
 
+### Schaal (#164, ADR 0014)
+
+De wereld was een maquette: cellen van 1 m en een speler van 1,70 m, maar het
+terrein had een **maximum van 8 m** en golflengtes van 4,5–26 m. Eén schaaltabel
+in `game/scale.ts` legt nu alles vast: 1 unit = 1 m, speler 1,8 m (oog 1,70),
+bouwblok 1 m³, terreinresolutie 1 m, zeeniveau 1,6 m, reliëf **0–48 m** met
+golflengtes 120/40/11/4,5 m, bewerkingsstap 1 m, bereik 2,2 m / plaatsen 1,5 m,
+draf 4,6 m/s, sprong 0,75 m, opstap 1,05 m. De dieren (#165) en de decoratie
+volgen dezelfde maten.
+
+Meting op de nieuwe wereld (seed 1337, 600 × 600 m proefvlak): gemiddelde hoogte
+**7,6 m**, **36,7% onder water**, toppen tot **~40 m**; de decoratie komt op
+**2,0 props per landcel**. De boomgrens en rotsgrens zijn fracties van het
+reliëf in plaats van vaste meters, en de scatterdichtheid is op het wildere
+terrein afgesteld.
+
+Oude saves verliezen hun wereld niet: het wereldstaat-formaat draagt een
+**legacy-eiland** (de oude 192 × 192 m regio met de oude 0–8 m regel), zodat
+ongewijzigde grond op dezelfde hoogte blijft. `STATE_VERSION` en
+`SAVE_VERSION` gingen 13 → 14, `PROTO_VERSION` 14 → 15; de v12-fixture in
+`web/save-game_test.ts` migreert nog steeds naar een sparse delta.
+
+Getest: `game/scale_test.ts` (samenhang van de tabel), de aangepaste
+terrein-/sim-/scatter-/save-tests (63 testbestanden) en de browsercontrole
+(320 controles) op de grotere wereld.
+
 ### Dieren (#165)
 
 Elk dier is opgebouwd uit poten, een lijf, een kop met oren/hoorns/gewei en een
@@ -1116,7 +1142,7 @@ Een release is een vaste procedure, niet iets wat iemand toevallig doet:
 
 Een sessie is klaar met v1 als:
 
-- `npm run check`, `npm run test` (62 testbestanden) en `npm run build:web` groen
+- `npm run check`, `npm run test` (63 testbestanden) en `npm run build:web` groen
   zijn.
 - `node scripts/browser-check.mjs` **drie keer achter elkaar** groen eindigt
   (313 controles).
@@ -1144,7 +1170,7 @@ slijtage, een inventory-UI en een echte dedicated server.
 
 ## Checks voor je begint
 
-`npm run check` + `npm run test` moeten groen zijn (62 testbestanden), en
+`npm run check` + `npm run test` moeten groen zijn (63 testbestanden), en
 `node scripts/browser-check.mjs` hoort te eindigen met "ALLE BROWSERCONTROLES OK"
 (313 controles; het script print het aantal zelf, dus de docs kunnen niet
 stilletjes achterlopen). Het script zoekt `chromium` op de `PATH`; staat die er
@@ -1157,6 +1183,7 @@ lijkt maar het niet is. Hetzelfde geldt voor een machine die krap bij geheugen
 zit: dan start Chromium wel, maar vallen de audio- en springcontroles om. Kijk
 eerst naar `free -m` en `ps aux | grep chrom` voor je code gaat zoeken. De controle gebruikt bewust `127.0.0.1` en niet
 `localhost` (zie `scripts/browser-check.mjs`).
+
 
 
 
