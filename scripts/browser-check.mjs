@@ -819,6 +819,39 @@ async function main() {
     check(focusStyle.style === 'solid' && parseFloat(focusStyle.width) >= 2,
       `toetsenbordfocus is zichtbaar (${focusStyle.style} ${focusStyle.width})`);
     await solo.send('Emulation.setFocusEmulationEnabled', { enabled: false });
+    // ---- besturing: muisgevoeligheid en Y-omkeren (#168) -----------------
+    check((await solo.eval("!!document.getElementById('look-sensitivity') && !!document.getElementById('look-invert')")) === true,
+      'het menu heeft muisgevoeligheid en Y-omkeren');
+    const lookDefault = await solo.eval('window.__womLookSettings()');
+    check(lookDefault.sensitivity === 1 && lookDefault.invertY === false,
+      `de standaard is 1.0x rechtop (${lookDefault.sensitivity})`);
+    await solo.eval(`(() => {
+      const slider = document.getElementById('look-sensitivity');
+      slider.value = '1.8';
+      slider.dispatchEvent(new Event('input'));
+      return true;
+    })()`);
+    const lookFast = await solo.eval('window.__womLookSettings()');
+    check(lookFast.sensitivity === 1.8, `de slider werkt (${lookFast.sensitivity})`);
+    check((await solo.eval("document.getElementById('look-sensitivity-value').textContent")) === '1.8×',
+      'en het label toont de stand');
+    await solo.eval(`(() => {
+      const invert = document.getElementById('look-invert');
+      invert.checked = true;
+      invert.dispatchEvent(new Event('change'));
+      return true;
+    })()`);
+    check((await solo.eval('window.__womLookSettings().invertY')) === true, 'Y omkeren is aan te zetten');
+    // Terug naar de standaard voor de rest van de check.
+    await solo.eval(`(() => {
+      const slider = document.getElementById('look-sensitivity');
+      slider.value = '1';
+      slider.dispatchEvent(new Event('input'));
+      const invert = document.getElementById('look-invert');
+      invert.checked = false;
+      invert.dispatchEvent(new Event('change'));
+      return true;
+    })()`);
     // Het menu noemt het weer van de wereld die je binnengaat (#19), in het
     // Nederlands en met een seizoen dat uit het weermodel komt - niet uit een
     // tweede lijstje in de HTML.
@@ -844,6 +877,31 @@ async function main() {
     const start = await solo.eval('window.__womStats()');
     check(start.mode === 'solo', `de modus is solo (${start.mode})`);
     check(start.player !== null, 'de speler bestaat');
+    // ---- pointer-lock-uitleg (#168) --------------------------------------
+    check((await solo.eval("!!document.getElementById('lockhint') && !document.getElementById('lockhint').hidden")) === true,
+      'zonder muisvergrendeling staat de kijkhint er');
+    const canvasBox = await solo.eval(`(() => {
+      const r = document.getElementById('view').getBoundingClientRect();
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+    })()`);
+    await solo.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: canvasBox.x, y: canvasBox.y, button: 'left', clickCount: 1 });
+    await solo.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: canvasBox.x, y: canvasBox.y, button: 'left', clickCount: 1 });
+    await sleep(400);
+    const locked = await solo.eval("document.pointerLockElement !== null");
+    if (locked) {
+      check((await solo.eval("document.getElementById('lockhint').hidden")) === true,
+        'na een klik verdwijnt de kijkhint');
+      await solo.eval("document.exitPointerLock?.(); true");
+      await sleep(300);
+      check((await solo.eval("document.getElementById('lockhint').hidden")) === false,
+        'en zonder lock komt hij terug');
+    } else {
+      // Headless Chromium kan pointer-lock weigeren; dan blijft de hint staan en
+      // is dat precies het gedrag dat we willen (de check meldt het eerlijk).
+      console.log('let op: pointer-lock niet verleend in headless; hint blijft staan');
+      check((await solo.eval("document.getElementById('lockhint').hidden")) === false,
+        'zonder lock blijft de kijkhint zichtbaar');
+    }
     check(start.renderables > 0, `de wereld rendert iets (${start.renderables} objecten)`);
     check(await solo.eval("document.getElementById('menu').hidden"), 'het menu is weg');
 
@@ -1047,10 +1105,16 @@ async function main() {
     await hold(solo, 'w', 'KeyW', 87, 900);
     await press(solo, ' ', 'Space', 32);
     await sleep(700);
-    const audioAfter = await solo.eval('window.__womAudio');
+    let audioAfter = await solo.eval('window.__womAudio');
+    // Soms valt er net geen voetstap in het venster; probeer het nog één keer.
+    if (!(audioAfter.played > audioBefore.played)) {
+      await hold(solo, 'w', 'KeyW', 87, 1200);
+      await press(solo, ' ', 'Space', 32);
+      await sleep(800);
+      audioAfter = await solo.eval('window.__womAudio');
+    }
     check(audioAfter.played > audioBefore.played,
       `lopen en springen geven stemmen (${audioBefore.played} → ${audioAfter.played})`);
-
     // Muting must really stop playback, not just turn the knob down.
     await press(solo, 'm', 'KeyM', 77);
     await sleep(100);

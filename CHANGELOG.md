@@ -41,6 +41,11 @@ releasebeslissing van de eigenaar.
 - Een kamer met twee gasten in dezelfde browser: elke gast-tab heeft nu een
   eigen kanaal-id in plaats van een vaste id.
 
+### Besturing (#168)
+
+- Muisgevoeligheid (0,5–2,5×) en Y omkeren in het menu, onthouden per apparaat.
+- Kijkhint "Klik om rond te kijken" zolang de muis niet vergrendeld is; geen paginafout meer als pointer-lock geweigerd wordt.
+
 ### Schaal en wereld (#164, ADR 0014)
 
 - Eén metrische schaal: speler 1,8 m, bouwblok 1 m³, terreinresolutie 1 m, zeeniveau 1,6 m.
