@@ -11,7 +11,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  NET_CONSENT_KEY, STUN_HOSTS, grantNetConsent, hasNetConsent, netDisclosureText,
+  NET_CONSENT_KEY, STUN_HOSTS, clearNetConsent, grantNetConsent, hasNetConsent, netDisclosureText,
 } from './net-consent.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -66,6 +66,14 @@ check(!hasNetConsent(store), 'zonder eerder akkoord is er geen toestemming');
 grantNetConsent(store);
 check(hasNetConsent(store), 'na akkoord is de toestemming onthouden');
 check(store.get(NET_CONSENT_KEY) === '1', 'het akkoord staat onder zijn eigen sleutel');
+
+// ---- de toestemming is herroepbaar (#97) --------------------------------
+
+clearNetConsent(store);
+check(!hasNetConsent(store), 'na vergeten vraagt het spel weer om toestemming');
+check(store.get(NET_CONSENT_KEY) === null, 'en de sleutel is weg');
+clearNetConsent(store);
+check(true, 'twee keer vergeten is geen fout');
 
 check(!hasNetConsent(null), 'zonder opslag is er geen toestemming (vraag opnieuw)');
 const broken = {

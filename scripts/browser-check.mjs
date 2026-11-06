@@ -2174,6 +2174,71 @@ async function main() {
     })()`);
     check(moved > 0.5, `de gast beweegt bij de host over de datachannel (${moved.toFixed(2)} m)`);
 
+    // ---- één toestemmingsscherm, onthouden en herroepen (#97) ------------
+    // Een verse pagina: zonder vinkje onthoudt het spel niets, met vinkje wel,
+    // en het menu kan de toestemming weer vergeten.
+    const consentPage = await openPage();
+    const consentRoom = `consent-${process.pid}`;
+    const openConsentHost = async () => {
+      await consentPage.send('Page.navigate', { url: BASE + `?mode=host&p2p&room=${consentRoom}` });
+      await consentPage.waitFor("!!window.__womStats && window.__womStats().link === 'p2p'", 30000,
+        'de hostpagina voor toestemming');
+      await consentPage.waitFor("!!document.getElementById('p2p-steps') && !document.getElementById('p2p-steps').hidden", 20000,
+        'de codewissel van de host');
+    };
+    const askConsent = async () => {
+      await consentPage.eval("document.getElementById('p2p-code').value = 'wom1.verzonnen'; true");
+      await consentPage.eval("document.getElementById('p2p-next').click(); true");
+      await consentPage.waitFor("document.getElementById('net-consent').open", 20000, 'de toestemmingsvraag');
+    };
+    // Eerst naar de echte origin: op about:blank is localStorage verboden.
+    await consentPage.send('Page.navigate', { url: BASE });
+    await consentPage.waitFor("window.__womMode === 'menu'", 15000, 'het menu voor de toestemmingsproef');
+    await consentPage.eval("localStorage.removeItem('wom-net-consent-v1'); true");
+    await openConsentHost();
+    await askConsent();
+    check((await consentPage.eval("!!document.getElementById('net-consent-remember')")) === true,
+      'de toestemmingsvraag heeft een onthoud-vinkje');
+    check((await consentPage.eval("document.getElementById('net-consent-remember').checked")) === true,
+      'en dat staat standaard aan');
+    // Zonder vinkje: akkoord voor deze pagina-load, niets opgeslagen.
+    await consentPage.eval("document.getElementById('net-consent-remember').checked = false; true");
+    await consentPage.eval("document.getElementById('net-consent-yes').click(); true");
+    await sleep(400);
+    check((await consentPage.eval("localStorage.getItem('wom-net-consent-v1')")) === null,
+      'akkoord zonder vinkje wordt niet onthouden');
+
+    // Met vinkje: wel onthouden, en daarna vraagt hij het niet opnieuw.
+    await openConsentHost();
+    await askConsent();
+    await consentPage.eval("document.getElementById('net-consent-yes').click(); true");
+    await sleep(400);
+    check((await consentPage.eval("localStorage.getItem('wom-net-consent-v1')")) === '1',
+      'akkoord met het vinkje wordt onthouden');
+    await consentPage.eval("document.getElementById('p2p-next').click(); true");
+    await sleep(600);
+    check((await consentPage.eval("document.getElementById('net-consent').open")) === false,
+      'en de volgende poging vraagt niet opnieuw');
+
+    // Het menu toont de stand en kan de toestemming vergeten.
+    await consentPage.send('Page.navigate', { url: BASE });
+    await consentPage.waitFor("window.__womMode === 'menu'", 15000, 'het menu na het akkoord');
+    check((await consentPage.eval("document.getElementById('net-consent-menu').checked")) === true,
+      'het menu toont dat de toestemming onthouden is');
+    await consentPage.eval(`(() => {
+      const box = document.getElementById('net-consent-menu');
+      box.checked = false;
+      box.dispatchEvent(new Event('change'));
+      return true;
+    })()`);
+    check((await consentPage.eval("localStorage.getItem('wom-net-consent-v1')")) === null,
+      'herroepen in het menu wist de toestemming');
+    await openConsentHost();
+    await askConsent();
+    check((await consentPage.eval("document.getElementById('net-consent').open")) === true,
+      'en daarna vraagt het spel weer om toestemming');
+    consentPage.close();
+
     // ---- dedicated server (#77) -----------------------------------------
     // Een echt Node-proces naast de browser: de pagina joint via WebSocket en
     // speelt mee. De server wordt hier gestart en na de check weer gestopt.
@@ -2234,6 +2299,7 @@ main().catch((error) => {
   console.error('BROWSERCONTROLE MISLUKT:', error.message);
   process.exit(1);
 });
+
 
 
 

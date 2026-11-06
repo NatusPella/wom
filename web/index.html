@@ -255,6 +255,12 @@
         <p class="hint-small">Klik een actie en druk daarna op de toets die je wilt gebruiken. Gamepad en aanraking blijven gewoon werken.</p>
         <div id="bindlist" class="binds"></div>
       </details>
+      <div class="sep"></div>
+      <details id="online-settings">
+        <summary>Samen spelen</summary>
+        <p class="hint-small">Samen spelen over het internet vraagt je openbare adres op bij een openbare STUN-server. Dat adres gaat naar die server en naar je medespeler; er is geen account en er wordt niets opgeslagen. Haal het vinkje weg om de toestemming te vergeten — de volgende keer vraagt het spel het weer.</p>
+        <label class="row"><input type="checkbox" id="net-consent-menu"> Toestemming onthouden op dit apparaat</label>
+      </details>
     </div>
   </div>
 
@@ -267,6 +273,7 @@
   <dialog id="net-consent">
     <h2>Naar buiten om te verbinden</h2>
     <p id="net-consent-text"></p>
+    <label class="hint-small"><input type="checkbox" id="net-consent-remember" checked> Niet meer vragen op dit apparaat</label>
     <div class="row inline">
       <button id="net-consent-yes" class="primary">Akkoord, verbind</button>
       <button id="net-consent-no">Liever niet</button>
