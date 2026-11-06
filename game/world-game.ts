@@ -19,6 +19,7 @@ import type {
 import type { AnimalState, BlockState, BushState, FireState, PlayerState } from './state.ts';
 import { PlantKind } from './state.ts';
 import { LatestWins, type TerrainMesher } from './terrain-mesh.ts';
+import { viewSpec } from './view-distance.ts';
 import { SPECIES } from './nature.ts';
 import type { TerrainSim } from './sim.ts';
 import { Season, WET_MAX } from './weather.ts';
@@ -36,9 +37,7 @@ import {
 const TERRAIN_ID = 0;
 /** Chunks krijgen elk een eigen renderable (#75); de basis ligt ver buiten de andere ids. */
 const TERRAIN_CHUNK_ID_BASE = 20_000;
-/** Binnen deze afstand (m) tekent een chunk op vol detail, daarbuiten op LOD 2. */
-const CHUNK_NEAR_M = 72;
-const CHUNK_FAR_M = 56;
+/** Adaptief zichtniveau (#99): 0 = vol, 1 = ver, 2 = kort. */
 const WATER_ID = 1;
 const BUSH_BASE_ID = 100;
 const ANIMAL_BASE_ID = 500;
@@ -222,6 +221,7 @@ export class GameWorld implements WorldProvider {
   private localSlot: number;
   private items: Renderable[] = [];
   /** Eén geometry per chunk en LOD-niveau (#75). */
+  private viewLevel = 0;
   private terrainChunks: Array<{
     x: number;
     z: number;
@@ -315,6 +315,12 @@ export class GameWorld implements WorldProvider {
     this.rebuild();
   }
 
+  /** Het adaptieve zichtniveau (#99); 0 = vol detail, hoger = korter kijken. */
+  setViewLevel(level: number): void {
+    if (!Number.isFinite(level)) return;
+    this.viewLevel = Math.max(0, Math.min(2, Math.trunc(level)));
+  }
+
   /** Alle chunks van de wereld, in een vaste volgorde (#75). */
   private chunkCoords(): Array<{ x: number; z: number }> {
     const perSide = Math.max(1, Math.round(WORLD_SIZE / TERRAIN_CHUNK_CELLS));
@@ -350,8 +356,9 @@ export class GameWorld implements WorldProvider {
    */
   private chunkLodFor(chunk: { x: number; z: number; step: number }): number {
     const distance = this.chunkDistance(chunk.x, chunk.z);
-    if (chunk.step === 1) return distance > CHUNK_NEAR_M ? 2 : 1;
-    return distance < CHUNK_FAR_M ? 1 : 2;
+    const spec = viewSpec(this.viewLevel);
+    if (chunk.step === 1) return distance > spec.nearM ? 2 : 1;
+    return distance < spec.farM ? 1 : 2;
   }
 
   /**
@@ -450,16 +457,20 @@ export class GameWorld implements WorldProvider {
     // #75: elke chunk is een eigen renderable met zijn eigen LOD. Verre chunks
     // gebruiken de grove mesh (step 2); de renderer kan ze daardoor ook los
     // cullen in plaats van de hele wereld te tekenen.
-    const terrainItems: Renderable[] = this.terrainChunks.map((chunk, index) => {
+    // #99: het adaptieve niveau bepaalt hoe ver een chunk nog getekend wordt.
+    const spec = viewSpec(this.viewLevel);
+    const terrainItems: Renderable[] = [];
+    this.terrainChunks.forEach((chunk, index) => {
+      if (this.chunkDistance(chunk.x, chunk.z) > spec.maxChunkM) return;
       const step = this.chunkLodFor(chunk);
       chunk.step = step;
       const geometry = chunk.geometries.get(step) ?? chunk.geometries.get(1);
-      return {
+      terrainItems.push({
         id: TERRAIN_CHUNK_ID_BASE + index,
         lod: step - 1,
         geometry: geometry!,
         materialKey: 'terrain',
-      };
+      });
     });
     const items: Renderable[] = [
       ...terrainItems,
@@ -625,6 +636,7 @@ export class GameWorld implements WorldProvider {
 
 export const WORLD_GRID = { samples: TERRAIN_SAMPLES, size: WORLD_SIZE };
 export const BERRY_COLOR = BUSH_BERRY_COLOR;
+
 
 
 

@@ -20,6 +20,7 @@ import type { Transport } from '../contracts/transport.ts';
 import { createRtcPeer, describeRtcError, webrtcSupported } from './webrtc-rtc.ts';
 import { clearNetConsent, grantNetConsent, hasNetConsent, netDisclosureText, NET_CONSENT_KEY } from './net-consent.ts';
 import { loadOnlineChoice, onlineAllowed, saveOnlineChoice, type OnlineChoice } from './online-choice.ts';
+import { initialViewState, nextViewLevel, viewSpec } from '../game/view-distance.ts';
 import { workerMesher, type TerrainMesher } from '../game/terrain-mesh.ts';
 import {
   TOUCH_BUTTONS, applyStick, loadBindings, pollGamepad, rebindKey, releaseTouch, saveBindings,
@@ -452,6 +453,14 @@ async function start(): Promise<void> {
         frameMs: Number(frameAvgMs.toFixed(2)),
         renderables: (window as any).__wom.renderables,
         frames: (window as any).__wom.frames,
+        // #99: welk zichtniveau de automaat (of de check) koos, en hoeveel
+        // chunks er nu getekend worden.
+        view: {
+          level: forcedViewLevel ?? viewState.level,
+          name: viewSpec(forcedViewLevel ?? viewState.level).name,
+          forced: forcedViewLevel !== null,
+          chunks: world.renderables().filter((r) => r.materialKey === 'terrain').length,
+        },
       },
       tick: sim.tick,
       // A guest that has no session yet has NOT joined: reporting true there made
@@ -607,6 +616,25 @@ async function start(): Promise<void> {
     pitch = Math.max(-1.4, Math.min(1.4, pitchRadians));
     return pitch;
   };
+  /**
+   * Dev-hook (#99): lees of forceer het adaptieve zichtniveau. Zonder argument
+   * geeft hij de stand; met een getal forceer je een niveau (voor de check), met
+   * null laat je de automaat weer werken.
+   */
+  (window as any).__womViewDistance = (force?: number | null) => {
+    if (force !== undefined) {
+      forcedViewLevel = force === null ? null : Math.max(0, Math.min(2, Math.trunc(force)));
+      world.setViewLevel(forcedViewLevel ?? viewState.level);
+    }
+    const level = forcedViewLevel ?? viewState.level;
+    return {
+      level,
+      name: viewSpec(level).name,
+      forced: forcedViewLevel !== null,
+      frameMs: Number(frameAvgMs.toFixed(2)),
+      chunks: world.renderables().filter((r) => r.materialKey === 'terrain').length,
+    };
+  };
   (window as any).__womPrecip = () => {
     const b = backend.precipitationSample();
     return { count: backend.drawnPrecipitation(), sample: b };
@@ -635,6 +663,9 @@ async function start(): Promise<void> {
    * raw value flickers too fast to say anything.
    */
   let frameAvgMs = 0;
+  /** Adaptief zichtniveau (#99), en een override voor de controle. */
+  let viewState = initialViewState();
+  let forcedViewLevel: number | null = null;
 
   /**
    * Turn what the sim did since the last frame into sound. The sim emits no
@@ -708,6 +739,15 @@ async function start(): Promise<void> {
       const frameMs = frameNow - lastFrameStart;
       lastFrameStart = frameNow;
       frameAvgMs = frameAvgMs === 0 ? frameMs : frameAvgMs * 0.9 + frameMs * 0.1;
+      if (forcedViewLevel === null) {
+        const next = nextViewLevel(viewState, frameAvgMs);
+        if (next.level !== viewState.level) {
+          viewState = next;
+          world.setViewLevel(viewState.level);
+        } else {
+          viewState = next;
+        }
+      }
       const eye = eyeNow();
       backend.setCamera(eye, yaw, pitch);
       updateSky();
@@ -1807,6 +1847,7 @@ start().catch((error: unknown) => {
   console.error('wom: start mislukt', error);
   hudStatus.textContent = 'Starten mislukte. Zie de console.';
 });
+
 
 
 

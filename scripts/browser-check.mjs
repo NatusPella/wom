@@ -847,6 +847,30 @@ async function main() {
       && terrain.colours.max - terrain.colours.min > 0.2,
       `en de vertexkleuren variëren echt (${terrain && terrain.colours ? `${terrain.colours.min}..${terrain.colours.max}` : 'geen'})`);
 
+    // ---- adaptieve zichtafstand (#99) ------------------------------------
+    // Forceer het korte niveau via de dev-hook: er moeten minder chunks en
+    // minder driehoeken getekend worden; daarna weer vol.
+    const viewFull = await solo.eval('window.__womViewDistance()');
+    check(viewFull.level === 0 && viewFull.name === 'vol',
+      `de automaat begint op vol (${viewFull.level} / ${viewFull.name})`);
+    check(viewFull.chunks === terrain.chunks,
+      `de hook en de stats tellen dezelfde chunks (${viewFull.chunks} vs ${terrain.chunks})`);
+    await solo.eval('window.__womViewDistance(2)');
+    await sleep(300);
+    const viewShort = await solo.eval('window.__womViewDistance()');
+    const shortTerrain = await solo.eval('window.__womStats().terrain');
+    check(viewShort.forced === true && viewShort.level === 2,
+      `het korte niveau is te forceren (${viewShort.level} / ${viewShort.name})`);
+    check(shortTerrain.chunks < terrain.chunks,
+      `en tekent minder chunks (${shortTerrain.chunks} < ${terrain.chunks})`);
+    check(shortTerrain.triangles < terrain.triangles,
+      `met minder driehoeken (${shortTerrain.triangles} < ${terrain.triangles})`);
+    await solo.eval('window.__womViewDistance(0)');
+    await sleep(300);
+    const viewBack = await solo.eval('window.__womStats().terrain');
+    check(viewBack.chunks === terrain.chunks, 'terug op vol tekent weer alle chunks');
+    await solo.eval('window.__womViewDistance(null)');
+
     // Walking must actually move the player.
     await solo.send('Page.bringToFront');
     await sleep(300);
