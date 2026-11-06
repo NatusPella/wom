@@ -186,6 +186,13 @@ volgorde en de Samen-spelen-regel staan in
 `.specs-fire/intents/gde-overnemen/brief.md`. Een broker, openbare sessielijst of
 automatisch zoeken valt bewust af (privacy).
 
+**Wat daarna komt: een rijke wereld en UI.** Na de GDE-praktijken is wom aan de
+beurt: warm-geschilderd UI-fundament (#115), Watch-Dogs-2-achtige wereldprompts
+(#116), deterministische wereldvulling (#117) en een theoretisch eindeloze wereld
+met procedurele chunks en deltas (#118). Dat is **epic #119 "Rijke wereld en
+UI"**; de volgorde staat in `.specs-fire/intents/rijke-wereld/brief.md` en de
+wereldkeuze in **ADR 0013** (`.specs-fire/standards/adr/0013-eindeloze-wereld.md`).
+
 ### Gladheid (#25)
 
 Op natte of bevroren grond is de besturing niet meer onmiddellijk: de speler
@@ -1029,6 +1036,7 @@ lijkt maar het niet is. Hetzelfde geldt voor een machine die krap bij geheugen
 zit: dan start Chromium wel, maar vallen de audio- en springcontroles om. Kijk
 eerst naar `free -m` en `ps aux | grep chrom` voor je code gaat zoeken. De controle gebruikt bewust `127.0.0.1` en niet
 `localhost` (zie `scripts/browser-check.mjs`).
+
 
 
 
