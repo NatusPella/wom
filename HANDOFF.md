@@ -819,6 +819,16 @@ Drie fouten die hier duur waren, staan in de commits en in PR #21 (gemerged als 
   statische server stuurt `cache-control: no-store`. Drie runs achter elkaar
   groen zijn het bewijs, niet één.
 
+## Release
+
+**v1.0.0** is uitgebracht op 2026-11-06: tag `v1.0.0` en een GitHub-release met
+`wom-v1.0.0-web.zip` (dist + `scripts/serve.mjs` + README + LICENSE). De release
+is privé, net als de repo; dit is een testversie voor de eigenaar, geen publieke
+publicatie. Uitpakken, `node scripts/serve.mjs`, http://localhost:8123.
+
+De release-notes staan in de GitHub-release zelf; de inhoud is gelijk aan wat
+hierboven staat (M1–M4, 55 testbestanden, 258 browsercontroles, drie groene runs).
+
 ## Definition of done (v1)
 
 Een sessie is klaar met v1 als:
