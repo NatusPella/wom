@@ -9,7 +9,8 @@
 // browser check stays fast.
 
 import { readFileSync } from 'node:fs';
-import { Heightmap, TERRAIN_CELLS, WATER_LEVEL } from './terrain-data.ts';
+import { TERRAIN_CELLS, WATER_LEVEL } from './terrain-data.ts';
+import { TerrainWorld } from './terrain-world.ts';
 import {
   AMBIENT_BIRD_COUNT,
   MAX_ITEMS_PER_CELL,
@@ -36,7 +37,7 @@ function check(cond: boolean, msg: string) {
 }
 
 const CELLS_PER_SIDE = TERRAIN_CELLS / SCATTER_CELL;
-const MAP = new Heightmap(1337);
+const MAP = new TerrainWorld(1337);
 
 /** Every prop of the whole default world, tagged with its cell. */
 function allItems(seed: number, sampler: ScatterSampler): Array<{ cellX: number; cellZ: number; item: ScatterItem }> {
@@ -101,7 +102,7 @@ const SOFT: ReadonlySet<ScatterKind> = new Set<ScatterKind>([
   check(cellA === cellB, 'en dezelfde cell geeft exact dezelfde items');
 
   // A different seed must not quietly produce the same world.
-  const otherMap = new Heightmap(4242);
+  const otherMap = new TerrainWorld(4242);
   const otherCell = JS(scatterCell(otherMap.seed, 7, 11, otherMap));
   check(otherCell !== cellA, 'een andere seed geeft andere decoratie');
 
@@ -412,3 +413,4 @@ if (failures > 0) {
   process.exit(1);
 }
 console.log('\nALLE SCATTER-TESTS OK');
+
