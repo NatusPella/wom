@@ -1,0 +1,107 @@
+# De Windows-exe en de web-zip van een release bouwen op GitHub (#105, #97-navolging).
+#
+# Zoals GDE: een bestaande release krijgt zijn bijlagen van een Windows-runner,
+# zodat je geen eigen pc nodig hebt. Alleen met de hand te starten
+# (workflow_dispatch), want een tag of release blijft een beslissing van de
+# eigenaar.
+#
+# `ref` is de ref die gebouwd wordt (standaard `main`); `tag` is de bestaande
+# release waar de bijlagen heen gaan. Zo kun je ook een release bijwerken met een
+# nieuwere build zonder de tag te verplaatsen — precies wat we bij v1.0.0 deden
+# toen de Windows-build er nog niet was.
+#
+# Geen code signing: de exe is niet ondertekend. Alleen GITHUB_TOKEN.
+name: Windows-exe en web-zip
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Tag van de bestaande release, bijvoorbeeld v1.0.0'
+        required: true
+        type: string
+      ref:
+        description: 'Ref om te bouwen (leeg = main)'
+        required: false
+        default: main
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: windows-release-${{ inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ inputs.tag }}
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+
+      - name: De release moet bestaan
+        run: |
+          gh release view "$TAG" --json tagName --jq .tagName
+          # Een half getagde release zou anders stil een lege build opleveren.
+          test -n "$TAG"
+
+      - name: npm ci
+        run: npm ci
+
+      - name: npm ci (desktop)
+        run: npm ci --prefix desktop
+
+      - name: Web-build
+        run: npm run build:web
+
+      - name: Portable exe
+        working-directory: desktop
+        run: npx electron-builder --win portable --x64 --publish never
+
+      - name: Controleren
+        run: |
+          ls -l desktop/dist
+          test -s "$(ls desktop/dist/*-portable.exe | head -n 1)"
+          head -c 2 "$(ls desktop/dist/*-portable.exe | head -n 1)" | od -An -c | grep -q 'M   Z'
+
+      - name: Web-zip
+        shell: pwsh
+        run: |
+          $tag = "${{ inputs.tag }}"
+          $version = $tag.TrimStart('v')
+          if (Test-Path stage) { Remove-Item -Recurse -Force stage }
+          New-Item -ItemType Directory -Force stage | Out-Null
+          Copy-Item -Recurse dist stage/dist
+          New-Item -ItemType Directory -Force stage/scripts | Out-Null
+          Copy-Item scripts/serve.mjs stage/scripts/serve.mjs
+          Copy-Item README.md, LICENSE stage
+          Compress-Archive -Path (Join-Path stage '*') -DestinationPath "wom-$version-web.zip"
+          Get-Item "wom-$version-web.zip" | Select-Object Name,Length
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wom-release-${{ inputs.tag }}
+          path: |
+            wom-*-web.zip
+            desktop/dist/*-portable.exe
+
+      - name: Naar de release
+        run: |
+          EXE="$(ls desktop/dist/*-portable.exe | head -n 1)"
+          gh release upload "$TAG" wom-*-web.zip "$EXE" --clobber
+          gh release view "$TAG" --json assets --jq '.assets[].name'
