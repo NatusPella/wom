@@ -13,18 +13,21 @@
 // it is the *rules*, not the world.
 
 import type { GeometryData, RaycastHit, V3 } from '../contracts/world-provider.ts';
+import {
+  LEGACY_WORLD_CELLS, RELIEF_MAX_M, RELIEF_WAVELENGTHS_M, SEA_LEVEL_M, TERRAIN_LEVEL_M,
+} from './scale.ts';
 
 /** Distance between two heightmap samples (one cell). */
-export const CELL_SIZE = 1;
+export const CELL_SIZE = TERRAIN_LEVEL_M;
 /**
  * Size of one terrain chunk in cells (#75). Chunks are the streaming unit:
  * generated on demand, cached, and released outside the streaming radius.
  */
 export const TERRAIN_CHUNK_CELLS = 48;
 /** Water sits at this height; lower ground is flooded. */
-export const WATER_LEVEL = 1.6;
+export const WATER_LEVEL = SEA_LEVEL_M;
 /** Hard upper bound of the terrain height. */
-export const MAX_HEIGHT = 8;
+export const MAX_HEIGHT = RELIEF_MAX_M;
 /**
  * Default radius (in chunks) the renderer should keep resident around the
  * player. A practical bound, not a world border: #118 asks for streaming, not
@@ -40,7 +43,7 @@ export const TERRAIN_STREAM_RADIUS_CHUNKS = 4;
 // does NOT use them any more. Remove them together with the fixed-window mesh
 // builders when the renderer streams chunks (see the integration notes of #118).
 /** LEGACY: old world window used by the fixed-mesh renderer, in cells. */
-export const WORLD_SIZE = 192;
+export const WORLD_SIZE = LEGACY_WORLD_CELLS;
 /** LEGACY: fixed-window cell count. */
 export const TERRAIN_CELLS = WORLD_SIZE / CELL_SIZE;
 /** LEGACY: fixed-window grid points (one more than the cell count). */
@@ -132,19 +135,48 @@ function valueNoise(x: number, z: number, seed: number): number {
 }
 
 /**
- * Continuous terrain height of the base world at (x, z), in metres. Broad value
- * noise builds the rolling hills, finer octaves add soft undulation and a slow
- * sine avoids a "noisey" look. A pure function of (seed, x, z): there is no
- * array behind it, so it works for any coordinate, negative included. Never
- * uses Math.random.
+ * Continuous terrain height of the base world at (x, z), in metres (#164, ADR
+ * 0014). The wavelengths are now tens of metres, so a hill is a landscape
+ * feature instead of a bump: broad hills (120 m), valleys and ridges (40 m),
+ * then ridges and small undulation. The exponent keeps quiet lowlands and a
+ * real coastline, and the ridge term makes a few peaks stand out.
+ *
+ * A pure function of (seed, x, z): there is no array behind it, so it works for
+ * any coordinate, negative included. Never uses Math.random.
  */
 export function generateHeight(x: number, z: number, seed: number): number {
+  const [broadWave, midWave, detailWave, fineWave] = RELIEF_WAVELENGTHS_M;
+  const broad = valueNoise(x / broadWave!, z / broadWave!, seed);
+  const mid = valueNoise(x / midWave!, z / midWave!, seed + 101);
+  const detail = valueNoise(x / detailWave!, z / detailWave!, seed + 202);
+  const fine = valueNoise(x / fineWave!, z / fineWave!, seed + 303);
+  const phase = ((seed % 360) * Math.PI) / 180;
+  const wave = Math.sin(x * 0.028 + z * 0.018 + phase);
+  // Broad shapes carry the relief; the mid octave both carves valleys and, on
+  // its highest ridges, lifts a few peaks towards the maximum.
+  const ridge = Math.max(0, mid - 0.6) * 9;
+  const height = MAX_HEIGHT * 0.96 * Math.pow(broad, 2.2) + ridge
+    + detail * 3 + fine * 1.2 + wave * 1.2 - 7.0;
+  return clamp(height, 0, MAX_HEIGHT);
+}
+
+/**
+ * The terrain rule of the old fixed world (192 x 192 m, heights 0..8), kept for
+ * saves from before ADR 0014. Their unedited ground must not move, so the save
+ * carries a legacy island where this rule applies instead of the new relief.
+ */
+export function legacyGenerateHeight(x: number, z: number, seed: number): number {
   const broad = valueNoise(x / 26, z / 26, seed);
   const mid = valueNoise(x / 11, z / 11, seed + 101);
   const detail = valueNoise(x / 4.5, z / 4.5, seed + 202);
   const phase = ((seed % 360) * Math.PI) / 180;
   const wave = Math.sin(x * 0.11 + z * 0.07 + phase) * 0.45;
-  return clamp(broad * 4.4 + mid * 2.1 + detail * 0.7 + wave - 0.6, 0, MAX_HEIGHT);
+  return clamp(broad * 4.4 + mid * 2.1 + detail * 0.7 + wave - 0.6, 0, 8);
+}
+
+/** Height of one legacy-island grid node (whole metres, 0..8). */
+export function legacyBaseHeightAt(ix: number, iz: number, seed: number): number {
+  return clamp(Math.round(legacyGenerateHeight(ix * CELL_SIZE, iz * CELL_SIZE, seed)), 0, 8);
 }
 
 /**
@@ -212,8 +244,10 @@ export function groundColour(
   g = lerp(g, DIRT[1], slope * 0.85);
   b = lerp(b, DIRT[2], slope * 0.85);
 
-  // The highest tops are bare rock.
-  const rock = smoothstep(clamp01((height - 5.6) / 1.6));
+  // The highest tops are bare rock (#164): a fraction of the relief, so the
+  // tree line sits at the same kind of altitude on every new world.
+  const treeLine = MAX_HEIGHT * 0.62;
+  const rock = smoothstep(clamp01((height - treeLine) / (MAX_HEIGHT * 0.14)));
   r = lerp(r, ROCK[0], rock);
   g = lerp(g, ROCK[1], rock);
   b = lerp(b, ROCK[2], rock);
@@ -518,3 +552,6 @@ export function buildWaterChunkGeometry(chunkX: number, chunkZ: number): Geometr
   const indices = new Uint32Array([0, 1, 2, 2, 1, 3]);
   return { positions, normals, uvs, indices };
 }
+
+
+

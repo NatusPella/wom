@@ -15,7 +15,7 @@ import type { Sim } from '../contracts/sim.ts';
 import { decodeState, encodeState } from '../game/state.ts';
 
 /** Bumped whenever the meaning of a serialized Sim changes. */
-export const SAVE_VERSION = 13;
+export const SAVE_VERSION = 14;
 
 /**
  * Upgrades for saves written by older builds. The shape of each entry is
@@ -65,6 +65,7 @@ export const SAVE_MIGRATIONS: Record<number, Migration> = {
   10: upgradeSave,
   11: upgradeSave,
   12: upgradeSave,
+  13: upgradeSave,
 };
 
 /** base64 for a byte array, in chunks (String.fromCharCode(...bytes) overflows the argument limit). */
@@ -148,3 +149,4 @@ export function browserStorage(): Storage {
     };
   }
 }
+

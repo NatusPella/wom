@@ -102,6 +102,7 @@ presentatie, het weer en de kou blijven hetzelfde.
 - **Uitbouw**: `epics/07-uitbouw.md` (materiaal, natuur, grotere wereld, dedicated server).
 - **GDE-praktijken**: `epics/08-gde-overnemen.md` (toestemming, onboarding, prestatie, hostwissel, release).
 - **Rijke wereld en UI**: `epics/09-rijke-wereld.md` (warm-geschilderd UI, wereldprompts, vulling, eindeloze wereld).
+- **Schaal en wereld**: **ADR 0014** (`.specs-fire/standards/adr/0014-schaal.md`) — 1 unit = 1 m, speler 1,8 m, reliëf 0–48 m, bouwgrid 1 m.
 - **Uitvoerbare contracten**: `contracts/` (TypeScript; `npm run check` = `tsc --noEmit`).
 - **Epics**: `epics/` — één GitHub-issue-body per epic.
 - **Stand, definitie van klaar en wat nog op echte hardware moet**: `HANDOFF.md`.
@@ -146,6 +147,7 @@ tabs om te bewijzen dat de invoer van de gast het lichaam op de host beweegt.
 ## Licentie
 
 GPL-3.0-only. De volledige tekst staat in [LICENSE](LICENSE).
+
 
 
 

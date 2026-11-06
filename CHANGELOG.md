@@ -41,6 +41,13 @@ releasebeslissing van de eigenaar.
 - Een kamer met twee gasten in dezelfde browser: elke gast-tab heeft nu een
   eigen kanaal-id in plaats van een vaste id.
 
+### Schaal en wereld (#164, ADR 0014)
+
+- Eén metrische schaal: speler 1,8 m, bouwblok 1 m³, terreinresolutie 1 m, zeeniveau 1,6 m.
+- Nieuw reliëf tot 48 m met golflengtes 120/40/11/4,5 m; gemiddeld 7,6 m en 36,7% water op het proefvlak; boom- en rotsgrens als fracties van het reliëf.
+- Oude saves houden hun 192 × 192 m grond via een legacy-eiland; STATE/SAVE 14, PROTO 15.
+- Dieren zijn echte lichamen met poten, kop en maat per soort (#165).
+
 ### Documentatie
 
 - `CHANGELOG.md` (dit bestand) en een releasechecklist in `HANDOFF.md`.
@@ -63,3 +70,4 @@ Windows-exe op de GitHub-release.
   server met echte persistentie.
 - **Kwaliteit**: 55 testbestanden en 258 browsercontroles, drie opeenvolgende
   runs groen; GPL-3.0-only.
+

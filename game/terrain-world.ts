@@ -23,6 +23,7 @@ import {
   baseHeightAt,
   clamp,
   gradientNormal,
+  legacyBaseHeightAt,
 } from './terrain-data.ts';
 import type { TerrainNode } from './terrain-delta.ts';
 
@@ -59,9 +60,22 @@ interface CachedChunk extends TerrainChunk {
 }
 
 /** Options for the procedural world; the defaults are what the game uses. */
+/**
+ * A saved world from before ADR 0014: inside this square the old 0..8 m
+ * terrain rule applies, so unedited ground does not move when an old save is
+ * opened in the endless world.
+ */
+export interface LegacyIsland {
+  x0: number;
+  z0: number;
+  size: number;
+}
+
 export interface TerrainWorldOptions {
   /** Maximum resident chunks; older chunks are dropped first. */
   maxCachedChunks?: number;
+  /** Old fixed-world region saved before ADR 0014, if any. */
+  legacyIsland?: LegacyIsland | null;
 }
 
 /** Key for the sparse delta map; supports negative coordinates. */
@@ -88,10 +102,13 @@ export class TerrainWorld {
    * know whether a chunk it cached is still current.
    */
   private revision = 0;
+  /** Old fixed-world region (#164); null for worlds generated with the new relief. */
+  legacyIsland: LegacyIsland | null = null;
 
   constructor(seed: number, options: TerrainWorldOptions = {}) {
     this.seed = seed >>> 0;
     this.maxCachedChunks = Math.max(1, Math.trunc(options.maxCachedChunks ?? DEFAULT_MAX_CACHED_CHUNKS));
+    this.legacyIsland = options.legacyIsland ?? null;
   }
 
   // ---- base + deltas -------------------------------------------------------
@@ -109,7 +126,17 @@ export class TerrainWorld {
   /** Quantised height of one grid node: base + delta. Pure per (seed, deltas). */
   heightAtNode(ix: number, iz: number): number {
     const override = this.overrides.get(nodeKey(ix, iz));
-    return override !== undefined ? override : baseHeightAt(ix, iz, this.seed);
+    return override !== undefined ? override : this.baseAt(ix, iz);
+  }
+
+  /** The unedited ground under a node: new relief, or the legacy island's rule. */
+  baseAt(ix: number, iz: number): number {
+    const island = this.legacyIsland;
+    if (island && ix >= island.x0 && iz >= island.z0
+      && ix < island.x0 + island.size && iz < island.z0 + island.size) {
+      return legacyBaseHeightAt(ix, iz, this.seed);
+    }
+    return baseHeightAt(ix, iz, this.seed);
   }
 
   /** Bilinearly interpolated height in metres, defined for every coordinate. */
@@ -157,7 +184,7 @@ export class TerrainWorld {
     const value = clamp(Math.round(height), 0, MAX_HEIGHT);
     const current = this.heightAtNode(ix, iz);
     if (value === current) return false;
-    const base = baseHeightAt(ix, iz, this.seed);
+    const base = this.baseAt(ix, iz);
     if (value === base) this.overrides.delete(nodeKey(ix, iz));
     else this.overrides.set(nodeKey(ix, iz), value);
     this.invalidateNode(ix, iz);
@@ -216,12 +243,13 @@ export class TerrainWorld {
   }
 
   /** Rebuild the world from a save: a seed and its sparse deltas. */
-  reset(seed: number, nodes: ReadonlyArray<TerrainNode> = []): void {
+  reset(seed: number, nodes: ReadonlyArray<TerrainNode> = [], legacyIsland: LegacyIsland | null = null): void {
     this.seed = seed >>> 0;
+    this.legacyIsland = legacyIsland;
     this.overrides.clear();
     for (const node of nodes) {
       const value = clamp(Math.round(node.height), 0, MAX_HEIGHT);
-      if (value !== baseHeightAt(node.ix, node.iz, this.seed)) {
+      if (value !== this.baseAt(node.ix, node.iz)) {
         this.overrides.set(nodeKey(node.ix, node.iz), value);
       }
     }
@@ -456,3 +484,4 @@ export class TerrainWorld {
     }
   }
 }
+

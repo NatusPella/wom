@@ -376,7 +376,11 @@ export class GameWorld implements WorldProvider {
       for (const kind of SCATTER_KINDS) perKind[kind] += chunk.perKind[kind];
       if (this.chunkDistance(chunk.x, chunk.z) > spec.maxChunkM) return;
       const sparse = (this.terrainChunks[index]?.step ?? 1) === 2;
-      drawn += sparse ? chunk.sparseCount : chunk.detailCount;
+      const count = sparse ? chunk.sparseCount : chunk.detailCount;
+      // Alleen chunks met props worden getekend (#117); de teller moet daarmee
+      // gelijk lopen als de renderables.
+      if (count === 0) return;
+      drawn += count;
       triangles += sparse ? chunk.sparseTriangles : chunk.detailTriangles;
       drawnMeshes++;
     });
@@ -629,10 +633,14 @@ export class GameWorld implements WorldProvider {
     this.scatterChunks.forEach((chunk, index) => {
       if (this.chunkDistance(chunk.x, chunk.z) > spec.maxChunkM) return;
       const step = this.terrainChunks[index]?.step ?? 1;
+      const geometry = step === 1 ? chunk.detail : chunk.sparse;
+      // Een chunk zonder props (diep water, rotswand) levert geen mesh op;
+      // een lege renderable zou alleen tekenwerk en verwarring kosten.
+      if (geometry.positions.length === 0) return;
       items.push({
         id: SCATTER_CHUNK_ID_BASE + index,
         lod: step - 1,
-        geometry: step === 1 ? chunk.detail : chunk.sparse,
+        geometry,
         materialKey: 'scatter',
       });
     });
@@ -821,6 +829,7 @@ export class GameWorld implements WorldProvider {
 
 export const WORLD_GRID = { samples: TERRAIN_SAMPLES, size: WORLD_SIZE };
 export const BERRY_COLOR = BUSH_BERRY_COLOR;
+
 
 
 

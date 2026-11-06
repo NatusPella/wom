@@ -118,7 +118,7 @@ function emptyWorld(seed: number): WorldState {
   check(fresh.length < 64, `een lege wereld is een paar bytes (${fresh.length})`);
   const decoded = decodeState(fresh)!;
   check(decoded.deltas.length === 0, 'zonder bewerkingen zijn er geen deltas');
-  check(STATE_VERSION === 13, `de staatsversie is 13 (${STATE_VERSION})`);
+  check(STATE_VERSION === 14, `de staatsversie is opgehoogd (${STATE_VERSION})`);
 }
 
 // Corrupt bytes are "no world", never a throw into the frame loop.
@@ -134,3 +134,4 @@ if (failures > 0) {
   process.exit(1);
 }
 console.log('\nALLE STATE-TESTS OK');
+

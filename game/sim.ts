@@ -342,6 +342,8 @@ export class TerrainSim implements Sim {
       fires: this.fires,
       blocks: this.blocks,
       rngState: this.rngState,
+      // #164: old saves carry their fixed-world island inside the endless world.
+      legacyIsland: this.map.legacyIsland,
     };
     // #118: seed + sparse deltas, no heightmap (ADR 0013).
     return encodeState(state, this.map.deltaNodes());
@@ -352,7 +354,7 @@ export class TerrainSim implements Sim {
     if (!decoded) return;
     const { state, deltas } = decoded;
     this.seed = state.seed;
-    this.map.reset(state.seed, deltas);
+    this.map.reset(state.seed, deltas, state.legacyIsland ?? null);
     this.tickCount = state.tick;
     this.rngState = state.rngState;
     this.players = new Map(state.players.map((p) => [p.slot, p]));
@@ -1259,13 +1261,26 @@ export class TerrainSim implements Sim {
           break;
         }
         case AnimalAction.FLEE: {
-          if (!threat) {
-            animal.action = AnimalAction.WANDER;
-            break;
+          // Vluchten kan van de speler zijn of van een roofdier (#72, #164: een
+          // vogel die voor een wolf vlucht moet ook echt wegvliegen, niet
+          // meteen "niets aan de hand" worden).
+          let fleeX: number;
+          let fleeZ: number;
+          if (threat) {
+            fleeX = threat.x;
+            fleeZ = threat.z;
+          } else {
+            const predator = this.nearestPredator(animal);
+            if (!predator) {
+              animal.action = AnimalAction.WANDER;
+              break;
+            }
+            fleeX = predator.x / 100;
+            fleeZ = predator.z / 100;
           }
-          const d = Math.hypot(threat.x - x, threat.z - z) || 1;
-          dirX = (x - threat.x) / d;
-          dirZ = (z - threat.z) / d;
+          const d = Math.hypot(fleeX - x, fleeZ - z) || 1;
+          dirX = (x - fleeX) / d;
+          dirZ = (z - fleeZ) / d;
           speed = species.fleeSpeed;
           break;
         }
@@ -1347,7 +1362,10 @@ export class TerrainSim implements Sim {
       // Hoogte (#71): een vogel klimt naar zijn kruishoogte en zakt naar de grond
       // voor drinken, grazen en rusten.
       if (species.canFly) {
-        const targetY = animal.action === AnimalAction.FLY ? Math.round((species.cruiseHeight ?? 0) * 100) : 0;
+        // Een vogel die vlucht, stijgt ook op: rennen op de grond ziet er
+        // kapot uit en een roofdier haalt hem dan altijd in.
+        const airborne = animal.action === AnimalAction.FLY || animal.action === AnimalAction.FLEE;
+        const targetY = airborne ? Math.round((species.cruiseHeight ?? 0) * 100) : 0;
         const climb = Math.round(((species.flySpeed ?? species.walkSpeed) * 100) / STEP_HZ);
         if (animal.y < targetY) animal.y = Math.min(targetY, animal.y + climb);
         else if (animal.y > targetY) animal.y = Math.max(targetY, animal.y - climb);
@@ -1520,6 +1538,22 @@ export class TerrainSim implements Sim {
       if (!species.predator) continue;
       const d = Math.hypot(other.x / 100 - animal.x / 100, other.z / 100 - animal.z / 100);
       if (d < best) best = d;
+    }
+    return best;
+  }
+
+  /** Het dichtstbijzijnde roofdier, voor een prooi die vlucht (ook zonder speler in de buurt). */
+  private nearestPredator(animal: AnimalState): AnimalState | null {
+    let best: AnimalState | null = null;
+    let bestDistance = Infinity;
+    for (const other of this.animals) {
+      if (other.id === animal.id) continue;
+      if (!speciesOf(other).predator) continue;
+      const d = Math.hypot(other.x / 100 - animal.x / 100, other.z / 100 - animal.z / 100);
+      if (d < bestDistance) {
+        bestDistance = d;
+        best = other;
+      }
     }
     return best;
   }
@@ -1704,6 +1738,8 @@ function speciesOf(animal: AnimalState): Species {
 function restoreAnimal(a: AnimalState): AnimalState {
   return a;
 }
+
+
 
 
 

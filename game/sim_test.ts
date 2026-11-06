@@ -275,8 +275,10 @@ function drive(sim: TerrainSim, steps: number): void {
 
 /** Any point in the shallows: under the waterline nowhere, at most 0.3 above. */
 function findShallow(sim: TerrainSim): { x: number; z: number } {
-  for (let z = 2; z < 94; z += 0.5) {
-    for (let x = 2; x < 94; x += 0.5) {
+  // #164: de wereld is groter en heeft echte kusten; zoek wijd genoeg. De
+  // stap is een halve meter, want de waterkant zit tussen twee hele nodes.
+  for (let z = 2; z < 300; z += 0.5) {
+    for (let x = 2; x < 300; x += 0.5) {
       const h = sim.heightAt(x, z);
       if (h > 1.6 && h <= 1.9) return { x, z };
     }
@@ -284,8 +286,8 @@ function findShallow(sim: TerrainSim): { x: number; z: number } {
   // Fall back to the wettest spot we can find, so the test still exercises USE.
   let best = { x: 48, z: 48 };
   let bestHeight = Infinity;
-  for (let z = 2; z < 94; z += 1) {
-    for (let x = 2; x < 94; x += 1) {
+  for (let z = 2; z < 300; z += 1) {
+    for (let x = 2; x < 300; x += 1) {
       const h = sim.heightAt(x, z);
       if (h < bestHeight) { bestHeight = h; best = { x, z }; }
     }
@@ -569,6 +571,8 @@ if (failures > 0) {
 }
 
 console.log('\nALLE SIM-TESTS OK');
+
+
 
 
 
