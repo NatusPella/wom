@@ -727,6 +727,27 @@ de vraag over, want dan heb je zelf al gekozen.
 Getest: `web/online-choice_test.ts` en de browsercontrole (tien checks: de vraag,
 alleen, onthouden, de schakelaar, herladen en meedoen).
 
+### Adaptieve zichtafstand (#99)
+
+De chunk-LOD schuift mee met de gemeten frame-tijd: eerst afstand, dan pas
+resolutie. `game/view-distance.ts` is de pure regel met drie niveaus (vol, ver,
+kort) en hysteresis: één langzame frame doet niets, een seconde boven 32 ms zakt
+één niveau, en pas na drie seconden onder 20 ms stijgt hij weer. Niveau 0 tekent
+alle chunks met vol detail tot 72 m; niveau 2 begint het volle detail op 34 m,
+zakt daarna naar step 2 en tekent alleen chunks binnen 105 m.
+
+De dev-hook `__womViewDistance()` leest de stand; `__womViewDistance(2)` forceert
+een niveau en `__womViewDistance(null)` geeft de automaat terug.
+`__womStats().perf.view` toont niveau, naam, of het geforceerd is en hoeveel
+chunks er getekend worden.
+
+Meting in de browsercontrole (SwiftShader): vol = 16 chunks / 28.800 driehoeken;
+geforceerd kort = 8 chunks / 12.672 driehoeken. Dat is de bedoelde besparing, geen
+fps-belofte.
+
+Getest: `game/view-distance_test.ts` (grenzen en hysteresis) en de
+browsercontrole: forcering, minder chunks en driehoeken, en terug naar vol.
+
 ### Terrein-look (#37)
 
 Het terrein had al een palet per hoogte (gras, strand, zeebodem, aarde op
@@ -898,10 +919,10 @@ hierboven staat (M1–M4, 55 testbestanden, 258 browsercontroles, drie groene ru
 
 Een sessie is klaar met v1 als:
 
-- `npm run check`, `npm run test` (56 testbestanden) en `npm run build:web` groen
+- `npm run check`, `npm run test` (57 testbestanden) en `npm run build:web` groen
   zijn.
 - `node scripts/browser-check.mjs` **drie keer achter elkaar** groen eindigt
-  (276 controles).
+  (282 controles).
 - Elke wijziging aan `Sim` of `contracts/sim.ts` een determinisme-test heeft;
   elke wijziging aan de staat `STATE_VERSION` én `PROTO_VERSION` omhoog doet
   (ADR 0009) met een migratie en een lezer voor de oude vorm.
@@ -926,9 +947,9 @@ slijtage, een inventory-UI en een echte dedicated server.
 
 ## Checks voor je begint
 
-`npm run check` + `npm run test` moeten groen zijn (56 testbestanden), en
+`npm run check` + `npm run test` moeten groen zijn (57 testbestanden), en
 `node scripts/browser-check.mjs` hoort te eindigen met "ALLE BROWSERCONTROLES OK"
-(276 controles; het script print het aantal zelf, dus de docs kunnen niet
+(282 controles; het script print het aantal zelf, dus de docs kunnen niet
 stilletjes achterlopen). Het script zoekt `chromium` op de `PATH`; staat die er
 niet, zet dan `CHROME` naar je browser, bijvoorbeeld
 `CHROME="C:\Program Files\Google\Chrome\Application\chrome.exe"` op Windows.
@@ -939,6 +960,7 @@ lijkt maar het niet is. Hetzelfde geldt voor een machine die krap bij geheugen
 zit: dan start Chromium wel, maar vallen de audio- en springcontroles om. Kijk
 eerst naar `free -m` en `ps aux | grep chrom` voor je code gaat zoeken. De controle gebruikt bewust `127.0.0.1` en niet
 `localhost` (zie `scripts/browser-check.mjs`).
+
 
 
 
