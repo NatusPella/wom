@@ -1175,3 +1175,4 @@ eerst naar `free -m` en `ps aux | grep chrom` voor je code gaat zoeken. De contr
 
 
 
+

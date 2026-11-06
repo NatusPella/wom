@@ -68,6 +68,22 @@ const SCATTER_CHUNK_ID_BASE = 10_000;
 /** #117: de ambient-vogels staan boven de decoratie in de id-ruimte. */
 const AMBIENT_BIRD_ID_BASE = 15_000;
 
+/**
+ * De render-id-groepen (#153). Elke soort heeft een eigen basis ver uit elkaar,
+ * zodat een blok of vuur nooit de id van een chunk of decoratie kan krijgen.
+ * De test in world-game_test bewaakt dat de bereiken niet overlappen.
+ */
+export const RENDER_ID_BASES = {
+  plant: BUSH_BASE_ID,
+  animal: ANIMAL_BASE_ID,
+  player: PLAYER_BASE_ID,
+  scatter: SCATTER_CHUNK_ID_BASE,
+  ambient: AMBIENT_BIRD_ID_BASE,
+  terrain: TERRAIN_CHUNK_ID_BASE,
+  block: BLOCK_BASE_ID,
+  fire: FIRE_BASE_ID,
+} as const;
+
 /** A capsule-ish body: a box is enough for the low-poly look and cheap. */
 function buildBox(width: number, height: number, depth: number, colour: [number, number, number]): GeometryData {
   const hx = width / 2;

@@ -481,7 +481,7 @@ async function makeBlockFieldSave() {
  * Press 2, the hotbar must switch to stone, place, and the block must be stone
  * and cost two wood.
  */
-async function makeHotbarSave() {
+async function makeHotbarSave(hotbar = 0) {
   const { TerrainSim } = await import('../game/sim.ts');
   const { WATER_LEVEL } = await import('../game/terrain-data.ts');
   const { SAVE_VERSION } = await import('../web/save-game.ts');
@@ -502,6 +502,8 @@ async function makeHotbarSave() {
   }
   player.yaw = 0;
   player.wood = 3;
+  // #143: een bewaard hotbarvak hoort bij de speler.
+  player.hotbar = hotbar;
   const bytes = sim.serialize();
   return { version: SAVE_VERSION, data: Buffer.from(bytes).toString('base64') };
 }
@@ -740,6 +742,22 @@ async function main() {
     check(firstStartOpen, 'de eerste start vraagt of je meedoet');
     const firstStartText = await solo.eval("document.getElementById('first-start').textContent");
     check(/openbare/i.test(firstStartText), 'met eerlijke uitleg over je adres');
+    // #154: wegklikken (Escape/close) is geen "meedoen"; Samen spelen blijft uit.
+    await solo.eval("document.getElementById('first-start').close(); true");
+    await sleep(150);
+    check((await solo.eval("document.getElementById('start-host').disabled")) === true,
+      'een weggeklikte vraag houdt Samen spelen uit');
+    // De schakelaar in het menu is de echte weg terug; daarna de vraag opnieuw
+    // tonen om de rest van de eerste-startflow te testen.
+    await solo.eval(`(() => {
+      const box = document.getElementById('online-choice-menu');
+      box.checked = true;
+      box.dispatchEvent(new Event('change'));
+      return true;
+    })()`);
+    check((await solo.eval("document.getElementById('start-host').disabled")) === false,
+      'en de menu-schakelaar zet Samen spelen weer aan');
+    await solo.eval("document.getElementById('first-start').showModal(); true");
     await solo.eval("document.getElementById('first-start-alone').click(); true");
     await sleep(200);
     check((await solo.eval("document.getElementById('first-start').open")) === false,
@@ -922,10 +940,12 @@ async function main() {
     const bird1 = (await solo.eval('window.__womScatter()')).ambient;
     check(bird1.birds === 5 && Math.hypot(bird1.x - bird0.x, bird1.z - bird0.z) > 0.1,
       `de ambient-vogels bewegen (${bird1.birds}, ${Math.hypot(bird1.x - bird0.x, bird1.z - bird0.z).toFixed(2)} m)`);
+    await sleep(400);
     const scatterTri1 = (await solo.eval('window.__womScatter()')).triangles;
     await sleep(500);
     const scatterTri2 = (await solo.eval('window.__womScatter()')).triangles;
-    check(scatterTri1 === scatterTri2, 'en de decoratie wordt niet per frame opnieuw gemesht');
+    check(scatterTri1 === scatterTri2,
+      `en de decoratie wordt niet per frame opnieuw gemesht (${scatterTri1} vs ${scatterTri2})`);
 
     // Walking must actually move the player.
     await solo.send('Page.bringToFront');
@@ -1493,7 +1513,8 @@ async function main() {
     const gainBare = woodBare - beforeAxe.wood;
     check(gainBare >= 1, `zonder bijl levert hout sprokkelen één per stap (${gainBare})`);
     const whyAxe = await solo.eval("document.getElementById('why').textContent");
-    check(/bijl: C maakt/.test(whyAxe), `de HUD zegt dat C een bijl maakt (${whyAxe})`);
+    // #159: de hint noemt de actie, geen hardcoded toets (craften is herbindbaar).
+    check(/bijl: maak er een/.test(whyAxe), `de HUD zegt dat je een bijl kunt maken (${whyAxe})`);
     await press(solo, 'c', 'KeyC', 67);
     await sleep(250);
     const crafted = await solo.eval('window.__womStats().player');
@@ -1653,6 +1674,29 @@ async function main() {
     check(stoneNow.blockCells[0].kind === 1, `en het is steen (${stoneNow.blockCells[0].kind})`);
     check(stoneNow.player.wood === 1, `steen kost twee hout (${stoneNow.player.wood})`);
     check(stoneNow.drawnBlocks === 1, 'en het steenblok wordt getekend');
+    await solo.eval("localStorage.removeItem('wom-save-v1'); true");
+
+    // ---- hotbarvak overleeft een herlaadbeurt (#143) ----------------------
+    // De save bewaart het gekozen vak; cijfer 5 bestaat niet (vier vakken) en
+    // mag de HUD niet laten afwijken van de sim.
+    const restoredHotbarSave = await makeHotbarSave(2);
+    await solo.eval(`localStorage.setItem('wom-save-v1', ${JSON.stringify(JSON.stringify(restoredHotbarSave))})`);
+    await solo.send('Page.navigate', { url: BASE });
+    await solo.waitFor("window.__womMode === 'menu'", 15000, 'het menu met het bewaarde hotbarvak');
+    await solo.eval("document.getElementById('start-solo').click()");
+    await solo.waitFor('!!window.__womStats && window.__womStats().frames > 10', 30000, 'de wereld met het bewaarde hotbarvak');
+    check((await solo.eval('window.__womStats().player.hotbar')) === 2,
+      'het gekozen hotbarvak komt uit de save');
+    check((await solo.eval('window.__womUi().hotbar.activeIndex')) === 2,
+      'en de HUD toont hetzelfde vak');
+    await press(solo, '5', 'Digit5', 53);
+    await sleep(250);
+    check((await solo.eval('window.__womUi().hotbar.activeIndex')) === 2,
+      'cijfer 5 kiest geen niet-bestaand vak');
+    await press(solo, '4', 'Digit4', 52);
+    await sleep(250);
+    check((await solo.eval('window.__womUi().hotbar.activeIndex')) === 3,
+      'cijfer 4 kiest het laatste echte vak');
     await solo.eval("localStorage.removeItem('wom-save-v1'); true");
 
     // ---- een muur van drie breed (#67) -----------------------------------
@@ -1927,7 +1971,8 @@ async function main() {
       tick: window.__womStats().tick,
     })`);
     check(coldHud.weather.startsWith(winterMenu.line), `de HUD noemt hetzelfde moment als het menu (${coldHud.weather})`);
-    check(/^kou: /.test(coldHud.why), `de HUD legt uit wat de kou met je doet (${coldHud.why})`);
+    // #141: gladheid staat nu voor het weeradvies; de kou-uitleg moet er nog zijn.
+    check(/kou: /.test(coldHud.why), `de HUD legt uit wat de kou met je doet (${coldHud.why})`);
     check(/eet sneller/.test(coldHud.why) && /drinkt langzamer/.test(coldHud.why),
       'en noemt beide kanten, in gewone taal');
     check(coldHud.cold === true, 'de weermarkering staat op koud');
@@ -2556,6 +2601,8 @@ main().catch((error) => {
   console.error('BROWSERCONTROLE MISLUKT:', error.message);
   process.exit(1);
 });
+
+
 
 
 

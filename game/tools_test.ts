@@ -54,8 +54,11 @@ function atBareBush(sim: TerrainSim): void {
   check(woodPerPickup(Tool.AXE) === AXE_WOOD_PER_PICKUP,
     `met bijl ${AXE_WOOD_PER_PICKUP}`);
 
-  check(toolExplanation(Tool.NONE, AXE_WOOD_COST)?.includes('C') === true,
-    'de HUD noemt de toets waarmee je de bijl maakt');
+  // #159: craften is herbindbaar, dus de hint noemt geen hardcoded toets meer.
+  check(toolExplanation(Tool.NONE, AXE_WOOD_COST)?.includes('C') === false,
+    'de HUD noemt geen hardcoded toets voor het maken van de bijl');
+  check(toolExplanation(Tool.NONE, AXE_WOOD_COST)?.includes('bijl') === true,
+    'maar wel de actie: een bijl maken');
   check(toolExplanation(Tool.AXE, 99)?.includes('pikhouweel') === true,
     'en met een bijl noemt hij de pikhouweel');
   check(toolExplanation(Tool.NONE, AXE_WOOD_COST - 1) === null, 'met te weinig hout zegt hij niets');
@@ -239,5 +242,6 @@ if (failures > 0) {
   process.exit(1);
 }
 console.log('\nALLE GEREEDSCHAP-TESTS OK');
+
 
 
