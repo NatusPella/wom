@@ -14,10 +14,12 @@
 // the host and its guests in exact agreement. Pure: bytes in, bytes out.
 
 import { Reader, Writer } from './codec.ts';
-import { baseHeightAt } from './terrain-data.ts';
+import { legacyBaseHeightAt } from './terrain-data.ts';
+import { LEGACY_WORLD_CELLS } from './scale.ts';
+import type { LegacyIsland } from './terrain-world.ts';
 import type { TerrainDelta, TerrainNode } from './terrain-delta.ts';
 
-export const STATE_VERSION = 13;
+export const STATE_VERSION = 14;
 /**
  * Older formats stay readable. A save is a player's world; adding a field must
  * never make it vanish from the menu.
@@ -185,6 +187,12 @@ export interface WorldState {
   blocks: BlockState[];
   /** The PRNG cursor, so a deserialized world continues identically. */
   rngState: number;
+  /**
+   * Old fixed-world region (#164, ADR 0014): saves from before the scale change
+   * carry their 192 x 192 m island, where the old 0..8 m terrain rule applies.
+   * New worlds have none.
+   */
+  legacyIsland?: LegacyIsland | null;
 }
 
 // ---- snapshot (delta) ------------------------------------------------------
@@ -287,6 +295,14 @@ export function encodeState(state: WorldState, deltas: ReadonlyArray<TerrainNode
   w.u32(state.rngState);
 
   writeFullTerrainDeltas(w, deltas);
+  // v14: the legacy island, if this world came from before ADR 0014.
+  const legacy = state.legacyIsland ?? null;
+  w.u8(legacy ? 1 : 0);
+  if (legacy) {
+    w.i32(legacy.x0);
+    w.i32(legacy.z0);
+    w.u16(legacy.size);
+  }
 
   w.u8(state.players.length);  for (const p of state.players) writePlayer(w, p);
 
@@ -318,6 +334,11 @@ export function decodeState(bytes: Uint8Array): { state: WorldState; deltas: Ter
     // one that was saved (migration, ADR 0013).
     const deltas = version >= 13 ? readTerrainDeltaNodes(r, version, true) : readLegacyHeightsAsDeltas(r, seed);
     if (deltas === null) return null;
+    // v14: the legacy island follows the deltas. Every older save came from the
+    // fixed 192 x 192 m world (ADR 0014), so it carries that island implicitly.
+    const legacyIsland: LegacyIsland | null = version >= 14
+      ? (r.u8() === 1 ? { x0: r.i32(), z0: r.i32(), size: r.u16() } : null)
+      : { x0: 0, z0: 0, size: LEGACY_WORLD_CELLS };
 
     const players: PlayerState[] = [];
     const playerCount = r.u8();
@@ -339,7 +360,7 @@ export function decodeState(bytes: Uint8Array): { state: WorldState; deltas: Ter
 
     const blocks = version >= 7 ? readBlocks(r, version) : [];
 
-    return { state: { seed, tick, players, animals, bushes, fires, blocks, rngState }, deltas };
+    return { state: { seed, tick, players, animals, bushes, fires, blocks, rngState, legacyIsland }, deltas };
   } catch {
     return null;
   }
@@ -597,7 +618,7 @@ function readLegacyHeightsAsDeltas(r: Reader, seed: number): TerrainNode[] | nul
   for (let iz = 0; iz < width; iz++) {
     for (let ix = 0; ix < width; ix++) {
       const height = heights[iz * width + ix];
-      if (height !== baseHeightAt(ix, iz, seed)) deltas.push({ ix, iz, height });
+      if (height !== legacyBaseHeightAt(ix, iz, seed)) deltas.push({ ix, iz, height });
     }
   }
   return deltas;
@@ -610,3 +631,4 @@ function clampInt(value: number, min: number, max: number): number {
   if (v > max) return max;
   return v;
 }
+

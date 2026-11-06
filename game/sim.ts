@@ -342,6 +342,8 @@ export class TerrainSim implements Sim {
       fires: this.fires,
       blocks: this.blocks,
       rngState: this.rngState,
+      // #164: old saves carry their fixed-world island inside the endless world.
+      legacyIsland: this.map.legacyIsland,
     };
     // #118: seed + sparse deltas, no heightmap (ADR 0013).
     return encodeState(state, this.map.deltaNodes());
@@ -352,7 +354,7 @@ export class TerrainSim implements Sim {
     if (!decoded) return;
     const { state, deltas } = decoded;
     this.seed = state.seed;
-    this.map.reset(state.seed, deltas);
+    this.map.reset(state.seed, deltas, state.legacyIsland ?? null);
     this.tickCount = state.tick;
     this.rngState = state.rngState;
     this.players = new Map(state.players.map((p) => [p.slot, p]));
@@ -1704,6 +1706,7 @@ function speciesOf(animal: AnimalState): Species {
 function restoreAnimal(a: AnimalState): AnimalState {
   return a;
 }
+
 
 
 

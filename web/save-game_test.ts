@@ -224,9 +224,11 @@ const IDLE = encodeInput({ buttons: 0, yaw: 0, pitch: 0 });
 // The versions are bumped together, and the wire version covers the state
 // version (ADR 0009, asserted in game/multiplayer_test.ts).
 {
-  check(SAVE_VERSION === 13, `de saveversie is opgehoogd (${SAVE_VERSION})`);
-  check(STATE_VERSION === 13, `de staatsversie is opgehoogd (${STATE_VERSION})`);
+  check(SAVE_VERSION === 14, `de saveversie is opgehoogd (${SAVE_VERSION})`);
+  check(STATE_VERSION === 14, `de staatsversie is opgehoogd (${STATE_VERSION})`);
   check(typeof SAVE_MIGRATIONS[12] === 'function', 'en er is een migratie van v12 naar v13');
+  check(typeof SAVE_MIGRATIONS[13] === 'function', 'en een van v13 naar v14');
+  check(typeof SAVE_MIGRATIONS[13] === 'function', 'en een van v13 naar v14');
   for (let v = 1; v <= 12; v++) {
     check(typeof SAVE_MIGRATIONS[v] === 'function', `migratie v${v} -> v${v + 1} bestaat`);
   }
@@ -338,3 +340,4 @@ if (failures > 0) {
   process.exit(1);
 }
 console.log('\nALLE SAVE-TESTS OK');
+
