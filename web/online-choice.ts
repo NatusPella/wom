@@ -36,7 +36,10 @@ export function saveOnlineChoice(storage: Storage | null, choice: OnlineChoice):
   }
 }
 
-/** Mag het menu de Samen-spelen-knoppen aanbieden? */
+/**
+ * Mag het menu de Samen-spelen-knoppen aanbieden? Alleen na een expliciet
+ * "meedoen" (#154): een niet-beantwoorde of weggeklikte vraag is geen ja.
+ */
 export function onlineAllowed(choice: OnlineChoice | null): boolean {
-  return choice !== 'alleen';
+  return choice === 'meedoen';
 }

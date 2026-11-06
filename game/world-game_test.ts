@@ -418,6 +418,29 @@ function check(cond: boolean, msg: string) {
   check(refused, 'na dispose weigert de mesher nieuwe aanvragen');
 }
 
+// #153: de render-id-groepen mogen elkaar nooit overlappen.
+{
+  const { RENDER_ID_BASES } = await import('./world-game.ts');
+  const maxOffsets: Record<keyof typeof RENDER_ID_BASES, number> = {
+    plant: 256,
+    animal: 256,
+    player: 16,
+    scatter: 128,
+    ambient: 16,
+    terrain: 4096,
+    block: 65_536,
+    fire: 65_536,
+  };
+  const groups = (Object.keys(RENDER_ID_BASES) as Array<keyof typeof RENDER_ID_BASES>)
+    .map((name) => ({ name, from: RENDER_ID_BASES[name], to: RENDER_ID_BASES[name] + maxOffsets[name] }))
+    .sort((a, b) => a.from - b.from);
+  let overlap: string | null = null;
+  for (let i = 1; i < groups.length; i++) {
+    if (groups[i]!.from < groups[i - 1]!.to) overlap = `${groups[i - 1]!.name}/${groups[i]!.name}`;
+  }
+  check(overlap === null, `de render-id-groepen overlappen niet (${groups.map((g) => `${g.name}:${g.from}`).join(', ')})`);
+}
+
 if (failures > 0) {
   console.error(`\n${failures} test(s) gefaald`);
   process.exit(1);

@@ -57,13 +57,32 @@ const PLAYER_BASE_ID = 1000;
  * since state v4 (#29), but the other groups are far below 2000, so the base
  * still keeps the groups apart.
  */
-const FIRE_BASE_ID = 2000;
+// #153: blokken en vuren hadden bases van 3000/2000 en konden vanaf ~7.000
+// blokken of ~8.000 vuren botsen met de chunk-id's (10.000/20.000). De bases
+// liggen nu ver uit elkaar; een id is een render-key, geen spelgegeven.
+const FIRE_BASE_ID = 200_000;
 /** #39: blokken staan boven de vuren in de id-ruimte. */
-const BLOCK_BASE_ID = 3000;
+const BLOCK_BASE_ID = 100_000;
 /** #117: decoratie per terrein-chunk; een eigen id-groep, los van de blokken. */
 const SCATTER_CHUNK_ID_BASE = 10_000;
 /** #117: de ambient-vogels staan boven de decoratie in de id-ruimte. */
 const AMBIENT_BIRD_ID_BASE = 15_000;
+
+/**
+ * De render-id-groepen (#153). Elke soort heeft een eigen basis ver uit elkaar,
+ * zodat een blok of vuur nooit de id van een chunk of decoratie kan krijgen.
+ * De test in world-game_test bewaakt dat de bereiken niet overlappen.
+ */
+export const RENDER_ID_BASES = {
+  plant: BUSH_BASE_ID,
+  animal: ANIMAL_BASE_ID,
+  player: PLAYER_BASE_ID,
+  scatter: SCATTER_CHUNK_ID_BASE,
+  ambient: AMBIENT_BIRD_ID_BASE,
+  terrain: TERRAIN_CHUNK_ID_BASE,
+  block: BLOCK_BASE_ID,
+  fire: FIRE_BASE_ID,
+} as const;
 
 /** A capsule-ish body: a box is enough for the low-poly look and cheap. */
 function buildBox(width: number, height: number, depth: number, colour: [number, number, number]): GeometryData {

@@ -25,7 +25,8 @@ function memoryStorage() {
 
 const store = memoryStorage();
 check(loadOnlineChoice(store) === null, 'zonder keuze is er nog niets onthouden');
-check(onlineAllowed(null), 'en de vraag is nog niet beantwoord');
+// #154: een niet-beantwoorde vraag is geen ja.
+check(!onlineAllowed(null), 'en zonder antwoord staat Samen spelen uit');
 
 saveOnlineChoice(store, 'meedoen');
 check(loadOnlineChoice(store) === 'meedoen', 'meedoen wordt onthouden');
@@ -51,3 +52,4 @@ check(true, 'opslaan crasht niet als opslag weigert');
 
 if (failures) { console.error(`\n${failures} CONTROLE(S) MISLUKT`); process.exit(1); }
 console.log('\nALLE ONLINE-KEUZE-CONTROLES OK');
+
