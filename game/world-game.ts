@@ -41,7 +41,7 @@ import {
   emptyScatterCounts,
   type ScatterCounts,
 } from './scatter.ts';
-import { buildBirdGeometry, buildScatterChunk, type ScatterChunkGeometry } from './scatter-mesh.ts';
+import { buildAnimalGeometry, buildBirdGeometry, buildScatterChunk, type ScatterChunkGeometry } from './scatter-mesh.ts';
 
 /** Renderable ids are grouped so the backend can cache them by identity. */
 const TERRAIN_ID = 0;
@@ -325,13 +325,10 @@ export class GameWorld implements WorldProvider {
     // #117: de decoratie hangt aan de hoogtemap; bouw hem één keer na het terrein.
     this.rebuildScatterChunks();
 
-    // One body per species (#35). The geometry is shared by every animal of that
-    // species, so a new animal costs no meshing; the look table is keyed by name
-    // so the species list stays the single source of truth.
-    this.animalGeometries = Object.keys(SPECIES).map((name) => {
-      const look = ANIMAL_LOOKS[name] ?? ANIMAL_DEFAULT_LOOK;
-      return buildBox(look.size[0], look.size[1], look.size[2], [1, 1, 1]);
-    });
+    // One real body per species (#35, #165): legs, head and tail instead of one
+    // box that was half sunk into the ground. The geometry is shared by every
+    // animal of that species; the look table still supplies the palette colour.
+    this.animalGeometries = Object.keys(SPECIES).map((name) => buildAnimalGeometry(name));
     this.bushGeometry = buildBox(1.1, 1.0, 1.1, [1, 1, 1]);
     this.bushBareGeometry = buildBox(0.7, 0.6, 0.7, [0.28, 0.30, 0.22]);
     // #36: a small dome on a short stem reads as a mushroom next to a bush.
@@ -824,6 +821,7 @@ export class GameWorld implements WorldProvider {
 
 export const WORLD_GRID = { samples: TERRAIN_SAMPLES, size: WORLD_SIZE };
 export const BERRY_COLOR = BUSH_BERRY_COLOR;
+
 
 
 

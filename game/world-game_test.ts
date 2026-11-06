@@ -418,6 +418,42 @@ function check(cond: boolean, msg: string) {
   check(refused, 'na dispose weigert de mesher nieuwe aanvragen');
 }
 
+// #165: dieren zijn echte lichamen (poten, kop, staart), geen bak die half in
+// de grond zakt. De poten staan op y = 0 en de soorten verschillen in maat.
+{
+  const { buildAnimalGeometry } = await import('./scatter-mesh.ts');
+  const { SPECIES } = await import('./nature.ts');
+  const heights: Record<string, number> = {};
+  const signatures = new Set<string>();
+  let feetOnGround = true;
+  let enoughParts = true;
+  for (const name of Object.keys(SPECIES)) {
+    const geometry = buildAnimalGeometry(name);
+    let minY = Infinity;
+    let maxY = -Infinity;
+    for (let i = 1; i < geometry.positions.length; i += 3) {
+      minY = Math.min(minY, geometry.positions[i]!);
+      maxY = Math.max(maxY, geometry.positions[i]!);
+    }
+    heights[name] = maxY - minY;
+    if (Math.abs(minY) > 0.03) feetOnGround = false;
+    // Eén blok is 24 vertices; een dier hoort uit meer dan drie blokken te bestaan.
+    if (geometry.positions.length < 24 * 3 * 3) enoughParts = false;
+    signatures.add(`${geometry.positions.length}:${Array.from(geometry.positions.slice(0, 18)).join(',')}`);
+  }
+  check(feetOnGround, 'elk dier staat met de poten op de grond');
+  check(enoughParts, 'elk dier bestaat uit meerdere blokken (poten, lijf, kop)');
+  check(signatures.size === Object.keys(SPECIES).length,
+    `elke soort heeft een eigen lichaam (${signatures.size}/${Object.keys(SPECIES).length})`);
+  check((heights['hert'] ?? 0) > (heights['konijn'] ?? 1) * 2,
+    `hert is groter dan konijn (${heights['hert']?.toFixed(2)} vs ${heights['konijn']?.toFixed(2)} m)`);
+  check((heights['reiger'] ?? 0) > (heights['wolf'] ?? 1),
+    `reiger is langer dan wolf (${heights['reiger']?.toFixed(2)} vs ${heights['wolf']?.toFixed(2)} m)`);
+  check((heights['vogel'] ?? 1) <= 0.5, `de vogel is klein (${heights['vogel']?.toFixed(2)} m)`);
+  check((heights['hert'] ?? 0) > 1 && (heights['hert'] ?? 0) < 2,
+    `een hert is een echt hert (${heights['hert']?.toFixed(2)} m)`);
+}
+
 // #153: de render-id-groepen mogen elkaar nooit overlappen.
 {
   const { RENDER_ID_BASES } = await import('./world-game.ts');
