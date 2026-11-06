@@ -868,9 +868,12 @@ Drie fouten die hier duur waren, staan in de commits en in PR #21 (gemerged als 
 ## Release
 
 **v1.0.0** is uitgebracht op 2026-11-06: tag `v1.0.0` en een GitHub-release met
-`wom-v1.0.0-web.zip` (dist + `scripts/serve.mjs` + README + LICENSE). De release
-is privé, net als de repo; dit is een testversie voor de eigenaar, geen publieke
-publicatie. Uitpakken, `node scripts/serve.mjs`, http://localhost:8123.
+`wom-1.0.0-web.zip` (dist + `scripts/serve.mjs` + README + LICENSE) en
+`World-of-Macedonia-1.0.0-portable.exe`. Die twee zijn gebouwd door de workflow
+**"Windows-exe en web-zip"** op een Windows-runner (zie #105), niet met de hand.
+De release is privé, net als de repo; dit is een testversie voor de eigenaar,
+geen publieke publicatie. Uitpakken, `node scripts/serve.mjs`,
+http://localhost:8123; of de exe dubbelklikken.
 
 De release-notes staan in de GitHub-release zelf; de inhoud is gelijk aan wat
 hierboven staat (M1–M4, 55 testbestanden, 258 browsercontroles, drie groene runs).
