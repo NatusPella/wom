@@ -48,10 +48,13 @@ import { FIXED_DT, Input, TerrainSim, encodeInput } from '../game/sim.ts';
 import type { PlayerState } from '../game/state.ts';
 import { PlantKind } from '../game/state.ts';
 import { plantCapacity } from '../game/plants.ts';
-import { HOTBAR_SLOTS, hotbarLine } from '../game/items.ts';
+import { HOTBAR, HOTBAR_SLOTS, hotbarLine } from '../game/items.ts';
+import { HINT_RANGE_M, collectInteractions, displayKey, nearestInteraction } from './prompts.ts';
+import { hidePrompt, paintHotbar, paintPrompt, promptView, uiSnapshot } from './hud.ts';
 import { HostSession, GuestSession } from '../net/session.ts';
 import { hostRoom, joinRoom } from './transport-channel.ts';
 import { kickedNotice, kickNotice, participantRows, participantsSummary } from './participants.ts';
+import { WATER_LEVEL } from '../game/terrain-data.ts';
 
 /**
  * `menu` is the real entry point: nothing is simulated until the player picks
@@ -73,7 +76,6 @@ const hudThirst = document.getElementById('thirst') as HTMLElement;
 const hudStatus = document.getElementById('status') as HTMLElement;
 const hudWeather = document.getElementById('weather') as HTMLElement;
 const hudWhy = document.getElementById('why') as HTMLElement;
-const hudHotbar = document.getElementById('hotbar') as HTMLElement;
 const hudDeaths = document.getElementById('deaths') as HTMLElement;
 const meterHealth = document.getElementById('health-meter') as HTMLElement;
 const meterHunger = document.getElementById('hunger-meter') as HTMLElement;
@@ -83,6 +85,40 @@ const hudNav = document.getElementById('nav') as HTMLElement;
 const menu = document.getElementById('menu') as HTMLElement;
 const roomInput = document.getElementById('room') as HTMLInputElement;
 const errorBox = document.getElementById('error') as HTMLElement;
+
+/**
+ * What the world prompt (#116) showed on the last frame. The dev hook reads this
+ * so a browser check sees exactly what is on screen; `visible` is false while
+ * nothing is in reach or the anchor is behind the camera.
+ */
+interface PromptState {
+  visible: boolean;
+  id: string | null;
+  label: string;
+  key: string;
+  secondaries: Array<{ label: string; key: string }>;
+  actionable: boolean;
+  distance: number;
+  opacity: number;
+}
+
+const EMPTY_PROMPT: PromptState = {
+  visible: false, id: null, label: '', key: '', secondaries: [], actionable: false, distance: 0, opacity: 0,
+};
+let promptState: PromptState = { ...EMPTY_PROMPT, secondaries: [] };
+
+/** Dev hook (#116): the prompt that is on screen right now, for the browser check. */
+(window as any).__womPrompt = () => ({
+  ...promptState,
+  secondaries: promptState.secondaries.map((secondary) => ({ ...secondary })),
+});
+
+/**
+ * Dev hook (#115): the active design tokens, the computed material of the HUD,
+ * the menu and a prompt chip, and the hotbar state. Defined before `start()` so
+ * it also answers while the menu is still up.
+ */
+(window as any).__womUi = () => uiSnapshot(document);
 
 // Accessibility first: a player who asked their system for less motion should
 // not see a single eased frame before the setting kicks in.
@@ -254,7 +290,12 @@ async function start(): Promise<void> {
   const sim = new TerrainSim({ seed: SEED });
 
   // Bindings are per player and persisted, so a rebinding survives a reload.
-  const input = new InputState(loadBindings(browserStorage()));
+  // Kept next to the InputState because the prompt chips name the same keys
+  // (#116): one source, so a rebind changes the chip and the button together.
+  const bindings = loadBindings(browserStorage());
+  const input = new InputState(bindings);
+  // The prompt layer is optional markup; without it the game still runs.
+  const promptEls = promptView(document);
 
   // Audio: the mixer is pure and the sink is the only browser-aware part. The
   // mixer starts from the stored settings, so a muted game stays muted.
@@ -720,6 +761,8 @@ async function start(): Promise<void> {
   });
 
   const readout = devReadout(location.search);
+  /** Only the full `?dev` readout names the chosen prompt; `?perf` stays a meter. */
+  const showPromptInDev = hasFlag('dev', location.search);
   let devEl: HTMLElement | null = null;
   if (readout && wantsDevOverlay(location.search)) {
     devEl = document.createElement('div');
@@ -876,12 +919,13 @@ async function start(): Promise<void> {
       pumpAudio(player, eye);
       updateHud(player);
       updateNav(player);
+      updatePrompt(player, eye);
       (window as any).__wom.frames++;
       (window as any).__wom.renderables = world.renderables().length;
       (window as any).__wom.joined = guestSession ? guestSession.joined : true;
       (window as any).__wom.netConsent = hasNetConsent(browserStorage());
       if (readout && devEl) {
-        const text = readout.update({
+        let text = readout.update({
           frames: (window as any).__wom.frames,
           tick: sim.tick,
           renderables: (window as any).__wom.renderables,
@@ -892,6 +936,13 @@ async function start(): Promise<void> {
           // but the whole point is not to spend a frame on weather (#20).
           particles: backend.drawnPrecipitation(),
         });
+        // #116: `?dev` also names the interaction the chip is showing, so a
+        // developer can see the choice without hovering a DOM node.
+        if (showPromptInDev) {
+          text += promptState.visible
+            ? ` · prompt ${promptState.id}${promptState.actionable ? '' : ' (hint)'}`
+            : ' · prompt —';
+        }
         // Every frame writes would thrash the DOM for nothing.
         if (text !== devText) {
           devText = text;
@@ -1075,14 +1126,86 @@ async function start(): Promise<void> {
     }
   }
 
+  /**
+   * The world prompt (#116): one chip at the nearest interaction.
+   *
+   * Read-only on the sim: the candidates come from the same world state host and
+   * guest already have, so every client shows its own prompt without anything
+   * travelling the wire. The chip itself is placed by web/prompts.ts (pure) and
+   * painted by web/hud.ts; this function only gathers the data and the keys.
+   */
+  function updatePrompt(
+    player: PlayerState | undefined,
+    eye: { x: number; y: number; z: number },
+  ): void {
+    if (!player || !promptEls) {
+      if (promptEls) hidePrompt(promptEls);
+      promptState = { ...EMPTY_PROMPT, secondaries: [] };
+      return;
+    }
+    const px = player.x / 100;
+    const pz = player.z / 100;
+    // The sim's own drink rule: dry feet at the waterline, not swimming.
+    const atWater = !sim.map.isUnderWater(px, pz) && sim.heightAt(px, pz) <= WATER_LEVEL + 0.3;
+    let waterAt: { x: number; z: number } | null = null;
+    if (atWater) {
+      const supply = sim.nearestSupplies(localSlot).water;
+      if (supply) {
+        waterAt = {
+          x: px + Math.cos(supply.bearing) * supply.distance,
+          z: pz + Math.sin(supply.bearing) * supply.distance,
+        };
+      }
+    }
+    const candidates = collectInteractions({
+      player,
+      weather: sim.weather,
+      plants: sim.bushStates,
+      fires: sim.fireStates,
+      blocks: sim.blockStates,
+      groundAt: (x, z) => sim.heightAt(x, z),
+      atWater: waterAt !== null,
+      waterAt,
+    });
+    // The chip names the key of the device the player is using right now.
+    const device = touchEnabled ? 'touch' : firstGamepad() ? 'gamepad' : 'keyboard';
+    const keys = {
+      use: displayKey('use', bindings, device),
+      fire: displayKey('fire', bindings, device),
+      place: displayKey('place', bindings, device),
+      break: displayKey('break', bindings, device),
+    };
+    const prompt = nearestInteraction(candidates, { keys, hintRange: HINT_RANGE_M });
+    if (!prompt) {
+      hidePrompt(promptEls);
+      promptState = { ...EMPTY_PROMPT, secondaries: [] };
+      return;
+    }
+    const painted = paintPrompt(promptEls, prompt, {
+      x: eye.x, y: eye.y, z: eye.z, yaw, pitch,
+      width: window.innerWidth, height: window.innerHeight,
+    });
+    promptState = {
+      visible: painted.visible,
+      id: painted.visible ? prompt.id : null,
+      label: prompt.label,
+      key: prompt.key,
+      secondaries: prompt.secondaries.map((secondary) => ({ ...secondary })),
+      actionable: prompt.actionable,
+      distance: Number(prompt.distance.toFixed(2)),
+      opacity: painted.layout?.opacity ?? 0,
+    };
+  }
+
   let lastDeaths = 0;
   let lastHud = '';
   function updateHud(player: { health: number; hunger: number; thirst: number; wetness: number; alive: boolean } | undefined): void {
     if (!player) return;
     // De hotbar (#70) verandert niet mee met de meters, dus hij staat vóór de
-    // vroege return: een cijfertoets moet meteen zichtbaar zijn.
+    // vroege return: een cijfertoets moet meteen zichtbaar zijn. De slots zijn
+    // echte vakken (#115); de verborgen regel houdt de leesbare tekst gelijk.
     const bar = hotbarLine(hotbarSlot) + (shiftHeld || wallToggle ? ' · muur' : '');
-    if (hudHotbar.textContent !== bar) hudHotbar.textContent = bar;
+    paintHotbar(document, hotbarSlot, bar, HOTBAR);
     const thirstPct = Math.round((1 - player.thirst / 1000) * 100);
     const hungerPct = Math.round((1 - player.hunger / 1000) * 100);
     // Wetness runs 0 (dry) .. 1000 (soaked), and unlike the needs it is *good*
@@ -1967,6 +2090,7 @@ start().catch((error: unknown) => {
   console.error('wom: start mislukt', error);
   hudStatus.textContent = 'Starten mislukte. Zie de console.';
 });
+
 
 
 

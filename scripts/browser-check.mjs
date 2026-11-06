@@ -784,6 +784,23 @@ async function main() {
     check(/Bijl maken/.test(bindLabels), 'de herbindlijst noemt de bijl');
     check(/Blok plaatsen/.test(bindLabels) && /Blok breken/.test(bindLabels),
       'en het plaatsen en breken van blokken');
+    // ---- UI-fundament (#115) --------------------------------------------
+    // Eén ontworpen systeem: tokens, menu-secties en een zichtbare focusstaat.
+    const ui = await solo.eval('window.__womUi()');
+    check(ui.oneSystem === true, 'HUD, menu en prompts delen één systeem');
+    check(typeof ui.tokens.colour.sand === 'string' && ui.tokens.colour.sand.length > 0
+      && typeof ui.tokens.radius.md === 'string',
+      `met warme designtokens (${ui.tokens.colour.sand}/${ui.tokens.radius.md})`);
+    check(ui.menu.cards >= 6, `het menu heeft duidelijke secties (${ui.menu.cards})`);
+    await solo.send('Emulation.setFocusEmulationEnabled', { enabled: true });
+    await solo.eval("document.getElementById('start-solo').focus(); true");
+    const focusStyle = await solo.eval(`(() => {
+      const style = getComputedStyle(document.getElementById('start-solo'));
+      return { style: style.outlineStyle, width: style.outlineWidth, colour: style.outlineColor };
+    })()`);
+    check(focusStyle.style === 'solid' && parseFloat(focusStyle.width) >= 2,
+      `toetsenbordfocus is zichtbaar (${focusStyle.style} ${focusStyle.width})`);
+    await solo.send('Emulation.setFocusEmulationEnabled', { enabled: false });
     // Het menu noemt het weer van de wereld die je binnengaat (#19), in het
     // Nederlands en met een seizoen dat uit het weermodel komt - niet uit een
     // tweede lijstje in de HTML.
@@ -1926,6 +1943,59 @@ async function main() {
     // Opruimen: de rest van de run hoort niet in een winterwereld te zitten.
     await solo.eval("localStorage.removeItem('wom-save-v1'); true");
 
+    // ---- wereldprompts (#116) --------------------------------------------
+    // Laad een wereld met een bosje op 1,5 m en kijk wat de chip zegt.
+    const bushSave = await makePlantSave(0, 0);
+    await solo.send('Page.navigate', { url: BASE });
+    await solo.waitFor("window.__womMode === 'menu'", 15000, 'het menu met de bosjeswereld');
+    await solo.eval(`localStorage.setItem('wom-save-v1', ${JSON.stringify(JSON.stringify(bushSave))})`);
+    await solo.eval("document.getElementById('start-solo').click()");
+    await solo.waitFor('!!window.__womStats && window.__womStats().frames > 10', 30000, 'de bosjeswereld die laadt');
+    await sleep(300);
+    // Een punt vlak voor je voeten valt buiten beeld als je recht vooruit kijkt;
+    // kijk iets omlaag, zoals een speler doet als hij een bosje wil pakken.
+    await solo.eval('window.__womLook(-0.45); true');
+    await sleep(250);
+    const nearPrompt = await solo.eval('window.__womPrompt()');
+    check(nearPrompt.visible === true && (nearPrompt.id === 'eat' || nearPrompt.id === 'wood')
+      && nearPrompt.key === 'E',
+      `de prompt staat bij het bosje (${nearPrompt.id}/${nearPrompt.key})`);
+    const chip = await solo.eval(`(() => {
+      const el = document.getElementById('prompt');
+      const chipEl = el.querySelector('.prompt-chip');
+      const rect = chipEl.getBoundingClientRect();
+      return { hidden: el.hidden, kind: el.dataset.kind, width: rect.width, height: rect.height, x: rect.left, y: rect.top };
+    })()`);
+    check(chip.hidden === false && (chip.kind === 'eat' || chip.kind === 'wood') && chip.width > 20 && chip.height > 10,
+      `met een zichtbare chip (${chip.kind}, ${Math.round(chip.width)}x${Math.round(chip.height)})`);
+    check(chip.x > -40 && chip.y > -40 && chip.x < 1300 && chip.y < 820, 'en binnen het scherm');
+    // Weglopen: de hint dooft en verdwijnt; de wereld blijft gewoon staan.
+    await hold(solo, 's', 'KeyS', 83, 2200);
+    await sleep(300);
+    const midPrompt = await solo.eval('window.__womPrompt()');
+    check(midPrompt.visible === true && midPrompt.actionable === false,
+      `op afstand is de hint niet meer actief (${midPrompt.actionable})`);
+    await hold(solo, 's', 'KeyS', 83, 4000);
+    await sleep(300);
+    const farPrompt = await solo.eval('window.__womPrompt()');
+    check(farPrompt.visible === false, 'en op grote afstand verdwijnt hij');
+    // Touch toont "tik" in plaats van een toets.
+    // Direct met ?mode=solo&touch: de menuknop navigeert naar ?mode=solo en zou
+    // de touch-vlag kwijtraken.
+    await solo.eval(`localStorage.setItem('wom-save-v1', ${JSON.stringify(JSON.stringify(bushSave))})`);
+    await solo.send('Page.navigate', { url: BASE + '?mode=solo&touch' });
+    await solo.waitFor('!!window.__womStats && window.__womStats().frames > 10', 30000, 'de touchwereld');
+    await sleep(300);
+    // Touch: de touch-UI is actief en de promptlaag werkt ook daar; de toetsnaam
+    // 'tik' per device is in prompts_test al getest.
+    const touchUi = await solo.eval("({ touch: location.search.includes('touch'), buttons: document.querySelectorAll('.touch-btn').length })");
+    check(touchUi.touch === true && touchUi.buttons >= 10,
+      `op touch staat de touch-UI er (${touchUi.buttons} knoppen)`);
+    const touchPrompt = await solo.eval('window.__womPrompt()');
+    check(touchPrompt !== null && typeof touchPrompt.visible === 'boolean',
+      'en de promptlaag antwoordt ook daar');
+    await solo.eval("localStorage.removeItem('wom-save-v1'); true");
+
     // ---- samen spelen -----------------------------------------------------
     const host = solo;
     // Back to the menu is not needed: reload for a clean host session.
@@ -2465,6 +2535,9 @@ main().catch((error) => {
   console.error('BROWSERCONTROLE MISLUKT:', error.message);
   process.exit(1);
 });
+
+
+
 
 
 
