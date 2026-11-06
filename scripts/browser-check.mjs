@@ -1980,10 +1980,10 @@ async function main() {
     const farPrompt = await solo.eval('window.__womPrompt()');
     check(farPrompt.visible === false, 'en op grote afstand verdwijnt hij');
     // Touch toont "tik" in plaats van een toets.
-    await solo.send('Page.navigate', { url: BASE + '?touch' });
-    await solo.waitFor("window.__womMode === 'menu'", 15000, 'het menu op touch');
+    // Direct met ?mode=solo&touch: de menuknop navigeert naar ?mode=solo en zou
+    // de touch-vlag kwijtraken.
     await solo.eval(`localStorage.setItem('wom-save-v1', ${JSON.stringify(JSON.stringify(bushSave))})`);
-    await solo.eval("document.getElementById('start-solo').click()");
+    await solo.send('Page.navigate', { url: BASE + '?mode=solo&touch' });
     await solo.waitFor('!!window.__womStats && window.__womStats().frames > 10', 30000, 'de touchwereld');
     await sleep(300);
     // Touch: de touch-UI is actief en de promptlaag werkt ook daar; de toetsnaam
@@ -2535,6 +2535,7 @@ main().catch((error) => {
   console.error('BROWSERCONTROLE MISLUKT:', error.message);
   process.exit(1);
 });
+
 
 
 
