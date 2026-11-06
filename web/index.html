@@ -109,9 +109,9 @@
     .error { color: #a11; font-size: 13px; }
     #p2p textarea { width: 100%; box-sizing: border-box; font-family: ui-monospace, monospace;
                     font-size: 11px; word-break: break-all; }
-    #consent, #net-consent { border: 0; border-radius: 10px; max-width: 480px;
+    #consent, #net-consent, #first-start { border: 0; border-radius: 10px; max-width: 480px;
                padding: 18px 20px; box-shadow: 0 12px 40px rgba(0,0,0,.35); }
-    #consent::backdrop, #net-consent::backdrop { background: rgba(0,0,0,.55); }
+    #consent::backdrop, #net-consent::backdrop, #first-start::backdrop { background: rgba(0,0,0,.55); }
 
     .people { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
     .people li { display: flex; align-items: center; gap: 10px; }
@@ -259,6 +259,8 @@
       <details id="online-settings">
         <summary>Samen spelen</summary>
         <p class="hint-small">Samen spelen over het internet vraagt je openbare adres op bij een openbare STUN-server. Dat adres gaat naar die server en naar je medespeler; er is geen account en er wordt niets opgeslagen. Haal het vinkje weg om de toestemming te vergeten — de volgende keer vraagt het spel het weer.</p>
+        <label class="row"><input type="checkbox" id="online-choice-menu"> Meedoen met andere spelers</label>
+        <p id="online-choice-hint" class="hint-small" hidden></p>
         <label class="row"><input type="checkbox" id="net-consent-menu"> Toestemming onthouden op dit apparaat</label>
       </details>
     </div>
@@ -277,6 +279,16 @@
     <div class="row inline">
       <button id="net-consent-yes" class="primary">Akkoord, verbind</button>
       <button id="net-consent-no">Liever niet</button>
+    </div>
+  </dialog>
+
+  <dialog id="first-start">
+    <h2>Meedoen met andere spelers?</h2>
+    <p>World of Macedonia kan samen gespeeld worden. Doe je mee, dan gaat je openbare internetadres naar je medespeler en naar een openbare STUN-server die jullie bij elkaar brengt. Er is geen account en er wordt niets opgeslagen. Kies je <strong>Alleen spelen</strong>, dan gaat er niets naar buiten.</p>
+    <p class="hint-small">Je kunt dit later wijzigen in het menu, onder Samen spelen.</p>
+    <div class="row inline">
+      <button id="first-start-join" class="primary">Meedoen</button>
+      <button id="first-start-alone">Alleen spelen</button>
     </div>
   </dialog>
 

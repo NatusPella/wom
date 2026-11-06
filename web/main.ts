@@ -19,6 +19,7 @@ import type { RtcPeer } from '../net/webrtc.ts';
 import type { Transport } from '../contracts/transport.ts';
 import { createRtcPeer, describeRtcError, webrtcSupported } from './webrtc-rtc.ts';
 import { clearNetConsent, grantNetConsent, hasNetConsent, netDisclosureText, NET_CONSENT_KEY } from './net-consent.ts';
+import { loadOnlineChoice, onlineAllowed, saveOnlineChoice, type OnlineChoice } from './online-choice.ts';
 import { workerMesher, type TerrainMesher } from '../game/terrain-mesh.ts';
 import {
   TOUCH_BUTTONS, applyStick, loadBindings, pollGamepad, rebindKey, releaseTouch, saveBindings,
@@ -1523,6 +1524,59 @@ function keyLabel(key: string): string {
  * and touch keys are not the player's to change, and are kept automatically.
  */
 /**
+ * De eerste-startvraag (#98) en de schakelaar in het menu.
+ *
+ * De vraag komt één keer (tenzij de opslag hem niet kan bewaren) en "alleen"
+ * zet de Samen-spelen-knoppen uit met een uitleg erbij. Dat is iets anders dan
+ * de toestemming voor het opzoeken van je adres (#97): eerst *of* je meedoet,
+ * pas bij het verbinden *wat* er naar buiten gaat.
+ */
+function wireOnlineChoice(): void {
+  const storage = browserStorage();
+  const dialog = document.getElementById('first-start') as HTMLDialogElement | null;
+  const join = document.getElementById('first-start-join') as HTMLButtonElement | null;
+  const alone = document.getElementById('first-start-alone') as HTMLButtonElement | null;
+  const checkbox = document.getElementById('online-choice-menu') as HTMLInputElement | null;
+  const hint = document.getElementById('online-choice-hint');
+  const onlineButtons = ['start-host', 'start-join', 'p2p-host', 'p2p-guest']
+    .map((id) => document.getElementById(id) as HTMLButtonElement | null);
+
+  const apply = (choice: OnlineChoice | null): void => {
+    const allowed = onlineAllowed(choice);
+    if (checkbox) checkbox.checked = allowed;
+    for (const button of onlineButtons) if (button) button.disabled = !allowed;
+    if (hint) {
+      hint.hidden = allowed;
+      hint.textContent = allowed
+        ? ''
+        : 'Samen spelen staat uit. Vink "Meedoen met andere spelers" aan om het aan te zetten.';
+    }
+  };
+
+  apply(loadOnlineChoice(storage));
+
+  if (checkbox) {
+    checkbox.addEventListener('change', () => {
+      const choice: OnlineChoice = checkbox.checked ? 'meedoen' : 'alleen';
+      saveOnlineChoice(storage, choice);
+      apply(choice);
+    });
+  }
+
+  if (!dialog || !join || !alone) return;
+  const decide = (choice: OnlineChoice): void => {
+    saveOnlineChoice(storage, choice);
+    apply(choice);
+    if (dialog.open) dialog.close();
+  };
+  join.addEventListener('click', () => decide('meedoen'));
+  alone.addEventListener('click', () => decide('alleen'));
+  // Alleen op de menupagina vragen; een directe ?mode=solo is al een keuze.
+  const mode = new URLSearchParams(location.search).get('mode') ?? 'menu';
+  if (mode === 'menu' && loadOnlineChoice(storage) === null) dialog.showModal();
+}
+
+/**
  * De schakelaar in het menu (#97): laat zien of de toestemming van dit apparaat
  * onthouden is en laat de speler die vergeten. Zo is "niet meer vragen" niet
  * definitief: uitzetten betekent dat het spel het de volgende keer weer vraagt.
@@ -1743,6 +1797,7 @@ function wireEscape(): void {
 
 // The rebind list lives in the menu, which exists whether or not a session runs.
 wireRebinding();
+wireOnlineChoice();
 wireNetConsentMenu();
 wireP2pMenu();
 wireCopyButton();
@@ -1752,6 +1807,7 @@ start().catch((error: unknown) => {
   console.error('wom: start mislukt', error);
   hudStatus.textContent = 'Starten mislukte. Zie de console.';
 });
+
 
 
 

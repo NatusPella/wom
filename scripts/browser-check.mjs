@@ -732,6 +732,48 @@ async function main() {
     await solo.waitFor("window.__womMode === 'menu'", 15000, 'de pagina die laadt');
     const menuVisible = await solo.eval("!document.getElementById('menu').hidden");
     check(menuVisible, 'het menu staat er bij het starten');
+
+    // ---- eerste-startvraag (#98) ----------------------------------------
+    // Bij een lege opslag vraagt het spel één keer of je meedoet; "alleen" zet
+    // Samen spelen uit, de schakelaar in het menu zet het weer aan.
+    const firstStartOpen = await solo.eval("!!document.getElementById('first-start') && document.getElementById('first-start').open");
+    check(firstStartOpen, 'de eerste start vraagt of je meedoet');
+    const firstStartText = await solo.eval("document.getElementById('first-start').textContent");
+    check(/openbare/i.test(firstStartText), 'met eerlijke uitleg over je adres');
+    await solo.eval("document.getElementById('first-start-alone').click(); true");
+    await sleep(200);
+    check((await solo.eval("document.getElementById('first-start').open")) === false,
+      'de keuze sluit de vraag');
+    check((await solo.eval("localStorage.getItem('wom-online-choice-v1')")) === 'alleen',
+      'alleen spelen wordt onthouden');
+    check((await solo.eval("document.getElementById('start-host').disabled")) === true,
+      'en Samen spelen staat uit');
+    // De schakelaar in het menu zet het weer aan.
+    await solo.eval(`(() => {
+      const box = document.getElementById('online-choice-menu');
+      box.checked = true;
+      box.dispatchEvent(new Event('change'));
+      return true;
+    })()`);
+    check((await solo.eval("localStorage.getItem('wom-online-choice-v1')")) === 'meedoen',
+      'aanzetten in het menu wordt onthouden');
+    check((await solo.eval("document.getElementById('start-host').disabled")) === false,
+      'en de knoppen staan weer aan');
+    // Na een herlaadbeurt vraagt hij het niet opnieuw, en Meedoen werkt ook.
+    await solo.send('Page.navigate', { url: BASE });
+    await solo.waitFor("window.__womMode === 'menu'", 15000, 'het menu na de keuze');
+    check((await solo.eval("document.getElementById('first-start').open")) === false,
+      'na de keuze vraagt de eerste start niet opnieuw');
+    await solo.eval("localStorage.removeItem('wom-online-choice-v1'); true");
+    await solo.send('Page.navigate', { url: BASE });
+    await solo.waitFor("window.__womMode === 'menu'", 15000, 'het menu voor de tweede keuze');
+    await solo.eval("document.getElementById('first-start-join').click(); true");
+    await sleep(200);
+    check((await solo.eval("localStorage.getItem('wom-online-choice-v1')")) === 'meedoen',
+      'en Meedoen onthoudt de keuze ook');
+    check((await solo.eval("document.getElementById('first-start').open")) === false,
+      'waarna de vraag dicht is');
+
     // #55: alle toetsen staan in de hint en in de herbindlijst, niet alleen in de
     // README. De speler hoort ze in het spel te vinden.
     const hint = await solo.eval("document.getElementById('hint').textContent");
