@@ -1,18 +1,23 @@
 // The sim's state and its two byte formats:
 //
-//  - snapshot: a delta sent to guests at 20 Hz (players, animals, bushes, and
-//    only the terrain nodes that changed since the previous snapshot).
-//  - serialize: the full world (seed, all heights, all entities, the PRNG
-//    cursor) used for the disk save AND for late join / resync.
+//  - snapshot: a delta sent to guests at 20 Hz (players, animals, bushes, fires,
+//    blocks, and only the terrain nodes that changed since the previous
+//    snapshot).
+//  - serialize: the full world (seed, the sparse terrain deltas, all entities,
+//    the PRNG cursor) used for the disk save AND for late join / resync. Since
+//    #118 there is no heightmap in here: the terrain is regenerated from the
+//    seed and the deltas, which is what makes the world endless and the save
+//    proportional to what the player changed (ADR 0013).
 //
 // Every stored value is an integer in a fixed unit (centimetres, milli-need,
 // centiradians), which makes serialize -> deserialize bit-identical and keeps
 // the host and its guests in exact agreement. Pure: bytes in, bytes out.
 
 import { Reader, Writer } from './codec.ts';
+import { baseHeightAt } from './terrain-data.ts';
 import type { TerrainDelta, TerrainNode } from './terrain-delta.ts';
 
-export const STATE_VERSION = 12;
+export const STATE_VERSION = 13;
 /**
  * Older formats stay readable. A save is a player's world; adding a field must
  * never make it vanish from the menu.
@@ -31,6 +36,11 @@ export const STATE_VERSION = 12;
  *  - v10 had no meat; v11 gives the player meat from a hunt (#72).
  *  - v11 had a 96-cell world; v12 widens it to 192 (#75), so block cells and
  *    terrain-delta nodes travel as u16 instead of u8.
+ *  - v12 carried the whole 193 x 193 heightmap. v13 (#118, ADR 0013) replaces
+ *    it with seed + sparse deltas, so the world is endless and a save only
+ *    grows with what the player actually changed. Grid cells and world
+ *    positions become unbounded (i32); an old v12 heightmap is read back as
+ *    deltas against the generated base terrain, so those saves still open.
  *
  * The reader is therefore "present since vN" per field, not one branch per
  * version: a fourth field later only touches its own line.
@@ -149,8 +159,11 @@ export interface FireState {
 
 /**
  * A block a player put down (#39). It snaps to the terrain grid: `bx`/`bz` are
- * cell indices (0..95) and `by` is the level above the ground, so no second
- * coordinate system is needed. One kind for now (ADR 0012).
+ * cell indices and `by` is the level above the ground, so no second coordinate
+ * system is needed. One kind for now (ADR 0012).
+ *
+ * Since #118 the indices are unbounded: a block can stand anywhere the player
+ * walks, not only inside the old 192-cell window.
  */
 export interface BlockState {
   id: number;
@@ -206,7 +219,7 @@ export function encodeSnapshot(snap: Snapshot): Uint8Array {
 
   writeBlocks(w, snap.blocks);
 
-  writeTerrainDelta(w, snap.terrain);
+  writeTerrainDelta(w, snap.terrain.nodes);
   return w.finish();
 }
 
@@ -261,18 +274,21 @@ export function stateTick(bytes: Uint8Array): number | null {
   }
 }
 
-export function encodeState(state: WorldState, heights: Uint8Array): Uint8Array {
-  const w = new Writer(heights.length + 512);
+/**
+ * The full world as bytes: seed + the sparse terrain deltas + entities (#118).
+ * No heightmap: the terrain is generated from the seed and only the nodes the
+ * player changed travel, so the save is proportional to the edits.
+ */
+export function encodeState(state: WorldState, deltas: ReadonlyArray<TerrainNode>): Uint8Array {
+  const w = new Writer(deltas.length * 9 + 512);
   w.u8(STATE_VERSION);
   w.u32(state.seed);
   w.u32(state.tick);
   w.u32(state.rngState);
 
-  w.u16(heights.length);
-  w.bytes(heights);
+  writeFullTerrainDeltas(w, deltas);
 
-  w.u8(state.players.length);
-  for (const p of state.players) writePlayer(w, p);
+  w.u8(state.players.length);  for (const p of state.players) writePlayer(w, p);
 
   w.u8(state.animals.length);
   for (const a of state.animals) writeAnimal(w, a);
@@ -288,7 +304,7 @@ export function encodeState(state: WorldState, heights: Uint8Array): Uint8Array 
   return w.finish();
 }
 
-export function decodeState(bytes: Uint8Array): { state: WorldState; heights: Uint8Array } | null {
+export function decodeState(bytes: Uint8Array): { state: WorldState; deltas: TerrainNode[] } | null {
   try {
     const r = new Reader(bytes);
     const version = r.u8();
@@ -297,8 +313,11 @@ export function decodeState(bytes: Uint8Array): { state: WorldState; heights: Ui
     const tick = r.u32();
     const rngState = r.u32();
 
-    const heightCount = r.u16();
-    const heights = r.bytes(heightCount);
+    // v13: the deltas themselves. Older versions: the fixed heightmap, turned
+    // back into deltas against the generated base so the world is exactly the
+    // one that was saved (migration, ADR 0013).
+    const deltas = version >= 13 ? readTerrainDeltaNodes(r, version, true) : readLegacyHeightsAsDeltas(r, seed);
+    if (deltas === null) return null;
 
     const players: PlayerState[] = [];
     const playerCount = r.u8();
@@ -320,7 +339,7 @@ export function decodeState(bytes: Uint8Array): { state: WorldState; heights: Ui
 
     const blocks = version >= 7 ? readBlocks(r, version) : [];
 
-    return { state: { seed, tick, players, animals, bushes, fires, blocks, rngState }, heights };
+    return { state: { seed, tick, players, animals, bushes, fires, blocks, rngState }, deltas };
   } catch {
     return null;
   }
@@ -330,8 +349,9 @@ export function decodeState(bytes: Uint8Array): { state: WorldState; heights: Ui
 
 function writePlayer(w: Writer, p: PlayerState): void {
   w.u8(p.slot);
-  w.i16(p.x);
-  w.i16(p.z);
+  // v13: world positions are unbounded, so centimetres need i32 (#118).
+  w.i32(p.x);
+  w.i32(p.z);
   w.i16(p.y);
   w.i16(clampInt(p.vy, -32768, 32767));
   w.i16(p.yaw);
@@ -358,8 +378,9 @@ function writePlayer(w: Writer, p: PlayerState): void {
 
 function readPlayer(r: Reader, version: number): PlayerState {
   const slot = r.u8();
-  const x = r.i16();
-  const z = r.i16();
+  // v13: i32 world centimetres; before that the old 192 m window fitted i16.
+  const x = version >= 13 ? r.i32() : r.i16();
+  const z = version >= 13 ? r.i32() : r.i16();
   const y = r.i16();
   const vy = r.i16();
   const yaw = r.i16();
@@ -392,8 +413,9 @@ function readPlayer(r: Reader, version: number): PlayerState {
 function writeAnimal(w: Writer, a: AnimalState): void {
   w.u8(a.id);
   w.u8(a.species);
-  w.i16(a.x);
-  w.i16(a.z);
+  // v13: i32 world centimetres (#118).
+  w.i32(a.x);
+  w.i32(a.z);
   w.i16(a.yaw);
   w.u8(a.action);
   w.u16(a.thirst);
@@ -411,8 +433,8 @@ function readAnimal(r: Reader, version: number): AnimalState {
   const animal: AnimalState = {
     id: r.u8(),
     species: r.u8(),
-    x: r.i16(),
-    z: r.i16(),
+    x: version >= 13 ? r.i32() : r.i16(),
+    z: version >= 13 ? r.i32() : r.i16(),
     yaw: r.i16(),
     action: r.u8(),
     y: 0,
@@ -481,16 +503,15 @@ function readFire(r: Reader, version: number): FireState {
 
 /**
  * Placed blocks (#39, v7). Count is u16 so a wall cannot wrap, and the fixed
- * six bytes per block keep the delta small: a cell index is one byte because the
- * world is 96 cells wide.
+ * six bytes per block keep the delta small. Cell indices are unbounded since
+ * v13 (#118), so they travel as i32.
  */
 function writeBlocks(w: Writer, blocks: ReadonlyArray<BlockState>): void {
   w.u16(blocks.length & 0xffff);
   for (const b of blocks) {
     w.u16(b.id & 0xffff);
-    // v12: een celindex is twee bytes, want de wereld is 192 cellen breed (#75).
-    w.u16(b.bx & 0xffff);
-    w.u16(b.bz & 0xffff);
+    w.i32(b.bx);
+    w.i32(b.bz);
     w.u8(b.by & 0xff);
     w.u8(b.kind & 0xff);
   }
@@ -498,42 +519,88 @@ function writeBlocks(w: Writer, blocks: ReadonlyArray<BlockState>): void {
 
 function readBlocks(r: Reader, version: number): BlockState[] {
   const count = r.u16();
-  // v12: cellen zijn u16 (192 cellen breed); daarvoor u8.
-  const cellBytes = version >= 12 ? 2 : 1;
+  // v13: i32 cells (endless world); v12: u16 (192-cell world); before: u8.
+  const cellBytes = version >= 13 ? 4 : (version >= 12 ? 2 : 1);
   if (count > r.remaining / (4 + cellBytes * 2)) return [];
   const blocks: BlockState[] = [];
   for (let i = 0; i < count; i++) {
     const id = r.u16();
-    const bx = version >= 12 ? r.u16() : r.u8();
-    const bz = version >= 12 ? r.u16() : r.u8();
+    const bx = version >= 13 ? r.i32() : (version >= 12 ? r.u16() : r.u8());
+    const bz = version >= 13 ? r.i32() : (version >= 12 ? r.u16() : r.u8());
     blocks.push({ id, bx, bz, by: r.u8(), kind: r.u8() });
   }
   return blocks;
 }
 
-function writeTerrainDelta(w: Writer, delta: TerrainDelta): void {
-  const count = Math.min(delta.nodes.length, 0xffff);
+/**
+ * Terrain nodes on the wire: i32 grid indices since v13 (#118).
+ *
+ * A snapshot carries at most a few dozen changed nodes, so its count stays u16
+ * (the 20 Hz best-effort stream never grows). The full state uses a u32 count:
+ * over a long session a player can edit more than 65535 nodes, and silently
+ * dropping the extra edits would lose his world.
+ */
+function writeTerrainDelta(w: Writer, nodes: ReadonlyArray<TerrainNode>): void {
+  const count = Math.min(nodes.length, 0xffff);
   w.u16(count);
   for (let i = 0; i < count; i++) {
-    const node: TerrainNode = delta.nodes[i];
-    // v12: knooppunten zijn u16, want de wereld is 192 cellen breed (#75).
-    w.u16(node.ix);
-    w.u16(node.iz);
+    const node = nodes[i];
+    w.i32(node.ix);
+    w.i32(node.iz);
+    w.u8(node.height);
+  }
+}
+
+function writeFullTerrainDeltas(w: Writer, nodes: ReadonlyArray<TerrainNode>): void {
+  w.u32(nodes.length);
+  for (const node of nodes) {
+    w.i32(node.ix);
+    w.i32(node.iz);
     w.u8(node.height);
   }
 }
 
 function readTerrainDelta(r: Reader, version: number): TerrainDelta | null {
-  const count = r.u16();
-  const nodeBytes = version >= 12 ? 5 : 3;
+  const nodes = readTerrainDeltaNodes(r, version, false);
+  return nodes === null ? null : { nodes };
+}
+
+function readTerrainDeltaNodes(r: Reader, version: number, fullState: boolean): TerrainNode[] | null {
+  const count = fullState ? r.u32() : r.u16();
+  const nodeBytes = version >= 13 ? 9 : (version >= 12 ? 5 : 3);
   if (count > r.remaining / nodeBytes) return null;
   const nodes: TerrainNode[] = [];
   for (let i = 0; i < count; i++) {
-    const ix = version >= 12 ? r.u16() : r.u8();
-    const iz = version >= 12 ? r.u16() : r.u8();
+    const ix = version >= 13 ? r.i32() : (version >= 12 ? r.u16() : r.u8());
+    const iz = version >= 13 ? r.i32() : (version >= 12 ? r.u16() : r.u8());
     nodes.push({ ix, iz, height: r.u8() });
   }
-  return { nodes };
+  return nodes;
+}
+
+/**
+ * Read a pre-v13 heightmap and turn it into deltas against the generated base.
+ *
+ * The old save stored every quantised node of its fixed window. The base world
+ * is a pure function of (seed, ix, iz), so a node only needs to travel when it
+ * differs; that is exactly the sparse delta the new format stores. Old saves
+ * therefore keep their terraformed ground without a format-specific migration
+ * of their own (ADR 0013).
+ */
+function readLegacyHeightsAsDeltas(r: Reader, seed: number): TerrainNode[] | null {
+  const count = r.u16();
+  const heights = r.bytes(count);
+  if (count === 0) return [];
+  const width = Math.round(Math.sqrt(count));
+  if (width <= 0 || width * width !== count) return null;
+  const deltas: TerrainNode[] = [];
+  for (let iz = 0; iz < width; iz++) {
+    for (let ix = 0; ix < width; ix++) {
+      const height = heights[iz * width + ix];
+      if (height !== baseHeightAt(ix, iz, seed)) deltas.push({ ix, iz, height });
+    }
+  }
+  return deltas;
 }
 
 function clampInt(value: number, min: number, max: number): number {
@@ -543,17 +610,3 @@ function clampInt(value: number, min: number, max: number): number {
   if (v > max) return max;
   return v;
 }
-
-
-
-
-
-
-
-
-
-
-
-
-
-

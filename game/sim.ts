@@ -1,15 +1,23 @@
-// TerrainSim: the game world as a deterministic Sim. It owns the heightmap, the
-// players, the berry bushes and the animals, and it advances them in a fixed
-// step. Headless by contract: no THREE, no DOM, no clock, no Math.random — the
-// same seed and the same input bytes always produce the same state, which is
-// what makes Samen spelen work (the host runs it, guests receive its bytes).
+// TerrainSim: the game world as a deterministic Sim. It owns the procedural
+// terrain, the players, the berry bushes and the animals, and it advances them
+// in a fixed step. Headless by contract: no THREE, no DOM, no clock, no
+// Math.random — the same seed and the same input bytes always produce the same
+// state, which is what makes Samen spelen work (the host runs it, guests receive
+// its bytes).
+//
+// #118 / ADR 0013: the world is endless. `TerrainWorld` generates the base
+// height from the seed and keeps the sparse deltas (terraforming); there is no
+// world edge and no global heightmap. The save and the join payload carry seed +
+// deltas + players, so a guest regenerates the same world itself.
 //
 // All state is stored in integer units (centimetres, milli-needs,
 // centiradians) so that serialize -> deserialize is bit-identical and a
 // reconnecting guest continues exactly where the host is.
 
 import type { Sim } from '../contracts/sim.ts';
-import { Heightmap, TERRAIN_CELLS, TERRAIN_SAMPLES, WATER_LEVEL, WORLD_SIZE } from './terrain-data.ts';
+import { WATER_LEVEL } from './terrain-data.ts';
+import { TerrainWorld } from './terrain-world.ts';
+import { cellAheadCm, cellAtCm } from './terrain-cells.ts';
 import { TerrainTracker } from './terrain-delta.ts';
 import { AnimalAction, SPECIES, decideAction, type Needs, type Perception, type Species } from './nature.ts';
 import {
@@ -35,9 +43,7 @@ import {
   blockExplanation,
   canPlaceBlock,
   canStepUp,
-  cellOf,
   isLookingUp,
-  targetCell,
 } from './build.ts';
 import {
   AXE_WOOD_COST,
@@ -232,7 +238,13 @@ export interface SimConfig {
 
 export class TerrainSim implements Sim {
   seed: number;
-  readonly map: Heightmap;
+  /**
+   * The procedural terrain: base height from the seed plus the sparse deltas
+   * (#118). Named `map` because the current renderer reads `sim.map.heights`;
+   * the streaming integration will call `map.chunkAt` instead. It is the world,
+   * not a fixed heightmap.
+   */
+  readonly map: TerrainWorld;
 
   private tickCount = 0;
   private rngState: number;
@@ -254,8 +266,6 @@ export class TerrainSim implements Sim {
   private tracker = new TerrainTracker();
   /** Pending local inputs per slot, applied on the next step. */
   private pending = new Map<number, InputFrame>();
-  /** Cached flooded nodes; the terrain is static unless terraformed. */
-  private waterNodes: { x: number; z: number }[] | null = null;
   /** Weather is derived from (seed, tick); cached once per tick for the step. */
   private weatherCache: { tick: number; state: WeatherState } | null = null;
   /** Deaths per slot this session, so the HUD can report them. */
@@ -263,7 +273,7 @@ export class TerrainSim implements Sim {
 
   constructor(config: SimConfig) {
     this.seed = config.seed >>> 0;
-    this.map = new Heightmap(this.seed);
+    this.map = new TerrainWorld(this.seed);
     this.rngState = (this.seed ^ 0x9e3779b9) >>> 0 || 1;
     this.spawnBushes(config.bushes ?? 14);
     this.spawnAnimals(config.animals ?? 12);
@@ -333,22 +343,18 @@ export class TerrainSim implements Sim {
       blocks: this.blocks,
       rngState: this.rngState,
     };
-    const heights = new Uint8Array(this.map.heights.length);
-    for (let i = 0; i < heights.length; i++) heights[i] = this.map.heights[i];
-    return encodeState(state, heights);
+    // #118: seed + sparse deltas, no heightmap (ADR 0013).
+    return encodeState(state, this.map.deltaNodes());
   }
 
   deserialize(bytes: Uint8Array): void {
     const decoded = decodeState(bytes);
     if (!decoded) return;
-    const { state, heights } = decoded;
+    const { state, deltas } = decoded;
     this.seed = state.seed;
+    this.map.reset(state.seed, deltas);
     this.tickCount = state.tick;
     this.rngState = state.rngState;
-    if (heights.length === this.map.heights.length) {
-      for (let i = 0; i < heights.length; i++) this.map.heights[i] = heights[i];
-      this.waterNodes = null;
-    }
     this.players = new Map(state.players.map((p) => [p.slot, p]));
     this.animals = state.animals.map(restoreAnimal);
     this.bushes = state.bushes;
@@ -377,13 +383,7 @@ export class TerrainSim implements Sim {
     this.blocks = snap.blocks;
     this.nextFireId = this.fires.reduce((max, f) => Math.max(max, f.id + 1), 0);
     this.nextBlockId = this.blocks.reduce((max, b) => Math.max(max, b.id + 1), 0);
-    if (snap.terrain.nodes.length > 0) {
-      for (const node of snap.terrain.nodes) {
-        const index = node.iz * TERRAIN_SAMPLES + node.ix;
-        if (index >= 0 && index < this.map.heights.length) this.map.heights[index] = node.height;
-      }
-      this.waterNodes = null;
-    }
+    if (snap.terrain.nodes.length > 0) this.map.applyDeltas(snap.terrain.nodes);
   }
 
   // ---- queries used by the renderer and the tests --------------------------
@@ -448,16 +448,9 @@ export class TerrainSim implements Sim {
 
   /** Terraform around a world position; marks the changed nodes for the delta. */
   terraform(x: number, z: number, radius: number, delta: number): boolean {
-    const before = this.map.heights.slice();
     const changed = this.map.terraform(x, z, radius, delta);
-    if (!changed) return false;
-    for (let i = 0; i < this.map.heights.length; i++) {
-      if (this.map.heights[i] === before[i]) continue;
-      const ix = i % TERRAIN_SAMPLES;
-      const iz = (i - ix) / TERRAIN_SAMPLES;
-      this.tracker.mark(ix, iz, this.map.heights[i], TERRAIN_SAMPLES);
-    }
-    this.waterNodes = null;
+    if (changed.length === 0) return false;
+    for (const node of changed) this.tracker.mark(node.ix, node.iz, node.height);
     return true;
   }
 
@@ -580,12 +573,13 @@ export class TerrainSim implements Sim {
       return canStepUp(feetGround, to) || (!player.onGround && feetY >= to - 0.01);
     };
     if (stepX !== 0) {
-      const nx = clampCm(player.x + stepX, WORLD_SIZE);
+      // #118: no world bounds; the player can walk forever.
+      const nx = player.x + stepX;
       if (canWalkTo(nx, player.z)) player.x = nx;
       else player.vx = 0;
     }
     if (stepZ !== 0) {
-      const nz = clampCm(player.z + stepZ, WORLD_SIZE);
+      const nz = player.z + stepZ;
       if (canWalkTo(player.x, nz)) player.z = nz;
       else player.vz = 0;
     }
@@ -926,7 +920,7 @@ export class TerrainSim implements Sim {
    * meters, of null als er niets boven hangt. Een dak op dakhoogte telt dus mee.
    */
   private ceilingAt(x: number, z: number): number | null {
-    const cell = cellOf(x, z);
+    const cell = cellAtCm(x, z);
     const terrain = this.map.heightAt(cell.bx + 0.5, cell.bz + 0.5);
     for (let level = this.blockLevelAt(cell.bx, cell.bz); level < 0xff; level++) {
       if (this.blockAt(cell.bx, cell.bz, level)) return terrain + level;
@@ -945,7 +939,7 @@ export class TerrainSim implements Sim {
    * Eén regel, zodat de speler op zijn bouwwerk staat en er niet doorheen zakt.
    */
   groundHeightAt(x: number, z: number): number {
-    const cell = cellOf(x * 100, z * 100);
+    const cell = cellAtCm(x * 100, z * 100);
     return this.map.heightAt(x, z) + this.blockLevelAt(cell.bx, cell.bz);
   }
 
@@ -957,7 +951,7 @@ export class TerrainSim implements Sim {
   shelterAt(slot: number): number {
     const player = this.players.get(slot);
     if (!player) return 0;
-    const cell = cellOf(player.x, player.z);
+    const cell = cellAtCm(player.x, player.z);
     const feetLevel = this.blockLevelAt(cell.bx, cell.bz);
     // De niveaus van de blokken in de eigen cel: een dak hangt daar boven.
     const ownLevels: number[] = [];
@@ -965,15 +959,11 @@ export class TerrainSim implements Sim {
       if (block.bx === cell.bx && block.bz === cell.bz) ownLevels.push(block.by);
     }
     const roof = hasRoofAt(ownLevels, feetLevel);
+    // #118: er is geen wereldrand meer, dus de buren bestaan altijd; een lege
+    // buurcel levert gewoon niveau 0.
     const heights: number[] = [];
     for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
-      const bx = cell.bx + dx;
-      const bz = cell.bz + dz;
-      if (bx < 0 || bz < 0 || bx >= TERRAIN_CELLS || bz >= TERRAIN_CELLS) {
-        heights.push(0);
-        continue;
-      }
-      heights.push(this.blockLevelAt(bx, bz));
+      heights.push(this.blockLevelAt(cell.bx + dx, cell.bz + dz));
     }
     return shelterFactor(roof, heights);
   }
@@ -989,7 +979,7 @@ export class TerrainSim implements Sim {
     const kind = blockKindForSlot(player.hotbar);
     const cost = blockCostForSlot(player.hotbar);
     const lookingUp = isLookingUp(player.pitch);
-    const base = lookingUp ? cellOf(player.x, player.z) : targetCell(player.x, player.z, player.yaw);
+    const base = lookingUp ? cellAtCm(player.x, player.z) : cellAheadCm(player.x, player.z, player.yaw);
 
     // Een muur van drie breed (#67): de doelcel plus de cellen links en rechts,
     // loodrecht op de kijkrichting. Kijken omhoog blijft één dakblok: een rij
@@ -1001,9 +991,9 @@ export class TerrainSim implements Sim {
       const cx = (base.bx + 0.5) * 100;
       const cz = (base.bz + 0.5) * 100;
       cells = [
-        cellOf(cx - rightX * 100, cz - rightZ * 100),
+        cellAtCm(cx - rightX * 100, cz - rightZ * 100),
         base,
-        cellOf(cx + rightX * 100, cz + rightZ * 100),
+        cellAtCm(cx + rightX * 100, cz + rightZ * 100),
       ];
     }
 
@@ -1035,7 +1025,7 @@ export class TerrainSim implements Sim {
 
   /** Breek het bovenste blok in de cel 1,5 m voor de speler. Geen teruggave. */
   private tryBreakBlock(player: PlayerState): void {
-    const cell = targetCell(player.x, player.z, player.yaw);
+    const cell = cellAheadCm(player.x, player.z, player.yaw);
     let topIndex = -1;
     let top = -1;
     for (let i = 0; i < this.blocks.length; i++) {
@@ -1365,8 +1355,9 @@ export class TerrainSim implements Sim {
 
       if (speed > 0) {
         const perStep = speed / STEP_HZ;
-        animal.x = clampCm(animal.x + dirX * perStep * 100, WORLD_SIZE);
-        animal.z = clampCm(animal.z + dirZ * perStep * 100, WORLD_SIZE);
+        // #118: geen wereldrand; dieren kunnen overal heen lopen.
+        animal.x = Math.round(animal.x + dirX * perStep * 100);
+        animal.z = Math.round(animal.z + dirZ * perStep * 100);
         animal.yaw = Math.round(Math.atan2(-dirX, -dirZ) * 100);
         animal.energy = Math.max(0, animal.energy - species.walkCost * NEED_MAX);
       }
@@ -1422,27 +1413,9 @@ export class TerrainSim implements Sim {
     return best;
   }
 
-  /** The closest flooded node; water is static, so the list is cached. */
+  /** The closest flooded node; the terrain world finds it around the position. */
   private nearestWater(x: number, z: number): { x: number; z: number } | null {
-    if (!this.waterNodes) {
-      const nodes: { x: number; z: number }[] = [];
-      for (let iz = 0; iz < WORLD_SIZE; iz += 2) {
-        for (let ix = 0; ix < WORLD_SIZE; ix += 2) {
-          if (this.map.isUnderWater(ix, iz)) nodes.push({ x: ix, z: iz });
-        }
-      }
-      this.waterNodes = nodes;
-    }
-    let best: { x: number; z: number } | null = null;
-    let bestDistance = Infinity;
-    for (const node of this.waterNodes) {
-      const d = Math.hypot(node.x - x, node.z - z);
-      if (d < bestDistance) {
-        bestDistance = d;
-        best = node;
-      }
-    }
-    return best;
+    return this.map.nearestWater(x, z);
   }
 
 
@@ -1490,7 +1463,7 @@ export class TerrainSim implements Sim {
    */
   private tryPlantSapling(player: PlayerState): boolean {
     if (player.wood < 1) return false;
-    const cell = targetCell(player.x, player.z, player.yaw);
+    const cell = cellAheadCm(player.x, player.z, player.yaw);
     if (this.map.heightAt(cell.bx + 0.5, cell.bz + 0.5) <= WATER_LEVEL) return false;
     for (const plant of this.bushes) {
       if (Math.floor(plant.x / 100) === cell.bx && Math.floor(plant.z / 100) === cell.bz) return false;
@@ -1665,16 +1638,34 @@ export class TerrainSim implements Sim {
   /**
    * Deterministic land spot: walk a low-discrepancy path until a sample sits
    * comfortably above the waterline. `offset` shifts the walk per entity.
+   *
+   * #118: the starting island is still the old 192-cell window, so spawns stay
+   * exactly where they were and the world the player knows is unchanged. The
+   * fallback keeps walking outward in case that area is all water, because there
+   * is no longer a "buiten de kaart" to fall back to.
    */
   private findLand(offset: number): { x: number; z: number } {
-    const span = WORLD_SIZE - 16;
+    const span = 192 - 16;
     for (let i = 0; i < 4096; i++) {
       const t = (offset + i * 0.017) % 1;
       const x = 8 + Math.floor(t * span * 7) % span;
       const z = 8 + Math.floor(t * span * 11) % span;
       if (this.map.heightAt(x, z) > WATER_LEVEL + 0.6) return { x, z };
     }
-    return { x: WORLD_SIZE / 2, z: WORLD_SIZE / 2 };
+    // The old window had no dry land for this offset: search outward from its
+    // centre in deterministic rings. There is always land somewhere.
+    const centre = Math.floor(span / 2) + 8;
+    for (let radius = 1; radius < 4096; radius++) {
+      for (let dz = -radius; dz <= radius; dz++) {
+        for (let dx = -radius; dx <= radius; dx++) {
+          if (Math.max(Math.abs(dx), Math.abs(dz)) !== radius) continue;
+          const x = centre + dx;
+          const z = centre + dz;
+          if (this.map.heightAt(x, z) > WATER_LEVEL + 0.6) return { x, z };
+        }
+      }
+    }
+    return { x: centre, z: centre };
   }
 
   /** Local random spot for wandering, in world units. */
@@ -1685,9 +1676,10 @@ export class TerrainSim implements Sim {
     this.rngState = b.state;
     const angle = a.value * Math.PI * 2;
     const distance = 2 + b.value * radius;
+    // #118: no world clamp; a wander target may be anywhere the animal stands.
     return {
-      x: clamp(x + Math.cos(angle) * distance, 2, WORLD_SIZE - 2),
-      z: clamp(z + Math.sin(angle) * distance, 2, WORLD_SIZE - 2),
+      x: x + Math.cos(angle) * distance,
+      z: z + Math.sin(angle) * distance,
     };
   }
 }
@@ -1709,17 +1701,6 @@ function speciesOf(animal: AnimalState): Species {
 /** Animals travel as-is: they carry nothing that only exists locally. */
 function restoreAnimal(a: AnimalState): AnimalState {
   return a;
-}
-
-function clamp(value: number, min: number, max: number): number {
-  if (value < min) return min;
-  if (value > max) return max;
-  return value;
-}
-
-/** Clamp a position in centimetres to the world bounds. */
-function clampCm(value: number, worldSize: number): number {
-  return Math.round(clamp(value, 0, worldSize * 100));
 }
 
 

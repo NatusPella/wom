@@ -4,87 +4,68 @@
 // about bytes or about how a Sim is restored. This module is the missing link,
 // kept out of web/main.ts so it can be tested headless.
 //
-// The state travels as base64 because localStorage only stores strings. A save
-// is therefore ~1.33x the raw state, which is fine: the state is a few kB.
+// The state travels as base64 because localStorage only stores strings. Since
+// #118 the state is seed + sparse terrain deltas + entities (ADR 0013), so a
+// save grows with what the player changed, not with the size of the world.
 //
 // Run: node web/save-game_test.ts
 
 import { SaveStore, type Migration, type Storage } from '../engine/save.ts';
 import type { Sim } from '../contracts/sim.ts';
 import { decodeState, encodeState } from '../game/state.ts';
-import { Heightmap, TERRAIN_SAMPLES } from '../game/terrain-data.ts';
 
 /** Bumped whenever the meaning of a serialized Sim changes. */
-export const SAVE_VERSION = 12;
+export const SAVE_VERSION = 13;
 
 /**
  * Upgrades for saves written by older builds. The shape of each entry is
  * `{ [fromVersion]: Migration }`, i.e. the entry under key `0` turns a v0 save
  * into a v1 save.
  *
- * v1 -> v2 (#25): the state format itself gained a player velocity, and
- * `decodeState` reads both versions, so the bytes need no rewriting. The
- * envelope still has to move forward, or `SaveStore` treats a readable world as
- * a broken save and the player gets a new world instead of his own.
+ * The state reader (`game/state.ts`) still understands every old state layout,
+ * so a migration never has to rewrite fields by hand: it decodes the old bytes
+ * and re-encodes them in the current format. For v12 (#118) that is exactly the
+ * change of meaning: the old bytes carry a 193 x 193 heightmap, the new ones
+ * carry seed + deltas, and the reader turns the old map into the deltas that
+ * describe the same world. A v12 save therefore keeps its terraformed ground
+ * and its buildings on an endless world around it.
  *
- * v2 -> v3 (#27, #28): the same story for wet clothes and fires. The state
- * reader fills the new fields with "dry, no wood, no fires", which is the truth
- * for a world saved before they existed.
- *
- * v3 -> v4 (#29): the fire count and the fire id became two bytes each, because
- * 256 live fires made a one-byte count wrap and the save came back wrong. The
- * reader still knows v3, so nothing is rewritten here either.
- *
- * v4 -> v5 (#36): plants gained a kind, so autumn can grow mushrooms. A v4 plant
- * reads as a berry bush, which is what it was.
- *
- * v5 -> v6 (#38): a player gained a carried tool. A v5 player reads as
- * empty-handed, which is what he was.
- *
- * v6 -> v7 (#39): the world gained placed blocks. A v6 world reads as "nothing
- * built", which is what it was.
+ * v1 -> v2 (#25): the state gained a player velocity.
+ * v2 -> v3 (#27, #28): wet clothes and fires.
+ * v3 -> v4 (#29): the fire count and id became two bytes each.
+ * v4 -> v5 (#36): plants gained a kind.
+ * v5 -> v6 (#38): a player gained a carried tool.
+ * v6 -> v7 (#39): the world gained placed blocks.
+ * ... v12 -> v13 (#118): seed + deltas instead of a fixed heightmap, and
+ * unbounded i32 positions/cells. No player action needed: the old world stays
+ * exactly where it was, and new land is generated around it.
  */
-export const SAVE_MIGRATIONS: Record<number, Migration> = {
-  1: (data) => data,
-  2: (data) => data,
-  3: (data) => data,
-  4: (data) => data,
-  5: (data) => data,
-  6: (data) => data,
-  7: (data) => data,
-  8: (data) => data,
-  9: (data) => data,
-  10: (data) => data,
-  // v11 -> v12 (#75): the world grew from 96 to 192 cells. An old heightmap is
-  // copied into the top-left corner of the new one, so the old world stays exactly
-  // where it was and the new land is generated around it. Blocks and terrain
-  // nodes are re-encoded as v12 (u16 cells).
-  11: (data) => {
-    if (typeof data !== 'string') return data;
-    const decoded = decodeState(base64ToBytes(data));
-    if (!decoded) return data;
-    const heights = growWorldHeights(decoded.heights, decoded.state.seed);
-    return bytesToBase64(encodeState(decoded.state, heights));
-  },
-};
-
-/**
- * Groei een oude heightmap naar de huidige wereldmaat (#75): de oude wereld komt
- * in de linkerbovenhoek te staan, de rest wordt uit de seed gegenereerd. Zo houdt
- * een oude save zijn eigen terrein en zijn gebouwen, en komt er nieuwe grond bij.
- */
-export function growWorldHeights(old: Uint8Array, seed: number): Uint8Array {
-  const oldSize = Math.round(Math.sqrt(old.length));
-  const map = new Heightmap(seed);
-  const heights = new Uint8Array(map.heights.length);
-  for (let i = 0; i < heights.length; i++) heights[i] = Math.round(map.heights[i]!);
-  for (let iz = 0; iz < oldSize; iz++) {
-    for (let ix = 0; ix < oldSize; ix++) {
-      heights[iz * TERRAIN_SAMPLES + ix] = old[iz * oldSize + ix]!;
-    }
+function upgradeSave(data: unknown): unknown {
+  if (typeof data !== 'string') return data;
+  let decoded;
+  try {
+    decoded = decodeState(base64ToBytes(data));
+  } catch {
+    return data;
   }
-  return heights;
+  if (!decoded) return data;
+  return bytesToBase64(encodeState(decoded.state, decoded.deltas));
 }
+
+export const SAVE_MIGRATIONS: Record<number, Migration> = {
+  1: upgradeSave,
+  2: upgradeSave,
+  3: upgradeSave,
+  4: upgradeSave,
+  5: upgradeSave,
+  6: upgradeSave,
+  7: upgradeSave,
+  8: upgradeSave,
+  9: upgradeSave,
+  10: upgradeSave,
+  11: upgradeSave,
+  12: upgradeSave,
+};
 
 /** base64 for a byte array, in chunks (String.fromCharCode(...bytes) overflows the argument limit). */
 export function bytesToBase64(bytes: Uint8Array): string {
@@ -167,12 +148,3 @@ export function browserStorage(): Storage {
     };
   }
 }
-
-
-
-
-
-
-
-
-
