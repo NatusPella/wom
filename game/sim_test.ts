@@ -235,12 +235,14 @@ function drive(sim: TerrainSim, steps: number): void {
     if (`${a.x},${a.z}` !== start[i]) moved++;
   });
   check(moved > 0, `dieren bewegen zich (${moved} van ${start.length})`);
-  const limit = 19200; // WORLD_SIZE 192 m in cm
-  const inWorld = sim.animalStates.every((a) => a.x >= 0 && a.x <= limit && a.z >= 0 && a.z <= limit);
-  check(inWorld, 'dieren blijven binnen de wereld');
+  // #118: er is geen wereldrand meer; posities moeten geldig blijven, niet
+  // binnen 192 m. De oude klem is weg, dus dit is een echte eindeloos-check.
+  const finite = sim.animalStates.every((a) => Number.isFinite(a.x) && Number.isFinite(a.z));
+  check(finite, 'dieren houden geldige posities (geen wereldklem meer)');
 }
 
-// Snapshots stay small: the static terrain is not resent every tick.
+// Snapshots stay small: seed + deltas means the world itself is not resent every
+// tick, and the full state no longer carries a heightmap (#118).
 {
   const sim = new TerrainSim({ seed: 51, animals: 12, bushes: 14 });
   sim.applyInput(1, encodeInput({ buttons: 0, yaw: 0, pitch: 0 }));
@@ -250,7 +252,14 @@ function drive(sim: TerrainSim, steps: number): void {
   const size = sim.snapshot().length;
   check(size < 1200, `een snapshot zonder terreinwijziging blijft klein (${size} bytes)`);
   const full = sim.serialize().length;
-  check(size < full / 4, `de snapshot is veel kleiner dan de volledige staat (${size} vs ${full})`);
+  check(full < 4096, `de volledige staat bevat geen hoogtemap meer (${full} bytes)`);
+  check(size <= full, `de delta is niet groter dan de volle staat (${size} vs ${full})`);
+
+  // Graven groeit de volle staat met de deltas, niet met de wereld.
+  sim.terraform(70, 70, 3, 1);
+  const withDelta = sim.serialize().length;
+  check(withDelta > full && withDelta - full < 100,
+    `alleen de bewerkte punten reizen mee (${full} -> ${withDelta} bytes)`);
 }
 
 // decodeState is idempotent on its own output (guard against codec drift).
@@ -463,6 +472,61 @@ function findShallow(sim: TerrainSim): { x: number; z: number } {
   const two = fight();
   check(one.length === two.length && one.every((value, index) => value === two[index]),
     `het gevecht is deterministisch (${one.length} bytes)`);
+}
+
+// ---- #118: de wereld is eindeloos ----------------------------------------
+// A far-away edit must behave exactly like one on the starting island: the same
+// deterministic base + delta, and a save that still round-trips. 1000 cells is
+// five times the old 192-cell window, so this is really "beyond the map".
+{
+  const near = new TerrainSim({ seed: 4242, animals: 0, bushes: 0 });
+  near.ensurePlayer(0);
+  const far = new TerrainSim({ seed: 4242, animals: 0, bushes: 0 });
+  far.ensurePlayer(0);
+  const player = far.playerAt(0)!;
+  player.x = 1000 * 100;
+  player.z = 1000 * 100;
+  player.y = Math.round((far.heightAt(1000, 1000) + 1.7) * 100);
+  for (let i = 0; i < 60; i++) far.step(FIXED_DT);
+  check(far.playerAt(0)!.x > 19200, 'de speler kan voorbij de oude kaart staan');
+  check(Number.isFinite(far.heightAt(1000, 1000)), 'de hoogte is ook daar gedefinieerd');
+  check(near.heightAt(1000, 1000) === far.heightAt(1000, 1000),
+    'en deterministisch: zelfde seed, zelfde hoogte');
+
+  check(far.terraform(1000, 1000, 3, 1), 'je kunt daar ook graven');
+  check(far.heightAt(1000, 1000) === near.heightAt(1000, 1000) + 1, 'de delta telt bovenop de basis');
+  check(near.terraform(1000, 1000, 3, 1), 'en dezelfde bewerking op een tweede sim lukt ook');
+  check(far.heightAt(1000, 1000) === near.heightAt(1000, 1000),
+    'twee werelden met dezelfde seed en deltas zijn gelijk');
+
+  const bytes = far.serialize();
+  const restored = new TerrainSim({ seed: 1, animals: 0, bushes: 0 });
+  restored.deserialize(bytes);
+  check(restored.playerAt(0)!.x === far.playerAt(0)!.x, 'de verre speler overleeft de save');
+  check(restored.heightAt(1000, 1000) === far.heightAt(1000, 1000), 'en de verre delta ook');
+  check(sameBytes(restored.serialize(), bytes), 'de verre wereld serialiseert bit-identiek');
+}
+
+// The chunk cache is bounded, so walking far cannot leak memory (#118). The
+// water search pulls in chunks around the player; the world must drop them when
+// they fall outside the limit.
+{
+  const sim = new TerrainSim({ seed: 99, animals: 4, bushes: 0 });
+  sim.ensurePlayer(0);
+  const player = sim.playerAt(0)!;
+  for (let i = 0; i < 40; i++) {
+    player.x = i * 250 * 100;
+    player.z = -i * 175 * 100;
+    sim.nearestSupplies(0); // streams chunks around the player
+    sim.step(FIXED_DT);
+  }
+  check(sim.map.chunkCount <= sim.map.maxCachedChunks,
+    `de chunkcache blijft begrensd (${sim.map.chunkCount} <= ${sim.map.maxCachedChunks})`);
+  const chunk = sim.map.chunkAt(1000, 1000);
+  check(chunk.heights.length === 49 * 49, 'een chunk ver weg heeft dezelfde vorm als een chunk thuis');
+  const water = sim.map.nearestWater(1000, 1000);
+  check(water === null || (Number.isFinite(water.x) && Number.isFinite(water.z)),
+    'de waterzoektocht crasht niet ver weg');
 }
 
 if (failures > 0) {

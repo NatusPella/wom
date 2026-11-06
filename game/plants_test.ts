@@ -56,7 +56,7 @@ function newSim(): TerrainSim {
 function jumpTo(sim: TerrainSim, tick: number): Uint8Array {
   const decoded = decodeState(sim.serialize())!;
   decoded.state.tick = tick;
-  return encodeState(decoded.state, decoded.heights);
+  return encodeState(decoded.state, decoded.deltas);
 }
 
 // ---- de regel zelf --------------------------------------------------------
@@ -170,7 +170,7 @@ function jumpTo(sim: TerrainSim, tick: number): Uint8Array {
     bushes: [{ id: 1, kind: PlantKind.MUSHROOM, x: 10, z: 20, berries: 2, regrowMs: 5 }],
     fires: [], blocks: [], rngState: 3,
   };
-  const bytes = encodeState(state, new Uint8Array(0));
+  const bytes = encodeState(state, []);
   const again = decodeState(bytes)!;
   check(again.state.bushes[0]!.kind === PlantKind.MUSHROOM, 'een paddenstoel blijft een paddenstoel');
   check(again.state.bushes[0]!.berries === 2 && again.state.bushes[0]!.regrowMs === 5,
@@ -197,7 +197,7 @@ if (failures > 0) {
     bushes: [{ id: 1, kind: PlantKind.TREE, x: 10, z: 20, berries: 3, regrowMs: 0 }],
     fires: [], blocks: [], rngState: 3,
   };
-  const again = decodeState(encodeState(state, new Uint8Array(0)))!;
+  const again = decodeState(encodeState(state, []))!;
   check(again.state.bushes[0]!.kind === PlantKind.TREE, 'een boom overleeft de save');
   check(again.state.bushes[0]!.berries === 3, 'met zijn hout');
 }

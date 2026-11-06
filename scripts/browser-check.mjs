@@ -312,7 +312,7 @@ async function makeAxeSave() {
   decoded.state.tick = winterTick;
   // In de winter forceert de plantenregel berries op 0; één stap is genoeg.
   for (const plant of decoded.state.bushes) plant.berries = 0;
-  sim.deserialize(encodeState(decoded.state, decoded.heights));
+  sim.deserialize(encodeState(decoded.state, decoded.deltas));
   sim.playerAt(0).wood = 4;
   const bytes = sim.serialize();
   return { version: SAVE_VERSION, data: Buffer.from(bytes).toString('base64') };
@@ -363,7 +363,7 @@ async function makeShelteredSave() {
     decoded.state.blocks.push({ id: id++, bx: bx + 1, bz, by, kind: 0 });
     decoded.state.blocks.push({ id: id++, bx: bx - 1, bz, by, kind: 0 });
   }
-  sim.deserialize(encodeState(decoded.state, decoded.heights));
+  sim.deserialize(encodeState(decoded.state, decoded.deltas));
   sim.playerAt(0).wetness = 0;
   sim.playerAt(0).wood = 0;
   const finalBytes = sim.serialize();
@@ -406,7 +406,7 @@ async function makeRoofSave() {
   }
   const decoded = decodeState(sim.serialize());
   decoded.state.tick = rainTick;
-  sim.deserialize(encodeState(decoded.state, decoded.heights));
+  sim.deserialize(encodeState(decoded.state, decoded.deltas));
   sim.playerAt(0).wetness = 0;
   sim.playerAt(0).wood = 2;
   const finalBytes = sim.serialize();
@@ -448,7 +448,7 @@ async function makeWallSave() {
   const decoded = decodeState(sim.serialize());
   decoded.state.blocks.push({ id: 0, bx: cell.bx, bz: cell.bz, by: 0, kind: 0 });
   decoded.state.blocks.push({ id: 1, bx: cell.bx, bz: cell.bz, by: 1, kind: 0 });
-  sim.deserialize(encodeState(decoded.state, decoded.heights));
+  sim.deserialize(encodeState(decoded.state, decoded.deltas));
   const finalBytes = sim.serialize();
   return { version: SAVE_VERSION, data: Buffer.from(finalBytes).toString('base64') };
 }
@@ -471,7 +471,7 @@ async function makeBlockFieldSave() {
       decoded.state.blocks.push({ id: id++, bx, bz, by: 0, kind: 0 });
     }
   }
-  sim.deserialize(encodeState(decoded.state, decoded.heights));
+  sim.deserialize(encodeState(decoded.state, decoded.deltas));
   const finalBytes = sim.serialize();
   return { version: SAVE_VERSION, data: Buffer.from(finalBytes).toString('base64') };
 }
@@ -540,7 +540,7 @@ async function makeStoneSave(tool) {
   const cell = targetCell(player.x, player.z, 0);
   const decoded = decodeState(sim.serialize());
   decoded.state.blocks.push({ id: 0, bx: cell.bx, bz: cell.bz, by: 0, kind: 1 });
-  sim.deserialize(encodeState(decoded.state, decoded.heights));
+  sim.deserialize(encodeState(decoded.state, decoded.deltas));
   const bytes = sim.serialize();
   return { version: SAVE_VERSION, data: Buffer.from(bytes).toString('base64') };
 }
@@ -583,7 +583,7 @@ async function makeHuntSave() {
     id: 901, species: rabbit, x: player.x + 250, z: player.z, y: 0, yaw: 0,
     action: 0, thirst: 200, hunger: 200, energy: 800, decideMs: 0, targetX: 0, targetZ: 0, actionMs: 0,
   });
-  sim.deserialize(encodeState(decoded.state, decoded.heights));
+  sim.deserialize(encodeState(decoded.state, decoded.deltas));
   const bytes = sim.serialize();
   return { version: SAVE_VERSION, data: Buffer.from(bytes).toString('base64') };
 }
@@ -623,7 +623,7 @@ async function makeWolfSave(tool) {
     id: 950, species: wolf, x: player.x + 150, z: player.z, y: 0, yaw: 0,
     action: 0, thirst: 200, hunger: 200, energy: 800, decideMs: 0, targetX: 0, targetZ: 0, actionMs: 0,
   });
-  sim.deserialize(encodeState(decoded.state, decoded.heights));
+  sim.deserialize(encodeState(decoded.state, decoded.deltas));
   const bytes = sim.serialize();
   return { version: SAVE_VERSION, data: Buffer.from(bytes).toString('base64') };
 }
@@ -664,7 +664,7 @@ async function makePlantSave(kind, tool, regrowMs = 0) {
     x: Math.round((cell.bx + 0.5) * 100), z: Math.round((cell.bz + 0.5) * 100),
     berries: 0, regrowMs,
   });
-  sim.deserialize(encodeState(decoded.state, decoded.heights));
+  sim.deserialize(encodeState(decoded.state, decoded.deltas));
   const bytes = sim.serialize();
   return { version: SAVE_VERSION, data: Buffer.from(bytes).toString('base64') };
 }
@@ -2465,6 +2465,7 @@ main().catch((error) => {
   console.error('BROWSERCONTROLE MISLUKT:', error.message);
   process.exit(1);
 });
+
 
 
 

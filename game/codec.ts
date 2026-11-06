@@ -2,8 +2,9 @@
 // the sim exchanges is bytes, so the codec lives here and stays pure: no DOM,
 // no clock, no randomness. Little-endian throughout, growable buffer.
 //
-// Positions travel as int16 centimetres: ±327 m is far beyond the 96 m world,
-// and integers keep host and guests bit-identical (no float drift on the wire).
+// Positions travel as int32 centimetres since #118: the world is endless, so a
+// fixed 16-bit range would be a world border of ±327 m. Integers keep host and
+// guests bit-identical (no float drift on the wire).
 
 export class Writer {
   private buf: Uint8Array;
@@ -51,6 +52,14 @@ export class Writer {
   u32(value: number): this {
     this.ensure(4);
     this.view.setUint32(this.pos, value >>> 0, true);
+    this.pos += 4;
+    return this;
+  }
+
+  i32(value: number): this {
+    this.ensure(4);
+    const v = Math.max(-2147483648, Math.min(2147483647, Math.round(value)));
+    this.view.setInt32(this.pos, v, true);
     this.pos += 4;
     return this;
   }
@@ -115,6 +124,13 @@ export class Reader {
   u32(): number {
     if (this.pos + 4 > this.data.length) throw new RangeError('Reader: out of bytes');
     const v = this.view.getUint32(this.pos, true);
+    this.pos += 4;
+    return v;
+  }
+
+  i32(): number {
+    if (this.pos + 4 > this.data.length) throw new RangeError('Reader: out of bytes');
+    const v = this.view.getInt32(this.pos, true);
     this.pos += 4;
     return v;
   }

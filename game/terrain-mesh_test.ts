@@ -4,7 +4,8 @@
 //
 // Run: node game/terrain-mesh_test.ts
 
-import { Heightmap, TERRAIN_SAMPLES, buildTerrainGeometry } from './terrain-data.ts';
+import { TERRAIN_SAMPLES, buildTerrainGeometry } from './terrain-data.ts';
+import { TerrainWorld } from './terrain-world.ts';
 import { inlineMesher, meshFromHeights, toGeometry, LatestWins } from './terrain-mesh.ts';
 
 let failures = 0;
@@ -13,15 +14,17 @@ function check(cond: boolean, msg: string) {
   else { console.log('ok:', msg); }
 }
 
-const map = new Heightmap(1337);
-const heights = map.heights.slice();
+// LEGACY (#118): the current renderer still meshes the fixed 192 window from
+// `world.heights`; this test pins that off-thread and inline meshing agree.
+const world = new TerrainWorld(1337);
+const heights = world.heights.slice();
 
 // ---- the worker path is the same mesh as the direct path -------------------
 // This is the whole safety argument for offloading: if the two ever diverge, the
 // game looks different depending on whether a worker happened to start.
 {
-  const direct = buildTerrainGeometry(map);
-  const meshed = toGeometry(meshFromHeights({ heights: heights.slice(), seed: map.seed }));
+  const direct = buildTerrainGeometry(world);
+  const meshed = toGeometry(meshFromHeights({ heights: heights.slice(), seed: world.seed }));
 
   check(meshed.positions.length === direct.positions.length,
     `evenveel posities (${meshed.positions.length})`);
@@ -90,7 +93,7 @@ const heights = map.heights.slice();
 {
   const mesher = inlineMesher();
   check(mesher.offloaded === false, 'de inline mesher zegt dat hij niet offloadt');
-  const result = await mesher.build({ heights: heights.slice(), seed: map.seed });
+  const result = await mesher.build({ heights: heights.slice(), seed: world.seed });
   check(result.geometry.positions.length > 0, 'de inline mesher levert een mesh');
   check(result.heights.length === heights.length, 'en geeft de hoogtes terug waarop hij bouwde');
   check(result.geometry.indices instanceof Uint32Array, 'indices zijn Uint32 voor een groot terrein');

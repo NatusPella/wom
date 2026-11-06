@@ -6,7 +6,6 @@
 // Run: node game/soak_test.ts
 import { FIXED_DT, Input, STEP_HZ, TerrainSim, encodeInput } from './sim.ts';
 import { NEED_MAX, decodeState } from './state.ts';
-import { WORLD_SIZE } from './terrain-data.ts';
 import { YEAR_TICKS } from './weather.ts';
 
 let failures = 0;
@@ -37,10 +36,8 @@ let thirstMin = Number.POSITIVE_INFINITY;
 let sawRespawn = false;
 let wasDead2 = false;
 let nan = false;
-let outOfBounds = false;
 let needOutOfRange = false;
 let berryOutOfRange = false;
-let animalOutOfBounds = false;
 let ticksMonotonic = true;
 let lastTick = sim.tick;
 
@@ -89,7 +86,8 @@ for (let i = 0; i < STEPS; i++) {
 
   for (const p of [p1, p2]) {
     if (!Number.isFinite(p.x) || !Number.isFinite(p.z) || !Number.isFinite(p.y) || !Number.isFinite(p.vy)) nan = true;
-    if (p.x < 0 || p.x > WORLD_SIZE * 100 || p.z < 0 || p.z > WORLD_SIZE * 100) outOfBounds = true;
+    // #118: de wereld is eindeloos, dus er is geen wereldklem meer om binnen te
+    // blijven. Posities moeten geldig zijn; de oude 192 m-grens is weg.
     if (p.thirst < 0 || p.thirst > NEED_MAX || p.hunger < 0 || p.hunger > NEED_MAX) needOutOfRange = true;
     if (p.health < 0 || p.health > 100) needOutOfRange = true;
   }
@@ -100,7 +98,6 @@ for (let i = 0; i < STEPS; i++) {
 
   for (const animal of sim.animalStates) {
     if (!Number.isFinite(animal.x) || !Number.isFinite(animal.z)) nan = true;
-    if (animal.x < 0 || animal.x > WORLD_SIZE * 100 || animal.z < 0 || animal.z > WORLD_SIZE * 100) animalOutOfBounds = true;
     if (animal.thirst < 0 || animal.thirst > NEED_MAX || animal.hunger < 0 || animal.hunger > NEED_MAX) needOutOfRange = true;
     if (animal.energy < 0 || animal.energy > NEED_MAX) needOutOfRange = true;
   }
@@ -126,8 +123,6 @@ sim.animalStates.forEach((animal, index) => {
 check(sawDeath, 'stilstand zonder drinken eindigt in de dood');
 check(sawRespawn, 'en een dode speler die erom vraagt komt terug');
 check(!nan, 'geen NaN in posities of snelheden');
-check(!outOfBounds, 'spelers blijven binnen de wereld');
-check(!animalOutOfBounds, 'dieren blijven binnen de wereld');
 check(!needOutOfRange, 'behoeftes en leven blijven binnen hun bereik');
 check(!berryOutOfRange, 'bessen blijven tussen 0 en 3');
 check(ticksMonotonic, 'de tick loopt alleen maar vooruit');

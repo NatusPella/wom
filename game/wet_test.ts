@@ -80,7 +80,7 @@ function newSim(): TerrainSim {
 function jumpTo(sim: TerrainSim, tick: number): Uint8Array {
   const decoded = decodeState(sim.serialize())!;
   decoded.state.tick = tick;
-  return encodeState(decoded.state, decoded.heights);
+  return encodeState(decoded.state, decoded.deltas);
 }
 
 /** Stap `steps` keer met deze knop; levert de totale verandering van natheid. */
@@ -505,13 +505,13 @@ function run(sim: TerrainSim, steps: number, buttons = 0): number {
 // ---- oude saves blijven leesbaar -----------------------------------------
 
 {
-  check(SAVE_VERSION === 12, `de saveversie is opgehoogd (${SAVE_VERSION})`);
+  check(SAVE_VERSION === 13, `de saveversie is opgehoogd (${SAVE_VERSION})`);
   check(SAVE_MIGRATIONS[2] !== undefined, 'en er is een migratie van v2 naar v3');
   check(SAVE_MIGRATIONS[3] !== undefined, 'en een van v3 naar v4');
   check(SAVE_MIGRATIONS[4] !== undefined, 'en een van v4 naar v5');
   check(SAVE_MIGRATIONS[5] !== undefined, 'en een van v5 naar v6');
   check(SAVE_MIGRATIONS[6] !== undefined, 'en een van v6 naar v7');
-  check(STATE_VERSION === 12, `de staatsversie is opgehoogd (${STATE_VERSION})`);
+  check(STATE_VERSION === 13, `de staatsversie is opgehoogd (${STATE_VERSION})`);
 
   // Bouw met de hand een v2-save na: precies de kop die v2 schreef, zonder
   // natheid, hout en vuren. Die moet leesbaar zijn en "droog, geen vuur"
@@ -569,7 +569,7 @@ function run(sim: TerrainSim, steps: number, buttons = 0): number {
   }));
   const bytes = encodeState(
     { seed: 4242, tick: 9, players: [], animals: [], bushes: [], fires, blocks: [], rngState: 5 },
-    new Uint8Array(0),
+    [],
   );
   const back = decodeState(bytes);
   check(back !== null, 'een wereld met 300 vuren wordt gelezen');
