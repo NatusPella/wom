@@ -1962,7 +1962,8 @@ async function main() {
       `de prompt staat bij het bosje (${nearPrompt.id}/${nearPrompt.key})`);
     const chip = await solo.eval(`(() => {
       const el = document.getElementById('prompt');
-      const rect = el.getBoundingClientRect();
+      const chipEl = el.querySelector('.prompt-chip');
+      const rect = chipEl.getBoundingClientRect();
       return { hidden: el.hidden, kind: el.dataset.kind, width: rect.width, height: rect.height, x: rect.left, y: rect.top };
     })()`);
     check(chip.hidden === false && (chip.kind === 'eat' || chip.kind === 'wood') && chip.width > 20 && chip.height > 10,
@@ -1987,8 +1988,9 @@ async function main() {
     await sleep(300);
     // Touch: de touch-UI is actief en de promptlaag werkt ook daar; de toetsnaam
     // 'tik' per device is in prompts_test al getest.
-    const touchUi = await solo.eval("document.documentElement.classList.contains('touch-ui')");
-    check(touchUi === true, 'op touch is de touch-UI actief');
+    const touchUi = await solo.eval("({ touch: location.search.includes('touch'), buttons: document.querySelectorAll('.touch-btn').length })");
+    check(touchUi.touch === true && touchUi.buttons >= 10,
+      `op touch staat de touch-UI er (${touchUi.buttons} knoppen)`);
     const touchPrompt = await solo.eval('window.__womPrompt()');
     check(touchPrompt !== null && typeof touchPrompt.visible === 'boolean',
       'en de promptlaag antwoordt ook daar');
@@ -2533,6 +2535,7 @@ main().catch((error) => {
   console.error('BROWSERCONTROLE MISLUKT:', error.message);
   process.exit(1);
 });
+
 
 
 
