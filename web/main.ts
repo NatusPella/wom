@@ -780,6 +780,9 @@ async function start(): Promise<void> {
    */
   function maybeTakeOverHost(): void {
     if (config.mode !== 'join' || linkKind !== 'kanaal' || promoted || !guestSession) return;
+    // Alleen als de sessie echt verloren is (#101): een tijdelijk uitblijvende
+    // snapshot mag geen overname triggeren, en een kick/weigering is definitief.
+    if (guestSession.status !== 'lost') return;
     if (performance.now() - lastSnapshotAt < HOST_LOST_MS) return;
     if (!electHost(sim.playerSlots(), localSlot)) return;
     promoted = true;
@@ -807,6 +810,7 @@ async function start(): Promise<void> {
    */
   function maybeRejoinRoom(): void {
     if (config.mode !== 'join' || linkKind !== 'kanaal' || promoted || rejoinedAfterLoss || !guestSession) return;
+    if (guestSession.status !== 'lost') return;
     if (performance.now() - lastSnapshotAt < HOST_LOST_MS + 800) return;
     rejoinedAfterLoss = true;
     hudStatus.textContent = `Samen spelen — opnieuw verbinden met kamer ${config.room}`;
