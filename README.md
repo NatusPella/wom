@@ -101,6 +101,7 @@ presentatie, het weer en de kou blijven hetzelfde.
 - **Afbouw naar v1**: `epics/06-afbouw.md` (dak, muren, betrouwbare checks, polish).
 - **Uitbouw**: `epics/07-uitbouw.md` (materiaal, natuur, grotere wereld, dedicated server).
 - **GDE-praktijken**: `epics/08-gde-overnemen.md` (toestemming, onboarding, prestatie, hostwissel, release).
+- **Rijke wereld en UI**: `epics/09-rijke-wereld.md` (warm-geschilderd UI, wereldprompts, vulling, eindeloze wereld).
 - **Uitvoerbare contracten**: `contracts/` (TypeScript; `npm run check` = `tsc --noEmit`).
 - **Epics**: `epics/` — één GitHub-issue-body per epic.
 - **Stand, definitie van klaar en wat nog op echte hardware moet**: `HANDOFF.md`.
@@ -145,6 +146,7 @@ tabs om te bewijzen dat de invoer van de gast het lichaam op de host beweegt.
 ## Licentie
 
 GPL-3.0-only. De volledige tekst staat in [LICENSE](LICENSE).
+
 
 
 
