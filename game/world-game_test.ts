@@ -316,6 +316,37 @@ function check(cond: boolean, msg: string) {
   world.dispose();
 }
 
+// #100: de mesh-resultaten worden over de frames verdeeld, niet allemaal in het
+// frame waarin de worker klaar is. De vorige geometry blijft staan tot een chunk
+// aan de beurt is.
+{
+  const spreadMesher = {
+    offloaded: true,
+    build(request: TerrainRequest) {
+      const response = meshFromHeights(request);
+      return new Promise((resolve) => {
+        setTimeout(() => resolve({ geometry: toGeometry(response), heights: response.heights }), 5);
+      });
+    },
+    dispose() {},
+  };
+  const sim = new TerrainSim({ seed: 88, animals: 0, bushes: 0 });
+  const world = new GameWorld(sim, { mesher: spreadMesher as never });
+  await world.load();
+  check(world.terrainQueueLength === 0, 'zonder wijziging is de mesh-wachtrij leeg');
+
+  sim.map.heights[101] += 5;
+  world.update(FIXED_DT, { x: 0, y: 0, z: 0 });
+  await new Promise((r) => setTimeout(r, 60));
+  check(world.terrainQueueLength === 32, `na de worker staan 32 chunk-resultaten klaar (${world.terrainQueueLength})`);
+
+  world.update(FIXED_DT, { x: 0, y: 0, z: 0 });
+  check(world.terrainQueueLength === 28, `één frame past het budget van vier toe (${world.terrainQueueLength})`);
+  for (let i = 0; i < 10; i++) world.update(FIXED_DT, { x: 0, y: 0, z: 0 });
+  check(world.terrainQueueLength === 0, 'en na een paar frames is de wachtrij leeg');
+  world.dispose();
+}
+
 // A mesher that throws must not leave the player on a stale mesh without a new
 // one: the provider falls back to meshing in place.
 {

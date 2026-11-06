@@ -902,6 +902,21 @@ async function main() {
     const afterRaise = await solo.eval('window.__womStats().player');
     check(afterRaise.y > beforeRaise.y + 0.05, `R verhoogt de grond (${beforeRaise.y.toFixed(2)} → ${afterRaise.y.toFixed(2)})`);
 
+    // ---- gespreid meshen (#100) ------------------------------------------
+    // Eén R-druk levert mesh-werk voor alle chunks; dat werk wordt over de
+    // volgende frames toegepast in plaats van in één frame.
+    await press(solo, 'r', 'KeyR', 82);
+    let queuedSeen = 0;
+    let queueNow = -1;
+    for (let i = 0; i < 80; i++) {
+      queueNow = await solo.eval('window.__womStats().meshQueue');
+      if (queueNow > queuedSeen) queuedSeen = queueNow;
+      if (queuedSeen > 0 && queueNow === 0) break;
+      await sleep(25);
+    }
+    check(queuedSeen > 0, `een terraform levert mesh-werk in een wachtrij (max ${queuedSeen})`);
+    check(queueNow === 0, 'en dat werk is over de volgende frames toegepast');
+
     // The HUD must be alive, not a static mock.
     const hud = await solo.eval(`({
       thirst: document.getElementById('thirst').textContent,

@@ -472,6 +472,8 @@ async function start(): Promise<void> {
       link: linkKind,
       handshake: pendingHandshake !== null,
       meshes: world.terrainMeshCount,
+      // #100: hoeveel mesh-resultaten nog over de frames verdeeld moeten worden.
+      meshQueue: world.terrainQueueLength,
       // Het terrein-look (#37): een begrensd aantal driehoeken en het kleurbereik
       // dat de mesh echt draagt, zodat een controle het palet op de pagina kan
       // bewijzen zonder screenshot.
@@ -1847,6 +1849,7 @@ start().catch((error: unknown) => {
   console.error('wom: start mislukt', error);
   hudStatus.textContent = 'Starten mislukte. Zie de console.';
 });
+
 
 
 

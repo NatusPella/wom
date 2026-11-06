@@ -222,6 +222,10 @@ export class GameWorld implements WorldProvider {
   private items: Renderable[] = [];
   /** Eén geometry per chunk en LOD-niveau (#75). */
   private viewLevel = 0;
+  /** Resultaten van de mesher die nog toegepast moeten worden (#100). */
+  private meshQueue: Array<{ x: number; z: number; step: number; geometry: GeometryData }> = [];
+  /** Hoeveel chunk-resultaten per frame toegepast worden (#100). */
+  private readonly meshApplyBudget = 4;
   private terrainChunks: Array<{
     x: number;
     z: number;
@@ -312,7 +316,25 @@ export class GameWorld implements WorldProvider {
     if (this.disposed) return;
     this.clock += dt;
     if (this.terrainChanged()) this.remeshTerrain();
+    // #100: de mesher levert per chunk; pas er per frame een paar toe in plaats
+    // van de hele wereld in één frame. De oude mesh blijft zichtbaar tot hij aan
+    // de beurt is, dus de wereld knippert niet grijs.
+    this.applyMeshQueue();
     this.rebuild();
+  }
+
+  /** Hoeveel mesh-resultaten nog wachten (#100); voor tests en de stats. */
+  get terrainQueueLength(): number {
+    return this.meshQueue.length;
+  }
+
+  private applyMeshQueue(): void {
+    if (this.meshQueue.length === 0) return;
+    const batch = this.meshQueue.splice(0, this.meshApplyBudget);
+    for (const chunk of batch) {
+      const target = this.terrainChunks.find((entry) => entry.x === chunk.x && entry.z === chunk.z);
+      target?.geometries.set(chunk.step, chunk.geometry);
+    }
   }
 
   /** Het adaptieve zichtniveau (#99); 0 = vol detail, hoger = korter kijken. */
@@ -372,6 +394,7 @@ export class GameWorld implements WorldProvider {
   private remeshTerrain(): void {
     const heights = this.sim.map.heights;
     if (!this.mesher) {
+      this.meshQueue = [];
       this.buildTerrainChunksSync();
       this.heightsSeen = this.heightSignature();
       this.meshCount++;
@@ -379,6 +402,8 @@ export class GameWorld implements WorldProvider {
     }
 
     const generation = this.meshWins.next();
+    // Een nieuwe aanvraag maakt oud wachtend werk waardeloos (#100).
+    this.meshQueue = [];
     const snapshot = heights.slice();
     this.heightsSeen = this.heightSignature();
     const coords = this.chunkCoords();
@@ -393,13 +418,9 @@ export class GameWorld implements WorldProvider {
       // A worker can finish after the world was thrown away, or after a newer
       // request was issued; both must be ignored.
       if (this.disposed || !this.meshWins.isCurrent(generation)) return;
-      this.terrainChunks = coords.map(({ x, z }) => ({
-        x, z, step: 1, geometries: new Map<number, GeometryData>(),
-      }));
-      for (const chunk of built) {
-        const target = this.terrainChunks.find((entry) => entry.x === chunk.x && entry.z === chunk.z);
-        target?.geometries.set(chunk.step, chunk.geometry);
-      }
+      // #100: niet alles in dit ene frame toepassen; de update-lus doet een
+      // paar per frame. De telling gaat wel meteen omhoog: het werk is klaar.
+      this.meshQueue = built;
       this.meshCount++;
       this.rebuild();
     }).catch((error: unknown) => {
@@ -636,6 +657,8 @@ export class GameWorld implements WorldProvider {
 
 export const WORLD_GRID = { samples: TERRAIN_SAMPLES, size: WORLD_SIZE };
 export const BERRY_COLOR = BUSH_BERRY_COLOR;
+
+
 
 
 
