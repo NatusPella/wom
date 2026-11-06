@@ -1,0 +1,44 @@
+{
+  "name": "wom-desktop",
+  "productName": "World of Macedonia",
+  "version": "1.0.0",
+  "description": "World of Macedonia — desktop-app (Electron) rond de web-build.",
+  "author": "NatusPella",
+  "license": "GPL-3.0-only",
+  "private": true,
+  "main": "main.cjs",
+  "scripts": {
+    "build:web": "npm --prefix .. run build:web",
+    "start": "npm run build:web && electron .",
+    "dist:win": "npm run build:web && electron-builder --win portable --x64",
+    "probe": "npm run build:web && electron . --probe"
+  },
+  "devDependencies": {
+    "electron": "^45.2.3",
+    "electron-builder": "^26.0.12"
+  },
+  "build": {
+    "appId": "nl.natuspella.wom",
+    "productName": "World of Macedonia",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "main.cjs",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "../dist",
+        "to": "dist"
+      }
+    ],
+    "asar": true,
+    "win": {
+      "target": [
+        "portable"
+      ],
+      "artifactName": "World-of-Macedonia-${version}-portable.exe"
+    }
+  }
+}
