@@ -663,6 +663,11 @@ async function start(): Promise<void> {
   // object the GPU uploads (see stepPrecipitation).
   (window as any).__womDrawn = () => backend.drawnPrecipitation();
   /**
+   * Dev-hook (#117): de wereldvulling. Aantallen per soort, wat er met de LOD van
+   * het terrein getekend wordt, de driehoeken en de eerste ambient-vogel.
+   */
+  (window as any).__womScatter = () => world.scatterStats();
+  /**
    * Proof that a fire in the sim becomes light on screen (#30): the count of
    * lamps with a brightness, next to the fires the sim knows. Both come from the
    * objects that do the work, so a check cannot pass on a stale copy.
@@ -1957,6 +1962,7 @@ start().catch((error: unknown) => {
   console.error('wom: start mislukt', error);
   hudStatus.textContent = 'Starten mislukte. Zie de console.';
 });
+
 
 
 
