@@ -334,6 +334,24 @@
       line-height: 1.4;
       z-index: 4;
     }
+    /* #168: zonder pointer-lock doet de muis niets; zeg dat hardop. */
+    #lockhint {
+      position: fixed;
+      left: 50%;
+      bottom: calc(var(--wom-space-4) + 10px);
+      transform: translateX(-50%);
+      padding: 9px 16px;
+      border-radius: 999px;
+      background: rgba(18, 26, 20, .82);
+      color: #f6efe0;
+      font-family: var(--wom-font-text);
+      font-size: calc(var(--wom-text-hud) * var(--wom-sub-scale));
+      letter-spacing: .02em;
+      box-shadow: var(--wom-shadow-soft);
+      pointer-events: none;
+      z-index: 6;
+    }
+    #lockhint[hidden] { display: none; }
     #status {
       position: fixed;
       right: var(--wom-space-3);
@@ -660,6 +678,8 @@
 <body>
   <canvas id="view"></canvas>
 
+  <div id="lockhint" hidden>Klik om rond te kijken · WASD lopen · Esc voor het menu</div>
+
   <div id="hint">
     WASD lopen · muis kijken · spatie springen · E drinken, bessen eten of hout sprokkelen · Q vuur maken · C bijl maken · Z blok plaatsen (kijk omhoog voor een dak) · X blok breken · R grond omhoog · F grond omlaag · M geluid
   </div>
@@ -812,6 +832,14 @@
         <summary>Besturing</summary>
         <p class="hint-small">Klik een actie en druk daarna op de toets die je wilt gebruiken. Gamepad en aanraking blijven gewoon werken.</p>
         <div id="bindlist" class="binds"></div>
+        <div class="row">
+          <label for="look-sensitivity">Muisgevoeligheid</label>
+          <input id="look-sensitivity" type="range" min="0.5" max="2.5" step="0.1" value="1"
+                 aria-describedby="look-sensitivity-value">
+          <output id="look-sensitivity-value" class="hint-small">1.0×</output>
+        </div>
+        <label class="row"><input type="checkbox" id="look-invert"> Muis omhoog laat me omlaag kijken (Y omkeren)</label>
+        <p class="hint-small">Klik in het spel om de muis te pakken; met <strong>Esc</strong> krijg je het menu terug.</p>
       </details>
 
       <details id="online-settings" class="menu-card">

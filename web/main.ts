@@ -20,6 +20,7 @@ import type { Transport } from '../contracts/transport.ts';
 import { createRtcPeer, describeRtcError, webrtcSupported } from './webrtc-rtc.ts';
 import { clearNetConsent, grantNetConsent, hasNetConsent, netDisclosureText, NET_CONSENT_KEY } from './net-consent.ts';
 import { loadOnlineChoice, onlineAllowed, saveOnlineChoice, type OnlineChoice } from './online-choice.ts';
+import { loadLookSettings, lookDelta, saveLookSettings } from './look-settings.ts';
 import { HOST_LOST_MS, announceTakeover, electHost, watchTakeover } from './host-migration.ts';
 import { initialViewState, nextViewLevel, viewSpec } from '../game/view-distance.ts';
 import { workerMesher, type TerrainMesher } from '../game/terrain-mesh.ts';
@@ -119,6 +120,8 @@ let promptState: PromptState = { ...EMPTY_PROMPT, secondaries: [] };
  * it also answers while the menu is still up.
  */
 (window as any).__womUi = () => uiSnapshot(document);
+/** Dev-hook (#168): de actieve kijkvoorkeuren. */
+(window as any).__womLookSettings = () => ({ ...lookSettings });
 
 // Accessibility first: a player who asked their system for less motion should
 // not see a single eased frame before the setting kicks in.
@@ -129,6 +132,8 @@ applyA11y(document.documentElement, a11y);
 const SLOT_LOCAL = 0;
 const SLOT_GUEST = 1;
 const SEED = 1337;
+/** #168: kijkvoorkeuren; het menu en de spellus delen deze stand. */
+let lookSettings = loadLookSettings(browserStorage());
 /** Akkoord zonder onthouden: geldt alleen voor deze pagina-load (#97). */
 let netConsentThisLoad = false;
 
@@ -395,6 +400,8 @@ async function start(): Promise<void> {
     hudStatus.textContent = 'Solo';
   }
   menu.hidden = true;
+  // #168: zolang de muis niet vergrendeld is, doet rondkijken niets. Zeg dat.
+  const lockHint = document.getElementById('lockhint');
   // #101: gasten op de kamer luisteren naar een overname. Wie het laagste
   // gastslot heeft, wordt zelf host; de anderen verbinden opnieuw met hun oude
   // slot, zodat hun lichaam en voortgang blijven staan.
@@ -525,11 +532,14 @@ async function start(): Promise<void> {
   const touchEnabled = touchMode(location.search);
   if (touchEnabled) document.documentElement.classList.add('touch-ui');
   const touchRelease = wireTouch(input, touchEnabled);
-  canvas.addEventListener('click', () => canvas.requestPointerLock());
+  // #168: niet elke context mag pointer-lock (een niet-actief document of een\n  // iframe geeft een fout). Dat is geen crash: de kijkhint legt uit wat je\n  // moet doen, en de klik mag niets breken.\n  canvas.addEventListener('click', () => {\n    try {\n      const request = canvas.requestPointerLock() as unknown as Promise<void> | undefined;\n      request?.catch?.(() => {});\n    } catch {\n      // Geen pointer-lock beschikbaar; de hint blijft staan.\n    }\n  });
   document.addEventListener('mousemove', (event) => {
     if (document.pointerLockElement !== canvas) return;
-    yaw -= event.movementX * 0.002;
-    pitch = Math.max(-1.4, Math.min(1.4, pitch - event.movementY * 0.002));
+    // #168: de pure functie kent de grenzen en de Y-omkering; hier alleen
+    // toepassen, zodat de instellingen unit-getest zijn.
+    const delta = lookDelta(event.movementX, event.movementY, lookSettings);
+    yaw += delta.yaw;
+    pitch = Math.max(-1.4, Math.min(1.4, pitch + delta.pitch));
   });
   window.addEventListener('resize', () => backend.resize(window.innerWidth, window.innerHeight));
 
@@ -910,6 +920,8 @@ async function start(): Promise<void> {
     },
     camera: eyeNow,
     present(renderables, _alpha) {
+      // #168: de hint verdwijnt zodra de muis echt vergrendeld is.
+      if (lockHint) lockHint.hidden = touchEnabled || !menu.hidden || document.pointerLockElement === canvas;
       const player = sim.playerAt(localSlot);
       const frameNow = performance.now();
       const frameMs = frameNow - lastFrameStart;
@@ -1898,6 +1910,34 @@ function wireNetConsentMenu(): void {
   });
 }
 
+/**
+ * #168: de kijkvoorkeuren uit het menu. Dezelfde stand wordt door de
+ * pointer-lock-handler gebruikt, dus een wijziging geldt meteen.
+ */
+function wireLookSettings(): void {
+  const storage = browserStorage();
+  const slider = document.getElementById('look-sensitivity') as HTMLInputElement | null;
+  const value = document.getElementById('look-sensitivity-value');
+  const invert = document.getElementById('look-invert') as HTMLInputElement | null;
+  const paint = (): void => {
+    if (slider) slider.value = String(lookSettings.sensitivity);
+    if (value) value.textContent = `${lookSettings.sensitivity.toFixed(1)}×`;
+    if (invert) invert.checked = lookSettings.invertY;
+  };
+  const apply = (next: { sensitivity: number; invertY: boolean }): void => {
+    lookSettings = { sensitivity: next.sensitivity, invertY: next.invertY };
+    saveLookSettings(storage, lookSettings);
+    paint();
+  };
+  paint();
+  slider?.addEventListener('input', () => {
+    apply({ sensitivity: Number(slider.value), invertY: lookSettings.invertY });
+  });
+  invert?.addEventListener('change', () => {
+    apply({ sensitivity: lookSettings.sensitivity, invertY: invert.checked });
+  });
+}
+
 function wireRebinding(): void {
   const list = document.getElementById('bindlist');
   if (!list) return;
@@ -2099,6 +2139,7 @@ function wireEscape(): void {
 
 // The rebind list lives in the menu, which exists whether or not a session runs.
 wireRebinding();
+wireLookSettings();
 wireOnlineChoice();
 wireNetConsentMenu();
 wireP2pMenu();
@@ -2109,6 +2150,10 @@ start().catch((error: unknown) => {
   console.error('wom: start mislukt', error);
   hudStatus.textContent = 'Starten mislukte. Zie de console.';
 });
+
+
+
+
 
 
 

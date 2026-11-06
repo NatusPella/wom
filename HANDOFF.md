@@ -800,6 +800,25 @@ de wereld tikt door.
 Bewust niet: hostwissel over P2P (handmatige codes) en als de dedicated server
 wegvalt is er niets om over te nemen.
 
+### Besturing (#168)
+
+De muis had een vaste gevoeligheid en de pagina zei nergens dat je eerst moet
+klikken om rond te kijken; zonder pointer-lock doet de muis niets, wat als
+"kapotte controls" voelt. Nu:
+
+- **Muisgevoeligheid** 0,5–2,5× (standaard 1,0) en **Y omkeren** in het menu
+  onder Besturing, onthouden per apparaat (`web/look-settings.ts`, puur getest).
+  De pointer-lock-handler gebruikt precies die functie, dus de grenzen en de
+  richting staan op één plek.
+- **Kijkhint** zolang de muis niet vergrendeld is: "Klik om rond te kijken ·
+  WASD lopen · Esc voor het menu"; hij verdwijnt zodra de muis écht gepakt is en
+  komt terug als je Esc gebruikt. Een context die pointer-lock weigert (iframe,
+  niet-actief document) geeft geen paginafout meer.
+- Dev-hook `__womLookSettings()` voor de browsercontrole.
+
+Getest: `web/look_settings_test.ts` en de browsercontrole (menuvelden, standaard,
+slider, Y-omkeren en de kijkhint).
+
 ### Schaal (#164, ADR 0014)
 
 De wereld was een maquette: cellen van 1 m en een speler van 1,70 m, maar het
@@ -823,8 +842,8 @@ ongewijzigde grond op dezelfde hoogte blijft. `STATE_VERSION` en
 `web/save-game_test.ts` migreert nog steeds naar een sparse delta.
 
 Getest: `game/scale_test.ts` (samenhang van de tabel), de aangepaste
-terrein-/sim-/scatter-/save-tests (63 testbestanden) en de browsercontrole
-(320 controles) op de grotere wereld.
+terrein-/sim-/scatter-/save-tests (64 testbestanden) en de browsercontrole
+(327 controles) op de grotere wereld.
 
 ### Dieren (#165)
 
@@ -1142,7 +1161,7 @@ Een release is een vaste procedure, niet iets wat iemand toevallig doet:
 
 Een sessie is klaar met v1 als:
 
-- `npm run check`, `npm run test` (63 testbestanden) en `npm run build:web` groen
+- `npm run check`, `npm run test` (64 testbestanden) en `npm run build:web` groen
   zijn.
 - `node scripts/browser-check.mjs` **drie keer achter elkaar** groen eindigt
   (313 controles).
@@ -1170,7 +1189,7 @@ slijtage, een inventory-UI en een echte dedicated server.
 
 ## Checks voor je begint
 
-`npm run check` + `npm run test` moeten groen zijn (63 testbestanden), en
+`npm run check` + `npm run test` moeten groen zijn (64 testbestanden), en
 `node scripts/browser-check.mjs` hoort te eindigen met "ALLE BROWSERCONTROLES OK"
 (313 controles; het script print het aantal zelf, dus de docs kunnen niet
 stilletjes achterlopen). Het script zoekt `chromium` op de `PATH`; staat die er
@@ -1183,6 +1202,7 @@ lijkt maar het niet is. Hetzelfde geldt voor een machine die krap bij geheugen
 zit: dan start Chromium wel, maar vallen de audio- en springcontroles om. Kijk
 eerst naar `free -m` en `ps aux | grep chrom` voor je code gaat zoeken. De controle gebruikt bewust `127.0.0.1` en niet
 `localhost` (zie `scripts/browser-check.mjs`).
+
 
 
 
