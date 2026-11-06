@@ -97,6 +97,16 @@ check(seqDiff(65535, 0) === -1, 'seqDiff(65535,0) = -1');
   check(welcomed, 'handshake: HELLO beantwoord met WELCOME');
 }
 
+// 4b. HELLO met een gewenst slot (#101)
+{
+  const metSlot = decode(makeHello({ version: PROTO_VERSION, token: 'terug', slot: 3 }));
+  check(metSlot !== null && readHello(metSlot)?.slot === 3, 'een gewenst slot reist mee in de HELLO');
+  const zonder = decode(makeHello({ version: PROTO_VERSION, token: 'nieuw' }));
+  check(zonder !== null && readHello(zonder)?.slot === undefined, 'zonder voorkeur blijft het veld weg');
+  const raar = decode(makeHello({ version: PROTO_VERSION, token: 'x', slot: 99 }));
+  check(raar !== null && readHello(raar)?.slot === undefined, 'een onmogelijk slot wordt niet overgenomen');
+}
+
 // 5. BYE met een reden: één byte, en oud gedrag blijft heel
 {
   const kicked = decode(makeBye(ByeReason.KICKED));
@@ -120,3 +130,4 @@ check(seqDiff(65535, 0) === -1, 'seqDiff(65535,0) = -1');
 
 console.log(failures === 0 ? 'ALLE TESTS OK' : `${failures} TEST(S) GEFAALD`);
 process.exit(failures === 0 ? 0 : 1);
+

@@ -409,6 +409,11 @@ export class TerrainSim implements Sim {
     return this.players.get(slot);
   }
 
+  /** Alle slots met een lichaam, voor de hostwissel-verkiezing (#101). */
+  playerSlots(): number[] {
+    return [...this.players.keys()].sort((a, b) => a - b);
+  }
+
   deathsOf(slot: number): number {
     return this.deaths.get(slot) ?? 0;
   }
@@ -1716,6 +1721,7 @@ function clamp(value: number, min: number, max: number): number {
 function clampCm(value: number, worldSize: number): number {
   return Math.round(clamp(value, 0, worldSize * 100));
 }
+
 
 
 
