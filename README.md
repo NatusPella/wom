@@ -121,6 +121,18 @@ node scripts/dedicated.ts --port=8124 --save=saves/dedicated-world.bin
 
 De wereld wordt periodiek opgeslagen en bij de volgende start geladen.
 
+Een **Windows-app** bouw je met Electron rond dezelfde web-build:
+
+```bash
+cd desktop
+npm install        # eenmalig: electron + electron-builder
+npm run dist:win   # portable exe in desktop/dist/
+```
+
+Dubbelklik daarna de exe. De app serveert de web-build lokaal (via het eigen
+`app://`-protocol), dus je hebt geen browser en geen losse server nodig; opslaan
+werkt per app. `npm start` in `desktop/` start de dev-versie.
+
 De browsercontrole is de enige die "het werkt" mag zeggen: ze kiest het menu,
 loopt, springt, terraformt, leest de HUD, en draait daarna host + gast in twee
 tabs om te bewijzen dat de invoer van de gast het lichaam op de host beweegt.

@@ -673,6 +673,21 @@ client, laat de gast bewegen en herstart de server uit hetzelfde bestand; de
 browsercontrole start een echt dedicated proces en laat een pagina meespelen
 (join, lichaam, beweging).
 
+### Windows-build (#105)
+
+`desktop/` is een Electron-omhulsel rond dezelfde web-build: geen tweede
+implementatie, alleen een andere runner (zoals de dedicated server). De app
+serveert `dist/` via een eigen `app://`-protocol in plaats van `file://`, zodat
+ES-modules, workers en localStorage werken en de save per app bewaard blijft.
+
+Dev: `npm start` in `desktop/` (bouwt eerst de web-build). Portable exe:
+`npm run dist:win` → `desktop/dist/World-of-Macedonia-1.0.0-portable.exe`.
+De app heeft een `--probe`-modus (serveert dist op `WOM_PROBE_PORT` en print de
+URL, zonder venster), zodat een check de packaged bestanden kan controleren op
+een machine zonder scherm.
+
+Bewust niet: code signing, auto-update en Steam-integratie.
+
 ### Terrein-look (#37)
 
 Het terrein had al een palet per hoogte (gras, strand, zeebodem, aarde op
