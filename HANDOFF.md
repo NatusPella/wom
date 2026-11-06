@@ -688,6 +688,13 @@ een machine zonder scherm.
 
 Bewust niet: code signing, auto-update en Steam-integratie.
 
+**Op GitHub** (zoals GDE): de workflow **"Windows-exe en web-zip"**
+(`.github/workflows/windows-release.yml`) bouwt op een Windows-runner de portable
+exe én de web-zip en zet die als bijlagen bij een bestaande release. Alleen met de
+hand te starten (`workflow_dispatch`) met een `tag` (de release) en een `ref` (wat
+je bouwt, standaard `main`); de workflow maakt zelf geen tag of release aan — dat
+blijft een beslissing van de eigenaar.
+
 ### Eén toestemmingsscherm (#97)
 
 Eén vraag dekt alle online routes (STUN voor P2P, host en gast). De speler leest

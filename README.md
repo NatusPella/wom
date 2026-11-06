@@ -133,6 +133,10 @@ Dubbelklik daarna de exe. De app serveert de web-build lokaal (via het eigen
 `app://`-protocol), dus je hebt geen browser en geen losse server nodig; opslaan
 werkt per app. `npm start` in `desktop/` start de dev-versie.
 
+Dezelfde exe en de web-zip komen ook op GitHub: start de workflow
+**Windows-exe en web-zip** met een releasetag; hij zet de bijlagen bij die
+release (geen tag of release aanmaken — dat blijft jouw beslissing).
+
 De browsercontrole is de enige die "het werkt" mag zeggen: ze kiest het menu,
 loopt, springt, terraformt, leest de HUD, en draait daarna host + gast in twee
 tabs om te bewijzen dat de invoer van de gast het lichaam op de host beweegt.
@@ -140,5 +144,6 @@ tabs om te bewijzen dat de invoer van de gast het lichaam op de host beweegt.
 ## Licentie
 
 GPL-3.0-only. De volledige tekst staat in [LICENSE](LICENSE).
+
 
 
