@@ -739,7 +739,9 @@ alleen, onthouden, de schakelaar, herladen en meedoen).
 De chunk-LOD schuift mee met de gemeten frame-tijd: eerst afstand, dan pas
 resolutie. `game/view-distance.ts` is de pure regel met drie niveaus (vol, ver,
 kort) en hysteresis: één langzame frame doet niets, een seconde boven 32 ms zakt
-één niveau, en pas na drie seconden onder 20 ms stijgt hij weer. Niveau 0 tekent
+één niveau, en pas na drie seconden onder 20 ms stijgt hij weer. Sinds #155 telt
+die hysteresis milliseconden in plaats van frames, zodat een machine van
+40 ms/frame niet opeens 2,4 s nodig heeft voor dezelfde duik. Niveau 0 tekent
 alle chunks met vol detail tot 72 m; niveau 2 begint het volle detail op 34 m,
 zakt daarna naar step 2 en tekent alleen chunks binnen 105 m.
 
@@ -1139,6 +1141,7 @@ lijkt maar het niet is. Hetzelfde geldt voor een machine die krap bij geheugen
 zit: dan start Chromium wel, maar vallen de audio- en springcontroles om. Kijk
 eerst naar `free -m` en `ps aux | grep chrom` voor je code gaat zoeken. De controle gebruikt bewust `127.0.0.1` en niet
 `localhost` (zie `scripts/browser-check.mjs`).
+
 
 
 

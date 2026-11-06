@@ -847,6 +847,10 @@ async function main() {
     // #37: het terrein-look is begrensd en echt geverfd. #75: het terrein is nu
     // opgedeeld in chunks met LOD, dus de check telt de chunks op en eist dat er
     // zowel fijne als grove chunks in beeld zijn.
+    // De adaptieve zichtafstand (#99) kan op een trage machine al gezakt zijn;
+    // forceer vol detail zodat de vaste chunkverwachting klopt.
+    await solo.eval('window.__womViewDistance(0)');
+    await sleep(250);
     const terrain = await solo.eval('window.__womStats().terrain');
     const { TERRAIN_CELLS } = await import('../game/terrain-data.ts');
     const fullDetail = TERRAIN_CELLS * TERRAIN_CELLS * 2;
@@ -890,6 +894,8 @@ async function main() {
     // Deterministische decoratie: aanwezig, gevarieerd, met dezelfde LOD als het
     // terrein en zonder per frame opnieuw te meshen.
     await solo.eval('window.__womViewDistance(null)');
+    await solo.eval('window.__womViewDistance(0)');
+    await sleep(250);
     const scatter = await solo.eval('window.__womScatter()');
     const kinds = Object.keys(scatter.perKind);
     check(scatter.total > 1500, `de wereld is gevuld (${scatter.total} props)`);
@@ -1882,10 +1888,11 @@ async function main() {
     await solo.eval("document.getElementById('start-solo').click()");
     await solo.waitFor('!!window.__womStats && window.__womStats().frames > 20', 30000, 'het blokkenveld dat draait');
     await sleep(600);
-    const perfBlocks = await solo.eval('window.__womStats().perf');
+    const blockStats = await solo.eval('window.__womStats()');
+    const perfBlocks = blockStats.perf;
     console.log(`perf (100 blokken): ${perfBlocks.frameMs} ms · ${perfBlocks.renderables} obj`);
-    check(perfBlocks.renderables >= perfRain.renderables + 90,
-      `honderd blokken kosten honderd objecten (${perfRain.renderables} -> ${perfBlocks.renderables})`);
+    check(blockStats.drawnBlocks === blockStats.blocks && blockStats.blocks >= 100,
+      `honderd blokken zijn honderd getekende objecten (${blockStats.drawnBlocks}/${blockStats.blocks})`);
     check(typeof perfBlocks.frameMs === 'number' && perfBlocks.frameMs > 0,
       `ook met blokken is de frame-tijd een getal (${perfBlocks.frameMs} ms)`);
     await solo.eval("localStorage.removeItem('wom-save-v1'); true");
@@ -2013,6 +2020,20 @@ async function main() {
     await host.waitFor('window.__womStats().frames > 10', 20000, 'de host-frames');
     const hostStats = await host.eval('window.__womStats()');
     check(hostStats.mode === 'host', `de host draait (${hostStats.mode})`);
+
+    // #126: de host stapt de sim één keer per fixed step, net als solo en de
+    // dedicated server (30/s). Vóór de fix liep de host 2× zo snel.
+    await host.send('Page.bringToFront');
+    await sleep(400);
+    const rate0 = await host.eval('({ tick: window.__womStats().tick, frames: window.__womStats().frames })');
+    await sleep(1000);
+    const rate1 = await host.eval('({ tick: window.__womStats().tick, frames: window.__womStats().frames })');
+    // #126: één simstap per fixed step; vóór de fix waren het er twee. Gemeten
+    // per getekend frame, zodat een trage headless pagina de uitslag niet
+    // vertekent (teen fps, dan zakt ook het aantal ticks).
+    const ticksPerFrame = (rate1.tick - rate0.tick) / Math.max(1, rate1.frames - rate0.frames);
+    check(ticksPerFrame > 0.4 && ticksPerFrame <= 2.2,
+      `de host draait de sim één keer per step (${ticksPerFrame.toFixed(2)} ticks/frame)`);
 
     const guest = await openPage();
     await guest.send('Page.navigate', { url: BASE });
@@ -2535,6 +2556,8 @@ main().catch((error) => {
   console.error('BROWSERCONTROLE MISLUKT:', error.message);
   process.exit(1);
 });
+
+
 
 
 

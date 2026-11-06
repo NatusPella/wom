@@ -62,6 +62,18 @@ function drive(host: HostSession, guest: GuestSession, link: ReturnType<typeof c
   check(bodies.has(3), 'en het lichaam staat nog in de wereld');
 }
 
+// 1c. de host stapt de sim één keer per tick, niet vaker (#126)
+{
+  const link = createLink();
+  const sim = new CounterSim();
+  const host = new HostSession(sim);
+  host.accept(link.a);
+  const before = sim.count;
+  for (let i = 0; i < 10; i++) host.tick(0.01);
+  check(sim.count === before + 10,
+    `HostSession.tick stapt de sim één keer per tick (${sim.count - before} stappen)`);
+}
+
 // 2. input wordt toegepast + snapshot ontvangen
 {
   const link = createLink();
@@ -241,4 +253,5 @@ function drive(host: HostSession, guest: GuestSession, link: ReturnType<typeof c
 
 console.log(failures === 0 ? 'ALLE TESTS OK' : `${failures} TEST(S) GEFAALD`);
 process.exit(failures === 0 ? 0 : 1);
+
 
