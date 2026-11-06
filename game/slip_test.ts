@@ -14,6 +14,7 @@ import {
   weatherAt, WeatherKind, slipperiness, slipExplanation, tractionPerSecond, SLIP_NOTICEABLE,
 } from './weather.ts';
 import { encodeState, decodeState } from './state.ts';
+import { TerrainWorld } from './terrain-world.ts';
 
 let failed = 0;
 let checks = 0;
@@ -53,7 +54,7 @@ function newSim(): TerrainSim {
 function jumpTo(sim: TerrainSim, tick: number): Uint8Array {
   const decoded = decodeState(sim.serialize())!;
   decoded.state.tick = tick;
-  return encodeState(decoded.state, decoded.heights);
+  return encodeState(decoded.state, decoded.deltas);
 }
 
 /**
@@ -67,7 +68,7 @@ function driftAfterRelease(tick: number, speed = WALK_SPEED): number {
   const decoded = decodeState(jumpTo(sim, tick))!;
   // Straight along -z: yaw 0 walks that way, so a slide is the same direction.
   Object.assign(decoded.state.players[0], { vx: 0, vz: -speed });
-  sim.deserialize(encodeState(decoded.state, decoded.heights));
+  sim.deserialize(encodeState(decoded.state, decoded.deltas));
 
   const start = sim.playerAt(0)!;
   const x0 = start.x;
@@ -232,7 +233,11 @@ function driftAfterRelease(tick: number, speed = WALK_SPEED): number {
     const sim = new TerrainSim({ seed: 9, animals: 0, bushes: 0 });
     sim.ensurePlayer(0);
     const full = decodeState(sim.serialize())!;
-    const bytes = writeV1(full.state, full.heights);
+    // #118: a v1 save carried a fixed heightmap; build that window from the
+    // seed + deltas so the old layout can be written by hand.
+    const legacy = new TerrainWorld(full.state.seed);
+    legacy.applyDeltas(full.deltas);
+    const bytes = writeV1(full.state, Uint8Array.from(legacy.heights));
     return bytes;
   })();
   const decoded = decodeState(v1);

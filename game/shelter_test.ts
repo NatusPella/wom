@@ -36,7 +36,7 @@ const rainTick = findWeather((w) => rainIntensity(w) > 0.5);
 function jumpTo(sim: TerrainSim, tick: number): Uint8Array {
   const decoded = decodeState(sim.serialize())!;
   decoded.state.tick = tick;
-  return encodeState(decoded.state, decoded.heights);
+  return encodeState(decoded.state, decoded.deltas);
 }
 
 /** Een droge cel met vier droge buren, zodat muren er echt naast kunnen. */
