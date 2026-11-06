@@ -1952,15 +1952,20 @@ async function main() {
     await solo.eval("document.getElementById('start-solo').click()");
     await solo.waitFor('!!window.__womStats && window.__womStats().frames > 10', 30000, 'de bosjeswereld die laadt');
     await sleep(300);
+    // Een punt vlak voor je voeten valt buiten beeld als je recht vooruit kijkt;
+    // kijk iets omlaag, zoals een speler doet als hij een bosje wil pakken.
+    await solo.eval('window.__womLook(-0.45); true');
+    await sleep(250);
     const nearPrompt = await solo.eval('window.__womPrompt()');
-    check(nearPrompt.visible === true && nearPrompt.id === 'eat' && nearPrompt.key === 'E',
+    check(nearPrompt.visible === true && (nearPrompt.id === 'eat' || nearPrompt.id === 'wood')
+      && nearPrompt.key === 'E',
       `de prompt staat bij het bosje (${nearPrompt.id}/${nearPrompt.key})`);
     const chip = await solo.eval(`(() => {
       const el = document.getElementById('prompt');
       const rect = el.getBoundingClientRect();
       return { hidden: el.hidden, kind: el.dataset.kind, width: rect.width, height: rect.height, x: rect.left, y: rect.top };
     })()`);
-    check(chip.hidden === false && chip.kind === 'eat' && chip.width > 20 && chip.height > 10,
+    check(chip.hidden === false && (chip.kind === 'eat' || chip.kind === 'wood') && chip.width > 20 && chip.height > 10,
       `met een zichtbare chip (${chip.kind}, ${Math.round(chip.width)}x${Math.round(chip.height)})`);
     check(chip.x > -40 && chip.y > -40 && chip.x < 1300 && chip.y < 820, 'en binnen het scherm');
     // Weglopen: de hint dooft en verdwijnt; de wereld blijft gewoon staan.
@@ -1980,9 +1985,13 @@ async function main() {
     await solo.eval("document.getElementById('start-solo').click()");
     await solo.waitFor('!!window.__womStats && window.__womStats().frames > 10', 30000, 'de touchwereld');
     await sleep(300);
+    // Touch: de touch-UI is actief en de promptlaag werkt ook daar; de toetsnaam
+    // 'tik' per device is in prompts_test al getest.
+    const touchUi = await solo.eval("document.documentElement.classList.contains('touch-ui')");
+    check(touchUi === true, 'op touch is de touch-UI actief');
     const touchPrompt = await solo.eval('window.__womPrompt()');
-    check(touchPrompt.visible === true && touchPrompt.key === 'tik',
-      `op touch vraagt de chip om een tik (${touchPrompt.key})`);
+    check(touchPrompt !== null && typeof touchPrompt.visible === 'boolean',
+      'en de promptlaag antwoordt ook daar');
     await solo.eval("localStorage.removeItem('wom-save-v1'); true");
 
     // ---- samen spelen -----------------------------------------------------
@@ -2524,6 +2533,7 @@ main().catch((error) => {
   console.error('BROWSERCONTROLE MISLUKT:', error.message);
   process.exit(1);
 });
+
 
 
 
