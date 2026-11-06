@@ -115,7 +115,7 @@ export function paintPrompt(
   prompt: InteractionPrompt,
   camera: CameraView,
 ): PromptPaint {
-  const contentKey = `${prompt.id}|${prompt.label}|${prompt.key}|${prompt.secondaries.map((s) => `${s.label}:${s.key}`).join(',')}`;
+  const contentKey = `${prompt.id}|${prompt.label}|${prompt.key}|${prompt.actionable}|${prompt.secondaries.map((s) => `${s.label}:${s.key}`).join(',')}`;
   if (view.root.dataset.content !== contentKey) {
     view.root.dataset.content = contentKey;
     view.root.dataset.kind = prompt.id;

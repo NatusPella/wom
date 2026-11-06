@@ -490,6 +490,10 @@
     }
     .menu-card > summary { cursor: pointer; }
     .menu-card > summary::marker { color: var(--wom-terracotta); }
+    /* The grid above beats the browser's own [hidden] rule, so a card that the
+       game hides (the participant list before anyone joins) would leave an
+       empty frame behind. */
+    .menu-card[hidden] { display: none; }
     .menu-card p,
     .menu-card .hint-small { margin: 0; color: #5a5040; font-size: 12.5px; }
     .hint-small { font-size: 12px; color: var(--wom-ink-soft); margin: var(--wom-space-1) 0 var(--wom-space-2); }
