@@ -15,7 +15,7 @@
 
 import type { Storage } from '../engine/save.ts';
 
-/** Where "the player agreed once this session" is remembered. */
+/** Where the consent is remembered, per device (#97). */
 export const NET_CONSENT_KEY = 'wom-net-consent-v1';
 
 /** Names of the services a peer connection may contact, for the disclosure. */
@@ -57,5 +57,17 @@ export function grantNetConsent(storage: Storage | null): void {
   } catch {
     // Storage unavailable: consent then lasts only for this page load, which
     // still beats not asking.
+  }
+}
+
+/**
+ * Vergeet de toestemming van dit apparaat (#97): de volgende keer vraagt het
+ * spel weer. Dit is de herroepbare kant van "niet meer vragen op dit apparaat".
+ */
+export function clearNetConsent(storage: Storage | null): void {
+  try {
+    storage?.remove(NET_CONSENT_KEY);
+  } catch {
+    // Zonder opslag is er ook niets te vergeten.
   }
 }

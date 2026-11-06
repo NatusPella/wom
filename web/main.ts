@@ -18,7 +18,7 @@ import { ChannelTransport, HANDSHAKE_TIMEOUT_MS, MIN_ROOM_LENGTH, hostFromOffer,
 import type { RtcPeer } from '../net/webrtc.ts';
 import type { Transport } from '../contracts/transport.ts';
 import { createRtcPeer, describeRtcError, webrtcSupported } from './webrtc-rtc.ts';
-import { grantNetConsent, hasNetConsent, netDisclosureText, NET_CONSENT_KEY } from './net-consent.ts';
+import { clearNetConsent, grantNetConsent, hasNetConsent, netDisclosureText, NET_CONSENT_KEY } from './net-consent.ts';
 import { workerMesher, type TerrainMesher } from '../game/terrain-mesh.ts';
 import {
   TOUCH_BUTTONS, applyStick, loadBindings, pollGamepad, rebindKey, releaseTouch, saveBindings,
@@ -91,6 +91,8 @@ applyA11y(document.documentElement, a11y);
 const SLOT_LOCAL = 0;
 const SLOT_GUEST = 1;
 const SEED = 1337;
+/** Akkoord zonder onthouden: geldt alleen voor deze pagina-load (#97). */
+let netConsentThisLoad = false;
 
 function readParams(): { mode: Mode; room: string; p2p: boolean; ws: string | null } {
   const params = new URLSearchParams(location.search);
@@ -1046,13 +1048,20 @@ function attachSnapshot(session: GuestSession | null, world: GameWorld): void {
  */
 function askNetConsent(room: string): Promise<boolean> {
   const storage = browserStorage();
-  if (hasNetConsent(storage)) return Promise.resolve(true);
+  // Een akkoord zonder "onthouden" geldt voor deze pagina-load (#97); daarna
+  // vraagt het spel weer. Een opgeslagen akkoord geldt tot de speler het in het
+  // menu herroept.
+  if (netConsentThisLoad || hasNetConsent(storage)) return Promise.resolve(true);
   const dialog = document.getElementById('net-consent') as HTMLDialogElement | null;
   const body = document.getElementById('net-consent-text');
+  const remember = document.getElementById('net-consent-remember') as HTMLInputElement | null;
   const yes = document.getElementById('net-consent-yes') as HTMLButtonElement | null;
   const no = document.getElementById('net-consent-no') as HTMLButtonElement | null;
   if (!dialog || !body || !yes || !no) return Promise.resolve(false);
   body.textContent = netDisclosureText(room);
+  // Een eerdere weigering laat geen "niet onthouden"-stand achter: het vinkje
+  // staat weer aan, zodat een volgend akkoord gewoon onthouden kan worden.
+  if (remember) remember.checked = true;
   return new Promise((resolve) => {
     let answered = false;
     const finish = (value: boolean) => {
@@ -1062,7 +1071,10 @@ function askNetConsent(room: string): Promise<boolean> {
       no.removeEventListener('click', onNo);
       dialog.removeEventListener('close', onClose);
       if (dialog.open) dialog.close();
-      if (value) grantNetConsent(storage);
+      if (value) {
+        if (remember && remember.checked) grantNetConsent(storage);
+        else netConsentThisLoad = true;
+      }
       resolve(value);
     };
     const onYes = () => finish(true);
@@ -1510,6 +1522,26 @@ function keyLabel(key: string): string {
  * Build the rebind list. Only keyboard keys are listed and editable: the gamepad
  * and touch keys are not the player's to change, and are kept automatically.
  */
+/**
+ * De schakelaar in het menu (#97): laat zien of de toestemming van dit apparaat
+ * onthouden is en laat de speler die vergeten. Zo is "niet meer vragen" niet
+ * definitief: uitzetten betekent dat het spel het de volgende keer weer vraagt.
+ */
+function wireNetConsentMenu(): void {
+  const box = document.getElementById('net-consent-menu') as HTMLInputElement | null;
+  if (!box) return;
+  const storage = browserStorage();
+  box.checked = hasNetConsent(storage);
+  box.addEventListener('change', () => {
+    if (box.checked) {
+      grantNetConsent(storage);
+    } else {
+      clearNetConsent(storage);
+      netConsentThisLoad = false;
+    }
+  });
+}
+
 function wireRebinding(): void {
   const list = document.getElementById('bindlist');
   if (!list) return;
@@ -1711,6 +1743,7 @@ function wireEscape(): void {
 
 // The rebind list lives in the menu, which exists whether or not a session runs.
 wireRebinding();
+wireNetConsentMenu();
 wireP2pMenu();
 wireCopyButton();
 
@@ -1719,6 +1752,7 @@ start().catch((error: unknown) => {
   console.error('wom: start mislukt', error);
   hudStatus.textContent = 'Starten mislukte. Zie de console.';
 });
+
 
 
 

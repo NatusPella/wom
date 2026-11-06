@@ -688,6 +688,22 @@ een machine zonder scherm.
 
 Bewust niet: code signing, auto-update en Steam-integratie.
 
+### Eén toestemmingsscherm (#97)
+
+Eén vraag dekt alle online routes (STUN voor P2P, host en gast). De speler leest
+dezelfde uitleg, met een vinkje **"Niet meer vragen op dit apparaat"** dat
+standaard aan staat. Zonder vinkje geldt het akkoord alleen voor deze
+pagina-load; met vinkje wordt het per apparaat onthouden. In het menu
+(**Samen spelen**) staat dezelfde vraag als schakelaar: uitzetten wist de
+toestemming en de volgende poging vraagt weer.
+
+De oude losse net-consent-dialoog is nu deze ene vraag. De host-toelating van een
+gast blijft een eigen, andere vraag: die gaat over jouw wereld, niet over je
+adres.
+
+Getest: `web/net-consent_test.ts` (geven en vergeten), en de browsercontrole:
+vinkje aan/uit, onthouden, herroepen in het menu en daarna opnieuw vragen.
+
 ### Terrein-look (#37)
 
 Het terrein had al een palet per hoogte (gras, strand, zeebodem, aarde op
@@ -859,7 +875,7 @@ Een sessie is klaar met v1 als:
 - `npm run check`, `npm run test` (55 testbestanden) en `npm run build:web` groen
   zijn.
 - `node scripts/browser-check.mjs` **drie keer achter elkaar** groen eindigt
-  (258 controles).
+  (266 controles).
 - Elke wijziging aan `Sim` of `contracts/sim.ts` een determinisme-test heeft;
   elke wijziging aan de staat `STATE_VERSION` én `PROTO_VERSION` omhoog doet
   (ADR 0009) met een migratie en een lezer voor de oude vorm.
@@ -886,7 +902,7 @@ slijtage, een inventory-UI en een echte dedicated server.
 
 `npm run check` + `npm run test` moeten groen zijn (55 testbestanden), en
 `node scripts/browser-check.mjs` hoort te eindigen met "ALLE BROWSERCONTROLES OK"
-(258 controles; het script print het aantal zelf, dus de docs kunnen niet
+(266 controles; het script print het aantal zelf, dus de docs kunnen niet
 stilletjes achterlopen). Het script zoekt `chromium` op de `PATH`; staat die er
 niet, zet dan `CHROME` naar je browser, bijvoorbeeld
 `CHROME="C:\Program Files\Google\Chrome\Application\chrome.exe"` op Windows.
@@ -897,6 +913,7 @@ lijkt maar het niet is. Hetzelfde geldt voor een machine die krap bij geheugen
 zit: dan start Chromium wel, maar vallen de audio- en springcontroles om. Kijk
 eerst naar `free -m` en `ps aux | grep chrom` voor je code gaat zoeken. De controle gebruikt bewust `127.0.0.1` en niet
 `localhost` (zie `scripts/browser-check.mjs`).
+
 
 
 
