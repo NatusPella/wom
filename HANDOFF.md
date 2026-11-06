@@ -924,6 +924,83 @@ Drie fouten die hier duur waren, staan in de commits en in PR #21 (gemerged als 
 - De zonscontrole was een tautologie (`y >= 0.08` is sinds de klem altijd waar).
   Nu matcht hij de live richting tegen de pure functie.
 
+### UI-fundament (#115)
+
+HUD, menu en wereldprompts delen één ontworpen systeem. Alle kleuren,
+lettertypen, radii, schaduwen en ruimtes staan als CSS-variabele in
+`web/index.html` (`--wom-sand`, `--wom-terracotta`, `--wom-moss`,
+`--wom-warm-white`, `--wom-font-display`, `--wom-font-text`, `--wom-radius-*`,
+`--wom-shadow-*`, `--wom-space-*`, `--wom-accent-*`). De HUD-, menu- en
+promptregels lezen die tokens; er is geen tweede kleurentabel in JavaScript.
+
+| wat | waar | hoe het getest is |
+|---|---|---|
+| tokens en één stijl | `web/index.html` (CSS-variabelen) | `window.__womUi()` + browsercontrole |
+| HUD: meters met icoon/kleur, rustige kolom | `web/index.html` + `web/main.ts` | ids en teksten uit `browser-check.mjs` blijven werken |
+| hotbar als echte vakken | `web/hud.ts` (`paintHotbar`) | `#hotbar.textContent` houdt `[steen]` (verborgen regel) |
+| menu als kaarten met koppen en focus | `web/index.html` | `web/menu-html_test.ts` + browsercontrole |
+| promptweergave | `web/hud.ts` (`paintPrompt`) | eigen browsercontrole-run |
+
+- **`__womUi()`** werkt ook in het menu (vóór er een wereld is) en geeft
+  `scale`, `tokens.{colour,typography,radius,shadow,space,accent}`, `a11y`,
+  `probe.{hud,menu,chip,primary,focus}`, `oneSystem`, `menu.{open,cards}` en
+  `hotbar.{slots,activeIndex,activeLabel}`. `oneSystem` vergelijkt de
+  lettertypestack van HUD, menu en chip.
+- **Verborgen hotbarregel.** De zichtbare vakken zijn `aria-hidden`; een
+  `sr-only`-span in `#hotbar` houdt de oude regel (`[steen] …`) voor
+  schermlezers en voor de browsercontrole. Zo blijft de machinaal leesbare tekst
+  gelijk terwijl de HUD echte vakken toont.
+- **Toegankelijkheid blijft.** De kleurenblind-paletten zetten nu `--meter` per
+  meter (vulling én icoon volgen mee), reduce-motion dooft de promptentree, en
+  de subtitelschaal is één variabele (`--wom-sub-scale`) die HUD, hint en chips
+  samen schaalt.
+- **Focus.** `:focus-visible` houdt de toetsenbordring; het menu tekent hem ook
+  op `:focus`, zodat elke inputsoort hem ziet. Een browsercontrole moet in
+  headless Chrome `Emulation.setFocusEmulationEnabled` aanzetten, anders matcht
+  `:focus` daar nooit.
+- **Telefoons.** Op een smal scherm met touch schuiven de HUD-kaarten en de
+  hotbar boven de duimknoppen (250 px) en wordt de hotbar een kolom rechts; op
+  een desktop verandert er niets.
+
+**Samen spelen.** Puur presentatie: elke client schildert zijn eigen HUD, menu en
+prompts uit de staat die hij al heeft. Er gaat niets extra over de lijn en de
+wereldstaat verandert niet.
+
+### Wereldprompts (#116)
+
+`web/prompts.ts` is puur (geen DOM, geen THREE, geen klok) en doet drie dingen:
+candidates verzamelen uit de simstaat, er één kiezen, en een wereldpunt naar
+dot → lijn → chip rekenen. `web/main.ts` leest per frame de sim, `web/hud.ts`
+schildert; `web/prompts_test.ts` dekt de selectie, de toetsnamen en de plaatsing.
+
+- **Candidates** (`collectInteractions`): drinken, bessen/paddenstoelen eten,
+  hout sprokkelen, boom omhakken (met of zonder bijl), vuur maken, aanwakkeren en
+  doven, blok plaatsen/breken en een zaailing planten. Elke candidate heeft een
+  wereldanker, afstand, bereik en prioriteit.
+- **Selectie** (`nearestInteraction`): binnen bereik wint prioriteit boven
+  afstand (dezelfde volgorde als de sim zijn USE-bundel afhandelt), bij gelijke
+  prioriteit de dichtstbijzijnde. Zonder uitvoerbare candidate blijft de
+  dichtstbijzijnde binnen 12 m als **gedimde hint** staan (`actionable: false`),
+  zodat weglopen fading toont in plaats van een pop.
+- **Weergave:** `projectToScreen` gebruikt dezelfde pinhole-projectie als de
+  renderer (Euler YXZ), `placePrompt` zet de chip rechtsboven de punt, klapt om
+  bij de schermrand en verbindt de lijn met de dichtstbijzijnde chip-rand. Het
+  accent per soort staat in `ACCENT` en in de CSS (`--wom-accent-*`).
+- **Toetsen:** de chip leest de echte bindingen (`displayKey`): keyboard (E, Q,
+  Z, X, of wat de speler herbond), gamepad (X, LB, LT, RT) of "tik" op aanraking.
+- **Dev-hooks:** `window.__womPrompt()` geeft `{ id, label, key, secondaries,
+  actionable, distance, opacity, visible }`; `?dev` zet de gekozen actie achter
+  de dev-regel (`· prompt eat`). De ids zijn `drink`, `eat`, `wood`, `chop`,
+  `fire`, `stoke`, `douse`, `place`, `break`, `plant`.
+- **Wat bewust niet:** de plaats-/plant-/breekvoorwaarden herhalen een klein
+  stukje simregels (droge cel, lege stapel, aanwezig blok). Verandert de sim die
+  regels, dan moet `collectInteractions` mee; de prompt belooft nooit een actie
+  die de sim weigert, maar de twee plekken staan wel los.
+
+**Samen spelen.** Elke client rekent de prompt uit zijn eigen snapshot uit; er
+gaat niets over de lijn en de wereldstaat verandert niet. Een gast ziet dus
+dezelfde chip bij hetzelfde bosje, zonder extra protocol.
+
 ## Lessen die geld kosten om opnieuw te leren
 
 - **Een test die nooit draait is geen test.** `scripts/test-all.mjs` liep alleen
