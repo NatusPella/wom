@@ -337,6 +337,15 @@ export class GameWorld implements WorldProvider {
     }
   }
 
+  /**
+   * Zet het interpoleren van gast-snapshots aan of uit. Nodig na een hostwissel
+   * (#101): wie host wordt, speelt de sim zelf en interpoleert niet meer.
+   */
+  setInterpolate(on: boolean): void {
+    if (on && !this.view) this.view = new InterpolatedView();
+    if (!on) this.view = null;
+  }
+
   /** Het adaptieve zichtniveau (#99); 0 = vol detail, hoger = korter kijken. */
   setViewLevel(level: number): void {
     if (!Number.isFinite(level)) return;
@@ -657,6 +666,7 @@ export class GameWorld implements WorldProvider {
 
 export const WORLD_GRID = { samples: TERRAIN_SAMPLES, size: WORLD_SIZE };
 export const BERRY_COLOR = BUSH_BERRY_COLOR;
+
 
 
 

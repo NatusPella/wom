@@ -32,4 +32,12 @@ export interface Sim {
       removes someone: a body nobody drives would keep standing in the world and
       keep showing up for the other guests. A sim without players can omit it. */
   removePlayer?(slot: number): void;
+  /** Optional: the body of one slot, used by the host after a host switch
+      (#101) to reuse the body that is already in the world instead of making a
+      new player. A sim without players can omit it. */
+  playerAt?(slot: number): unknown;
+  /** Optional: all slots that have a body. A guest uses it to elect one new
+      host after a host switch (#101); the election must be deterministic, so
+      the list is sorted by the caller, not by the map. */
+  playerSlots?(): readonly number[];
 }

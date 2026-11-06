@@ -2115,6 +2115,52 @@ async function main() {
     guest.close();
     await sleep(1000);
 
+    // ---- hostwissel op de kamer (#101) -----------------------------------
+    // Drie tabs: een host en twee gasten. De host gaat weg; het laagste
+    // gastslot neemt over en de andere gast verbindt opnieuw met zijn oude slot.
+    const migRoom = 'mig-' + (process.pid % 100000);
+    const migHost = await openPage();
+    const migGuestA = await openPage();
+    const migGuestB = await openPage();
+    const openRoomPage = async (page, mode) => {
+      await page.send('Page.navigate', { url: BASE + `?mode=${mode}&room=${migRoom}` });
+      await page.waitFor("!!window.__womStats", 30000, `de ${mode}-pagina van de kamer`);
+    };
+    await openRoomPage(migHost, 'host');
+    await migHost.waitFor("window.__womStats().link === 'kanaal'", 15000, 'de kanaalhost');
+    await openRoomPage(migGuestA, 'join');
+    await migGuestA.waitFor("window.__womStats().joined === true", 25000, 'gast A in de kamer');
+    await openRoomPage(migGuestB, 'join');
+    await migGuestB.waitFor("window.__womStats().joined === true", 25000, 'gast B in de kamer');
+    await sleep(500);
+    const slotsBefore = await migHost.eval('window.__womStats().slots.length');
+    check(slotsBefore === 3, `drie spelers in de kamer (${slotsBefore})`);
+    const slotA = await migGuestA.eval('window.__womStats().slot');
+    const slotB = await migGuestB.eval('window.__womStats().slot');
+    check(slotA !== slotB, `de gasten kregen een eigen slot (${slotA} en ${slotB})`);
+    const tickB0 = await migGuestB.eval('window.__womStats().tick');
+    const woodB0 = await migGuestB.eval('window.__womStats().player.wood');
+    // De host gaat weg.
+    migHost.close();
+    await migGuestA.waitFor("window.__womStats().migrated === true", 15000, 'de nieuwe host');
+    const aStats = await migGuestA.eval('window.__womStats()');
+    check(aStats.role === 'host-na-wissel' && aStats.migrated === true,
+      `het laagste gastslot neemt over (${aStats.role})`);
+    await migGuestB.waitFor("window.__womStats().joined === true && window.__womStats().role === 'gast'", 20000,
+      'gast B bij de nieuwe host');
+    const bStats = await migGuestB.eval('window.__womStats()');
+    check(bStats.slot === slotB, `gast B houdt zijn oude slot (${bStats.slot} vs ${slotB})`);
+    check(bStats.player !== null && bStats.player.wood === woodB0,
+      'en zijn voortgang blijft staan (zelfde hout)');
+    await sleep(600);
+    const tickB1 = await migGuestB.eval('window.__womStats().tick');
+    check(tickB1 > tickB0, `de wereld tikt door na de wissel (${tickB0} → ${tickB1})`);
+    const slotsAfter = await migGuestA.eval('window.__womStats().slots.map((p) => p.slot).sort()');
+    check(slotsAfter.length === 2, `de nieuwe host ziet twee spelers (${JSON.stringify(slotsAfter)})`);
+    check(!slotsAfter.includes(0), 'het lichaam van de weggevallen host is opgeruimd');
+    migGuestA.close();
+    migGuestB.close();
+
     const p2pRoom = 'p2p-' + (process.pid % 10000);
     const p2pHost = await openPage();
     await p2pHost.send('Page.navigate', { url: BASE + `?mode=host&p2p&room=${p2pRoom}` });
@@ -2380,6 +2426,7 @@ main().catch((error) => {
   console.error('BROWSERCONTROLE MISLUKT:', error.message);
   process.exit(1);
 });
+
 
 
 

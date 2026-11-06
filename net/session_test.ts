@@ -43,6 +43,25 @@ function drive(host: HostSession, guest: GuestSession, link: ReturnType<typeof c
   check(guest.status === 'active', 'guest is active na handshake');
 }
 
+// 1b. hostwissel: een gast vraagt zijn oude slot en krijgt het terug (#101)
+{
+  const link = createLink();
+  const bodies = new Map<number, unknown>([[3, {}]]);
+  const sim = new CounterSim();
+  Object.assign(sim, {
+    ensurePlayer(slot: number) { if (!bodies.has(slot)) bodies.set(slot, {}); },
+    removePlayer(slot: number) { bodies.delete(slot); },
+    playerAt(slot: number) { return bodies.get(slot); },
+    playerSlots() { return [...bodies.keys()]; },
+  });
+  const host = new HostSession(sim);
+  host.accept(link.a);
+  const guest = new GuestSession(link.b, Math.random, 'terug', sim, 3);
+  drive(host, guest, link, 1);
+  check(guest.assignedSlot === 3, `de gast krijgt na de wissel zijn oude slot terug (` + guest.assignedSlot + `)`);
+  check(bodies.has(3), 'en het lichaam staat nog in de wereld');
+}
+
 // 2. input wordt toegepast + snapshot ontvangen
 {
   const link = createLink();
@@ -222,3 +241,4 @@ function drive(host: HostSession, guest: GuestSession, link: ReturnType<typeof c
 
 console.log(failures === 0 ? 'ALLE TESTS OK' : `${failures} TEST(S) GEFAALD`);
 process.exit(failures === 0 ? 0 : 1);
+

@@ -765,6 +765,32 @@ werk verdeeld wordt; een fps-winst is hier niet gemeten en wordt ook niet beloof
 Getest: `game/world-game_test.ts` (wachtrij, budget en leegloop) en de
 browsercontrole (wachtrij na een terraform en daarna leeg).
 
+### Hostwissel (#101)
+
+De host is de enige die de sim draait. Valt zijn tab weg, dan houdt elke gast de
+laatste volledige wereldstaat al binnen (de gast-sim is met de snapshots
+bijgewerkt). Na twee seconden zonder snapshot neemt het **laagste gastslot** over;
+die verkiezing komt op elke gast hetzelfde uit omdat de slots uit de gedeelde
+wereldstaat komen (`electHost`). De nieuwe host verwijdert het lichaam van de oude
+host, start een `HostSession`, zet de interpolatie uit en kondigt de overname aan
+op de kamer.
+
+De andere gasten verbinden opnieuw **met hun oude slot**: de HELLO heeft daarvoor
+een optioneel `slot` (`PROTO_VERSION` 12 → 13; de staat blijft 12, dus de
+invariant `PROTO_VERSION >= STATE_VERSION` houdt). De nieuwe host hergebruikt het
+lichaam dat al in de wereldstaat staat, zodat positie, hout en gereedschap
+blijven. Mist een gast de aankondiging, dan verbindt hij na de time-out zelf
+opnieuw; de nieuwe host luistert op dezelfde kamer.
+
+Bewijs: `web/host-migration_test.ts` (verkiezing en aankondiging),
+`net/protocol_test.ts` en `net/session_test.ts` (gewenst slot in de HELLO en
+toegekend), en de browsercontrole met drie tabs: host + twee gasten, de host
+sluit, het laagste gastslot wordt host, de andere gast houdt zijn slot en hout en
+de wereld tikt door.
+
+Bewust niet: hostwissel over P2P (handmatige codes) en als de dedicated server
+wegvalt is er niets om over te nemen.
+
 ### Terrein-look (#37)
 
 Het terrein had al een palet per hoogte (gras, strand, zeebodem, aarde op
@@ -936,10 +962,10 @@ hierboven staat (M1–M4, 55 testbestanden, 258 browsercontroles, drie groene ru
 
 Een sessie is klaar met v1 als:
 
-- `npm run check`, `npm run test` (57 testbestanden) en `npm run build:web` groen
+- `npm run check`, `npm run test` (58 testbestanden) en `npm run build:web` groen
   zijn.
 - `node scripts/browser-check.mjs` **drie keer achter elkaar** groen eindigt
-  (284 controles).
+  (292 controles).
 - Elke wijziging aan `Sim` of `contracts/sim.ts` een determinisme-test heeft;
   elke wijziging aan de staat `STATE_VERSION` én `PROTO_VERSION` omhoog doet
   (ADR 0009) met een migratie en een lezer voor de oude vorm.
@@ -964,9 +990,9 @@ slijtage, een inventory-UI en een echte dedicated server.
 
 ## Checks voor je begint
 
-`npm run check` + `npm run test` moeten groen zijn (57 testbestanden), en
+`npm run check` + `npm run test` moeten groen zijn (58 testbestanden), en
 `node scripts/browser-check.mjs` hoort te eindigen met "ALLE BROWSERCONTROLES OK"
-(284 controles; het script print het aantal zelf, dus de docs kunnen niet
+(292 controles; het script print het aantal zelf, dus de docs kunnen niet
 stilletjes achterlopen). Het script zoekt `chromium` op de `PATH`; staat die er
 niet, zet dan `CHROME` naar je browser, bijvoorbeeld
 `CHROME="C:\Program Files\Google\Chrome\Application\chrome.exe"` op Windows.
@@ -977,6 +1003,7 @@ lijkt maar het niet is. Hetzelfde geldt voor een machine die krap bij geheugen
 zit: dan start Chromium wel, maar vallen de audio- en springcontroles om. Kijk
 eerst naar `free -m` en `ps aux | grep chrom` voor je code gaat zoeken. De controle gebruikt bewust `127.0.0.1` en niet
 `localhost` (zie `scripts/browser-check.mjs`).
+
 
 
 

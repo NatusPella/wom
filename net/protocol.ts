@@ -19,7 +19,7 @@
 // game's STATE_VERSION, and why game/multiplayer_test.ts asserts it. When net
 // itself changes incompatibly (a new mandatory message), bump PROTO_VERSION
 // further; a state bump alone is enough to make older builds incompatible.
-export const PROTO_VERSION = 12;
+export const PROTO_VERSION = 13;
 const MAGIC = 0x57; // 'W'
 
 export const MsgType = {
@@ -143,7 +143,13 @@ export class Reliable {
 
 // ---- handshake (JSON payloads: small, sent once; retry = session's job) ----
 
-export interface HelloInfo { version: number; token?: string; }
+export interface HelloInfo {
+  version: number;
+  token?: string;
+  /** Gewenste slot na een hostwissel (#101): de nieuwe host hergebruikt dan het
+      lichaam dat al in de wereldstaat staat in plaats van een nieuwe speler. */
+  slot?: number;
+}
 export interface WelcomeInfo { version: number; slot: number; seed: number; }
 
 /**
@@ -173,7 +179,8 @@ export function readHello(f: Frame): HelloInfo | null {
   try {
     const o = JSON.parse(decoder.decode(f.payload)) as Partial<HelloInfo>;
     if (typeof o.version !== 'number') return null;
-    return { version: o.version, token: typeof o.token === 'string' ? o.token : undefined };
+    const slot = typeof o.slot === 'number' && Number.isInteger(o.slot) && o.slot >= 0 && o.slot <= 15 ? o.slot : undefined;
+    return { version: o.version, token: typeof o.token === 'string' ? o.token : undefined, slot };
   } catch { return null; }
 }
 export function makeWelcome(info: WelcomeInfo): Uint8Array {
@@ -200,6 +207,7 @@ export function readBye(f: Frame): ByeReason | null {
   const raw = f.payload.length > 0 ? f.payload[0] : ByeReason.KICKED;
   return raw === ByeReason.VERSION || raw === ByeReason.FULL ? raw : ByeReason.KICKED;
 }
+
 
 
 

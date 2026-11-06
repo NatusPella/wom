@@ -195,7 +195,17 @@ export class HostSession {
       existing.transport.send(makeWelcome({ version: PROTO_VERSION, slot: existing.slot, seed: this.sim.seed }));
       return;
     }
-    const slot = this.allocSlot();
+    // Na een hostwissel (#101) vraagt een gast zijn oude slot: de nieuwe host
+    // heeft dat lichaam al in de wereldstaat, dus hij hoeft geen nieuwe speler
+    // te maken en de gast houdt zijn voortgang. Alleen als het slot vrij is.
+    const wanted = hi.slot !== undefined && hi.slot >= 1 && this.sim.playerAt?.(hi.slot) && !this.guests.has(hi.slot)
+      ? hi.slot : null;
+    if (wanted !== null) {
+      this.freeSlots.delete(wanted);
+      // Nieuwe gasten mogen dit lichaam niet nog eens krijgen (#101).
+      this.nextSlot = Math.max(this.nextSlot, wanted + 1);
+    }
+    const slot = wanted ?? this.allocSlot();
     if (slot === null) {
       // Not an error on the wire, but a dead end for the player: say so instead
       // of closing a socket that will never produce anything.
@@ -280,6 +290,8 @@ export class GuestSession {
   private slot = -1;
   private lastRecv = 0;
   private token: string;
+  /** Gewenst slot na een hostwissel (#101); -1 betekent: laat de host kiezen. */
+  private preferredSlot: number;
   /** Neutral input (buttons 0, yaw 0, pitch 0) until the game sets some: the
       host learns about the slot from the first input frame, so the guest must
       send one even before a key is pressed. */
@@ -295,8 +307,9 @@ export class GuestSession {
       because retrying would just be refused again. */
   private ended: 'kicked' | 'incompatible' | 'full' | null = null;
 
-  constructor(transport: Transport, rand: () => number = Math.random, token?: string, sim?: Sim) {
+  constructor(transport: Transport, rand: () => number = Math.random, token?: string, sim?: Sim, preferredSlot = -1) {
     this.transport = transport;
+    this.preferredSlot = preferredSlot;
     this.token = token ?? makeToken(rand);
     this.sim = sim ?? null;
     transport.onmessage = (bytes) => {
@@ -330,7 +343,11 @@ export class GuestSession {
       this.helloAccum += dt;
       if (this.helloAccum >= HELLO_RETRY) {
         this.helloAccum = 0;
-        this.transport.send(makeHello({ version: PROTO_VERSION, token: this.token }));
+        this.transport.send(makeHello({
+          version: PROTO_VERSION,
+          token: this.token,
+          slot: this.preferredSlot >= 0 ? this.preferredSlot : undefined,
+        }));
       }
       return;
     }
@@ -384,3 +401,5 @@ export class GuestSession {
     }
   }
 }
+
+

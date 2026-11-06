@@ -20,6 +20,7 @@ import type { Transport } from '../contracts/transport.ts';
 import { createRtcPeer, describeRtcError, webrtcSupported } from './webrtc-rtc.ts';
 import { clearNetConsent, grantNetConsent, hasNetConsent, netDisclosureText, NET_CONSENT_KEY } from './net-consent.ts';
 import { loadOnlineChoice, onlineAllowed, saveOnlineChoice, type OnlineChoice } from './online-choice.ts';
+import { HOST_LOST_MS, announceTakeover, electHost, watchTakeover } from './host-migration.ts';
 import { initialViewState, nextViewLevel, viewSpec } from '../game/view-distance.ts';
 import { workerMesher, type TerrainMesher } from '../game/terrain-mesh.ts';
 import {
@@ -275,6 +276,14 @@ async function start(): Promise<void> {
   let shiftHeld = false;
   let wallToggle = false;
   let guestSession: GuestSession | null = null;
+  // #101: een gast merkt aan de snapshots dat de host weg is en neemt dan als
+  // laagste gastslot over (of verbindt opnieuw met de nieuwe host).
+  let lastSnapshotAt = 0;
+  let promoted = false;
+  let guestLinkDispose: (() => void) | null = null;
+  let stopTakeoverWatch: (() => void) | null = null;
+  /** Een gast die na het wegvallen van de host al een keer opnieuw verbond. */
+  let rejoinedAfterLoss = false;
   /** Set once the end-of-session notice has been shown, so it is not re-shown per frame. */
   let endedTold = false;
   let hostSession: HostSession | null = null;
@@ -289,14 +298,33 @@ async function start(): Promise<void> {
   // closure below must see the final binding, not a narrowed `null`.
   let worldRef: GameWorld | null = null;
 
-  const adoptGuest = (transport: Transport, dispose: () => void): void => {
-    const session = new GuestSession(transport, () => 0.5, `guest-${Date.now() % 1e6}`, sim);
+  const adoptGuest = (transport: Transport, dispose: () => void, preferredSlot = -1): void => {
+    const session = new GuestSession(transport, () => 0.5, `guest-${Date.now() % 1e6}`, sim, preferredSlot);
     guestSession = session;
-    if (worldRef) session.onSnapshot = (bytes: Uint8Array) => worldRef!.feedSnapshot(bytes);
+    guestLinkDispose = dispose;
+    const stamp = (bytes: Uint8Array): void => {
+      lastSnapshotAt = performance.now();
+      worldRef?.feedSnapshot(bytes);
+    };
+    session.onSnapshot = stamp;
     // The host decides which slot a guest gets; SLOT_GUEST is only what we ask
-    // for. Following the assignment keeps the camera on the right body.
-    localSlot = SLOT_GUEST;
+    // for. Following the assignment keeps the camera on the right body. Na een
+    // hostwissel (#101) houdt de gast zijn oude slot tot de WELCOME er is:
+    // anders ziet hij zichzelf even als laagste gast en wordt hij onterecht host.
+    localSlot = preferredSlot >= 0 ? preferredSlot : SLOT_GUEST;
     (window as any).__womClose = dispose;
+  };
+
+  /**
+   * Als gast op de kamer verbinden (#101). Een eigen link-id per tab: met een
+   * vaste id zouden twee gasten elkaars berichten krijgen en kon er maar één
+   * meespelen. `preferredSlot` vraagt na een hostwissel het oude lichaam terug.
+   */
+  const joinAsChannelGuest = (preferredSlot = -1): void => {
+    guestLinkDispose?.();
+    const linkId = 1 + Math.floor(Math.random() * 0x3fffffff);
+    const link = joinRoom(config.room, linkId);
+    adoptGuest(link.transport, () => link.dispose(), preferredSlot);
   };
 
   if (config.mode === 'host') {
@@ -320,14 +348,23 @@ async function start(): Promise<void> {
     localSlot = SLOT_GUEST;
     hudStatus.textContent = `Samen spelen — P2P-gast in kamer ${config.room}`;
   } else if (config.mode === 'join') {
-    const link = joinRoom(config.room, SLOT_GUEST);
-    adoptGuest(link.transport, () => link.dispose());
+    joinAsChannelGuest();
     localSlot = SLOT_GUEST;
     hudStatus.textContent = `Samen spelen — gast in kamer ${config.room}`;
   } else {
     hudStatus.textContent = 'Solo';
   }
   menu.hidden = true;
+  // #101: gasten op de kamer luisteren naar een overname. Wie het laagste
+  // gastslot heeft, wordt zelf host; de anderen verbinden opnieuw met hun oude
+  // slot, zodat hun lichaam en voortgang blijven staan.
+  if (config.mode === 'join' && linkKind === 'kanaal') {
+    stopTakeoverWatch = watchTakeover(config.room, (from) => {
+      if (!guestSession || promoted || from === localSlot) return;
+      hudStatus.textContent = `Samen spelen — de host is weg; slot ${from} neemt over`;
+      joinAsChannelGuest(localSlot);
+    });
+  }
   // Escape brings the menu back over the running world; the sky there has to be
   // the live one, so the menu and the HUD keep saying the same thing (#19).
   liveSim = sim;
@@ -368,6 +405,22 @@ async function start(): Promise<void> {
   // guestSession happens in a closure, so TypeScript narrows the variable to
   // `never` and would reject the call.
   attachSnapshot(guestSession, world);
+  // #101: de snapshot-tijd is het teken dat de host nog leeft. De wereld-hook
+  // feedt de snapshot; deze wikkel eromheen zet de tijd. Een losse functie met
+  // een eigen parametertype, omdat TypeScript `guestSession` in deze scope naar
+  // `never` vernauwt (alle toewijzingen gebeuren in closures).
+  const stampSnapshots = (session: GuestSession | null): void => {
+    if (!session) return;
+    const feed = session.onSnapshot;
+    session.onSnapshot = (bytes: Uint8Array) => {
+      lastSnapshotAt = performance.now();
+      // Er komt weer een snapshot: de verbinding leeft, dus een volgende
+      // hostwissel mag opnieuw een reconnect proberen (#101).
+      rejoinedAfterLoss = false;
+      feed?.(bytes);
+    };
+  };
+  stampSnapshots(guestSession);
 
   // Start the handshake before the world finishes building. Exchanging codes is
   // waiting on a human, and a human should not have to wait for a mesh: with the
@@ -470,6 +523,9 @@ async function start(): Promise<void> {
       // the worker really is a worker and not a silently accepted fallback.
       mesher: mesherOffloaded ? 'worker' : 'hoofdthread',
       link: linkKind,
+      // #101: wie is deze tab, en is de hostwissel hier gebeurd?
+      role: guestSession ? 'gast' : promoted ? 'host-na-wissel' : hostSession ? 'host' : 'solo',
+      migrated: promoted,
       handshake: pendingHandshake !== null,
       meshes: world.terrainMeshCount,
       // #100: hoeveel mesh-resultaten nog over de frames verdeeld moeten worden.
@@ -510,6 +566,15 @@ async function start(): Promise<void> {
       slots: sim.playerList().map((p) => ({
         slot: p.slot, x: p.x / 100, z: p.z / 100, health: p.health, alive: p.alive,
       })),
+      // #101: welk slot deze tab bestuurt (handig bij de hostwissel-check).
+      slot: localSlot,
+      // #101: voor de check na een hostwissel: luistert deze gast nog, hoe oud
+      // is de laatste snapshot en is er al opnieuw verbonden?
+      migration: {
+        watching: stopTakeoverWatch !== null,
+        lastSnapshotMs: Math.round(performance.now() - lastSnapshotAt),
+        rejoined: rejoinedAfterLoss,
+      },
       player: player
         ? { x: player.x / 100, y: player.y / 100, z: player.z / 100, health: player.health, hunger: player.hunger, thirst: player.thirst, alive: player.alive, wetness: player.wetness, wood: player.wood, tool: player.tool, toolWear: player.toolWear, hotbar: player.hotbar }
         : null,
@@ -702,9 +767,52 @@ async function start(): Promise<void> {
   // The runtime owns the frame order (step → camera → world.update →
   // renderables → present); this game only fills in the hooks. Loading is the
   // runtime's job too, so `start()` is where the world comes alive.
+  /**
+   * #101: de hostwissel. Elke gast houdt de laatste snapshot; blijft die te lang
+   * weg, dan neemt het laagste gastslot over en kondigt dat op de kamer aan.
+   * De andere gasten verbinden opnieuw met hun oude slot.
+   */
+  function maybeTakeOverHost(): void {
+    if (config.mode !== 'join' || linkKind !== 'kanaal' || promoted || !guestSession) return;
+    if (performance.now() - lastSnapshotAt < HOST_LOST_MS) return;
+    if (!electHost(sim.playerSlots(), localSlot)) return;
+    promoted = true;
+    stopTakeoverWatch?.();
+    stopTakeoverWatch = null;
+    guestLinkDispose?.();
+    guestLinkDispose = null;
+    guestSession = null;
+    // De oude host is weg; zijn lichaam hoort niet meer in de wereld.
+    sim.removePlayer(0);
+    hostSession = new HostSession(sim);
+    const session = hostSession;
+    const listener = hostRoom(config.room, (transport) => session.accept(transport));
+    (window as any).__womClose = () => listener.close();
+    worldRef?.setInterpolate(false);
+    hudStatus.textContent = `Samen spelen — jij bent nu host van kamer ${config.room}`;
+    (window as any).__womHostMigrated = { role: 'host', slot: localSlot, tick: sim.tick };
+    announceTakeover(config.room, localSlot);
+  }
+
+  /**
+   * #101: een gast die de overname-aankondiging mist (of er een te laat ziet)
+   * verbindt na de time-out zelf opnieuw met zijn oude slot. De nieuwe host
+   * luistert op dezelfde kamer, dus dat werkt ook zonder aankondiging.
+   */
+  function maybeRejoinRoom(): void {
+    if (config.mode !== 'join' || linkKind !== 'kanaal' || promoted || rejoinedAfterLoss || !guestSession) return;
+    if (performance.now() - lastSnapshotAt < HOST_LOST_MS + 800) return;
+    rejoinedAfterLoss = true;
+    hudStatus.textContent = `Samen spelen — opnieuw verbinden met kamer ${config.room}`;
+    joinAsChannelGuest(localSlot);
+  }
+
   const host = new WorldHost({ fixedDt: FIXED_DT, maxSteps: 5 }, world, {
     step() {
       pollGamepad(input, firstGamepad());
+      // Eerst kijken of de host nog leeft (#101), daarna pas stappen.
+      maybeTakeOverHost();
+      maybeRejoinRoom();
       if (guestSession) {
         // Send input; the host's snapshots already updated `sim`.
         guestSession.setInput(encodeInput({ buttons: buttons(), yaw: yawToCm(), pitch: pitchToCm(), slot: hotbarSlot, mode: shiftHeld || wallToggle }));
@@ -1849,6 +1957,15 @@ start().catch((error: unknown) => {
   console.error('wom: start mislukt', error);
   hudStatus.textContent = 'Starten mislukte. Zie de console.';
 });
+
+
+
+
+
+
+
+
+
 
 
 
