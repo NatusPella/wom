@@ -5,75 +5,413 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>World of Macedonia (reborn)</title>
   <style>
-    :root { color-scheme: light; }
-    html, body { margin: 0; height: 100%; overflow: hidden; background: #87b6d9; font: 14px system-ui, sans-serif; }
+    /* =====================================================================
+       Design tokens (#115): one warm, painted system for the HUD, the menu
+       and the world prompts. Every colour, size, radius and shadow below is
+       a token, so the three surfaces cannot drift apart.
+       ===================================================================== */
+    :root {
+      color-scheme: light;
+
+      /* Warm palette: sand, terracotta, moss, warm white. No neon. */
+      --wom-sand: #e5d5b5;
+      --wom-sand-light: #f1e6cd;
+      --wom-warm-white: #faf4e6;
+      --wom-terracotta: #b25a34;
+      --wom-terracotta-deep: #8a3f22;
+      --wom-moss: #6d7f4b;
+      --wom-moss-deep: #4c5a32;
+      --wom-ink: #2b2620;
+      --wom-ink-soft: #6b5f4e;
+      --wom-focus: #f2b544;
+      --wom-focus-width: 3px;
+
+      /* Typography: a display serif for headings, one warm sans for
+         everything the player has to read. System stacks only, no webfonts. */
+      --wom-font-display: Georgia, 'Iowan Old Style', 'Palatino Linotype', 'Book Antiqua', serif;
+      --wom-font-text: 'Segoe UI', system-ui, -apple-system, sans-serif;
+      --wom-text-base: 14px;
+      --wom-text-hud: 12.5px;
+      --wom-text-small: 11px;
+
+      /* Radius, shadow and space: one scale each. */
+      --wom-radius-sm: 6px;
+      --wom-radius-md: 10px;
+      --wom-radius-lg: 14px;
+      --wom-radius-pill: 999px;
+      --wom-shadow-soft: 0 2px 10px rgba(43, 30, 15, .22);
+      --wom-shadow-deep: 0 18px 48px rgba(30, 18, 8, .42);
+      --wom-space-1: 4px;
+      --wom-space-2: 8px;
+      --wom-space-3: 12px;
+      --wom-space-4: 16px;
+
+      /* Prompt accents: one warm colour per kind of interaction. Colour is
+         decoration; the label and the key always say what the action does. */
+      --wom-accent-water: #5d93a0;
+      --wom-accent-food: #a4553f;
+      --wom-accent-wood: #b5854a;
+      --wom-accent-tree: #6d7f4b;
+      --wom-accent-fire: #d0703a;
+      --wom-accent-build: #c9a24a;
+      --wom-accent-break: #8f8271;
+      --wom-accent-plant: #7d9559;
+
+      /* The UI scale the page draws at (1 = designed size), and the HUD width. */
+      --wom-ui-scale: 1;
+      --wom-hud-width: 236px;
+      --wom-sub-scale: 1;
+    }
+
+    html, body {
+      margin: 0;
+      height: 100%;
+      overflow: hidden;
+      background: #cdbb97;
+      color: var(--wom-ink);
+      font: var(--wom-text-base)/1.45 var(--wom-font-text);
+    }
     #view { display: block; width: 100vw; height: 100vh; }
 
-    /* HUD: health, hunger, thirst. Player-facing text is Dutch. */
-    #hud { position: fixed; left: 12px; bottom: 12px; display: grid; gap: 4px; width: 208px; }
-    #weather { font: 12px/1.3 system-ui, sans-serif; color: #e8eef5; text-shadow: 0 1px 3px #000a; letter-spacing: .02em; }
-    #weather.koud { color: #9fd0ff; }
-    #why { font: 12px/1.3 system-ui, sans-serif; color: #cfe0f0; text-shadow: 0 1px 3px #000a; min-height: 1em; }
-    #hotbar { font: 12px/1.3 system-ui, sans-serif; color: #ffe6b0; text-shadow: 0 1px 3px #000a; min-height: 1em; letter-spacing: .04em; }
-    #deaths { font: 12px/1.3 system-ui, sans-serif; color: #ffb4a8; text-shadow: 0 1px 3px #000a; min-height: 1em; }
-    #nav { font: 12px/1.3 system-ui, sans-serif; color: #cfe9c0; text-shadow: 0 1px 3px #000a; min-height: 1em; }
-    .bar { position: relative; height: 18px; border-radius: 4px; background: rgba(0,0,0,.35);
-           box-shadow: inset 0 0 0 1px rgba(255,255,255,.25); overflow: hidden; }
-    .fill { position: absolute; inset: 0 auto 0 0; width: 100%; transition: width .2s linear; }
-    .label { position: absolute; inset: 0; display: flex; align-items: center; justify-content: space-between;
-             padding: 0 6px; color: #fff; font-size: 11px; letter-spacing: .02em;
-             text-shadow: 0 1px 2px rgba(0,0,0,.8); }
-    #health-fill { background: #c0392b; }
-    #hunger-fill { background: #b9770e; }
-    #thirst-fill { background: #1f6f9c; }
-    /* Natheid (#27): a cool, pale blue that reads as "wet" at a glance. Unlike
-       the three bars above it does not need a colour-blind variant: the row is
-       labelled "Nat" and carries a percentage, so colour is decoration here. */
-    #wet-fill { background: #6fa8c8; }
+    /* =====================================================================
+       HUD: meters in a warm card, then one quiet column for weather, the
+       explanation line, deaths and the supply compass.
+       ===================================================================== */
+    #hud {
+      position: fixed;
+      left: var(--wom-space-3);
+      bottom: var(--wom-space-3);
+      width: var(--wom-hud-width);
+      display: grid;
+      gap: var(--wom-space-2);
+      font-family: var(--wom-font-text);
+      color: var(--wom-warm-white);
+      pointer-events: none;
+      z-index: 4;
+    }
+    .hud-card {
+      padding: var(--wom-space-2) var(--wom-space-3);
+      border-radius: var(--wom-radius-md);
+      background: linear-gradient(180deg, rgba(43, 38, 32, .80), rgba(35, 29, 23, .74));
+      box-shadow: var(--wom-shadow-soft), inset 0 0 0 1px rgba(250, 244, 230, .16);
+      backdrop-filter: blur(3px);
+    }
+    .meters { display: grid; gap: 5px; }
+    /* Each bar owns its colour through --meter, so the fill and its icon can
+       never disagree (and the colour-blind palettes only swap one value). */
+    #health-meter { --meter: #c2664d; }
+    #hunger-meter { --meter: #b07a3a; }
+    #thirst-meter { --meter: #4f7f96; }
+    #wet-meter { --meter: #6f97a8; }
+    .bar {
+      display: grid;
+      grid-template-columns: 16px 1fr;
+      gap: var(--wom-space-2);
+      align-items: center;
+    }
+    .bar .ico { display: block; width: 16px; height: 16px; color: var(--meter); }
+    .bar .ico svg { display: block; width: 100%; height: 100%; fill: currentColor; }
+    .track {
+      position: relative;
+      height: 15px;
+      border-radius: var(--wom-radius-pill);
+      background: rgba(250, 244, 230, .14);
+      box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .28);
+      overflow: hidden;
+    }
+    .fill {
+      position: absolute;
+      inset: 0 auto 0 0;
+      width: 100%;
+      background: var(--meter);
+      transition: width .2s linear;
+    }
+    .label {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 7px;
+      color: var(--wom-warm-white);
+      font-size: var(--wom-text-small);
+      letter-spacing: .02em;
+      text-shadow: 0 1px 2px rgba(0, 0, 0, .8);
+    }
+    .label > span:first-child { opacity: .92; }
 
-    /* Accessibility: the root element carries these classes (engine/a11y.ts). */
-    html.reduce-motion .fill { transition: none; }
-    html.reduce-motion * { animation-duration: .001ms !important; animation-iteration-count: 1 !important;
-                           transition-duration: .001ms !important; }
-    /* Colour-blind palettes: the health/hunger/thirst bars are the only place
-       where colour alone carries meaning, so each gets a distinguishable hue. */
-    html.cb-deuteranopia #health-fill { background: #0072b2; }
-    html.cb-deuteranopia #hunger-fill { background: #e69f00; }
-    html.cb-deuteranopia #thirst-fill { background: #56b4e9; }
-    html.cb-protanopia #health-fill { background: #004488; }
-    html.cb-protanopia #hunger-fill { background: #ddaa33; }
-    html.cb-protanopia #thirst-fill { background: #88ccee; }
-    html.cb-tritanopia #health-fill { background: #d55e00; }
-    html.cb-tritanopia #hunger-fill { background: #cc79a7; }
-    html.cb-tritanopia #thirst-fill { background: #009e73; }
-    /* Subtitle scale from the a11y config (sub-75 .. sub-200). */
-    html.sub-75 #weather, html.sub-75 #hotbar, html.sub-75 #why, html.sub-75 #nav, html.sub-75 #deaths { font-size: 10px; }
-    html.sub-125 #weather, html.sub-125 #hotbar, html.sub-125 #why, html.sub-125 #nav, html.sub-125 #deaths { font-size: 15px; }
-    html.sub-150 #weather, html.sub-150 #hotbar, html.sub-150 #why, html.sub-150 #nav, html.sub-150 #deaths { font-size: 18px; }
-    html.sub-175 #weather, html.sub-175 #hotbar, html.sub-175 #why, html.sub-175 #nav, html.sub-175 #deaths { font-size: 21px; }
-    html.sub-200 #weather, html.sub-200 #hotbar, html.sub-200 #why, html.sub-200 #nav, html.sub-200 #deaths { font-size: 24px; }
-    /* Visible focus target for keyboard players. */
-    button:focus-visible, input:focus-visible { outline: 3px solid #ffd166; outline-offset: 2px; }
-    /* Screen readers get the HUD as text; the bars are decoration. */
-    #hud .bar { forced-color-adjust: none; }
+    /* The quiet column: the world explains itself here, never in a shout. */
+    .quiet { display: grid; gap: 2px; font-size: var(--wom-text-small); line-height: 1.4; }
+    #weather { font-weight: 600; letter-spacing: .02em; color: #f2e7ce; }
+    #weather.koud { color: #b9d6ec; }
+    #why { color: #dbcfb6; min-height: 1em; overflow-wrap: anywhere; }
+    #deaths { color: #e8a58f; min-height: 1em; }
+    #nav { color: #c9d6ae; min-height: 1em; }
+
+    /* =====================================================================
+       Hotbar (#70, #115): real slots, the active one lifted and warm.
+       ===================================================================== */
+    #hotbar {
+      position: fixed;
+      left: 50%;
+      bottom: var(--wom-space-3);
+      transform: translateX(-50%);
+      display: flex;
+      gap: var(--wom-space-1);
+      padding: var(--wom-space-1);
+      border-radius: var(--wom-radius-md);
+      background: rgba(43, 38, 32, .58);
+      box-shadow: var(--wom-shadow-soft), inset 0 0 0 1px rgba(250, 244, 230, .16);
+      font-family: var(--wom-font-text);
+      pointer-events: none;
+      z-index: 4;
+    }
+    .sr-only {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      padding: 0;
+      margin: -1px;
+      overflow: hidden;
+      clip: rect(0 0 0 0);
+      white-space: nowrap;
+      border: 0;
+    }
+    #hotbar .hotbar-slots { display: flex; gap: var(--wom-space-1); margin: 0; padding: 0; list-style: none; }
+    #hotbar .slot {
+      position: relative;
+      display: grid;
+      place-items: center;
+      min-width: 58px;
+      padding: 7px 10px 5px;
+      border-radius: var(--wom-radius-sm);
+      background: rgba(250, 244, 230, .10);
+      box-shadow: inset 0 0 0 1px rgba(250, 244, 230, .16);
+      color: #efe4cc;
+      transition: background .15s linear, color .15s linear, transform .15s ease-out;
+    }
+    #hotbar .slot.is-active {
+      background: linear-gradient(180deg, #dcb76f, #b5854a);
+      color: #2b2620;
+      box-shadow: 0 0 0 2px rgba(250, 244, 230, .55), var(--wom-shadow-soft);
+      transform: translateY(-3px);
+    }
+    #hotbar .slot-key {
+      position: absolute;
+      top: 1px;
+      left: 5px;
+      font-size: 9px;
+      line-height: 1;
+      opacity: .72;
+    }
+    #hotbar .slot-label { font-size: var(--wom-text-small); letter-spacing: .03em; }
+
+    /* =====================================================================
+       World prompts (#116): dot → line → chip, anchored to a world point.
+       ===================================================================== */
+    #prompt-layer {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      overflow: hidden;
+      z-index: 6;
+      font-family: var(--wom-font-text);
+    }
+    #prompt {
+      position: absolute;
+      left: 0;
+      top: 0;
+      width: 0;
+      height: 0;
+      opacity: 1;
+      transition: opacity .18s linear;
+    }
+    #prompt[hidden] { display: none; }
+    #prompt[data-accent="water"] { --prompt-accent: var(--wom-accent-water); }
+    #prompt[data-accent="food"] { --prompt-accent: var(--wom-accent-food); }
+    #prompt[data-accent="wood"] { --prompt-accent: var(--wom-accent-wood); }
+    #prompt[data-accent="tree"] { --prompt-accent: var(--wom-accent-tree); }
+    #prompt[data-accent="fire"] { --prompt-accent: var(--wom-accent-fire); }
+    #prompt[data-accent="build"] { --prompt-accent: var(--wom-accent-build); }
+    #prompt[data-accent="break"] { --prompt-accent: var(--wom-accent-break); }
+    #prompt[data-accent="plant"] { --prompt-accent: var(--wom-accent-plant); }
+    .prompt-dot {
+      position: absolute;
+      left: -5px;
+      top: -5px;
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: var(--prompt-accent, var(--wom-accent-wood));
+      box-shadow: 0 0 0 2px rgba(43, 38, 32, .55), 0 0 12px var(--prompt-accent, transparent);
+    }
+    .prompt-line {
+      position: absolute;
+      left: 0;
+      top: 0;
+      height: 2px;
+      border-radius: 2px;
+      transform-origin: 0 0;
+      background: linear-gradient(90deg, var(--prompt-accent, var(--wom-accent-wood)), rgba(250, 244, 230, .30));
+    }
+    .prompt-chip {
+      position: absolute;
+      display: inline-flex;
+      align-items: center;
+      gap: var(--wom-space-2);
+      max-width: min(300px, 72vw);
+      padding: 7px 11px 7px 8px;
+      border-radius: var(--wom-radius-md);
+      background: linear-gradient(180deg, rgba(43, 38, 32, .93), rgba(35, 29, 23, .91));
+      color: var(--wom-warm-white);
+      font-size: calc(var(--wom-text-hud) * var(--wom-sub-scale));
+      line-height: 1.2;
+      white-space: nowrap;
+      box-shadow: var(--wom-shadow-soft), inset 0 0 0 1px rgba(250, 244, 230, .16),
+                  inset 3px 0 0 var(--prompt-accent, var(--wom-accent-wood));
+    }
+    .prompt-key {
+      display: inline-grid;
+      place-items: center;
+      min-width: 22px;
+      height: 22px;
+      padding: 0 5px;
+      border-radius: var(--wom-radius-sm);
+      background: var(--prompt-accent, var(--wom-accent-wood));
+      color: #241f1a;
+      font-weight: 700;
+      font-size: calc(var(--wom-text-small) * var(--wom-sub-scale));
+      line-height: 1;
+    }
+    #prompt.no-key .prompt-key { display: none; }
+    .prompt-label { font-weight: 600; letter-spacing: .01em; }
+    .prompt-secondary {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      margin-left: 2px;
+      padding-left: 8px;
+      border-left: 1px solid rgba(250, 244, 230, .22);
+      color: #ded1b8;
+      font-size: calc(var(--wom-text-small) * var(--wom-sub-scale));
+    }
+    .prompt-secondary[hidden] { display: none; }
+    .prompt-secondary .prompt-key { min-width: 18px; height: 18px; }
+    /* Out of reach is a hint, not an offer: the chip loses its lift and fades. */
+    #prompt[data-actionable="false"] .prompt-chip { box-shadow: none; opacity: .92; }
+    #prompt.is-entering .prompt-dot { animation: prompt-dot .16s ease-out both; }
+    #prompt.is-entering .prompt-line { animation: prompt-line .20s .04s ease-out both; }
+    #prompt.is-entering .prompt-chip { animation: prompt-chip .22s .08s ease-out both; }
+    @keyframes prompt-dot {
+      from { transform: scale(.4); opacity: 0; }
+      to { transform: scale(1); opacity: 1; }
+    }
+    @keyframes prompt-line {
+      from { opacity: 0; }
+      to { opacity: 1; }
+    }
+    @keyframes prompt-chip {
+      from { opacity: 0; transform: translateY(4px); }
+      to { opacity: 1; transform: none; }
+    }
+
+    /* =====================================================================
+       Hint and status: two small painted cards, top left and top right.
+       ===================================================================== */
+    #hint {
+      position: fixed;
+      left: var(--wom-space-3);
+      top: var(--wom-space-3);
+      max-width: min(52ch, 42vw);
+      padding: 7px 11px;
+      border-left: 3px solid var(--wom-terracotta);
+      border-radius: var(--wom-radius-md);
+      background: linear-gradient(180deg, rgba(250, 244, 230, .93), rgba(241, 230, 205, .88));
+      box-shadow: var(--wom-shadow-soft), inset 0 0 0 1px rgba(138, 63, 34, .18);
+      color: #3a3226;
+      font-family: var(--wom-font-text);
+      font-size: calc(var(--wom-text-hud) * var(--wom-sub-scale));
+      line-height: 1.4;
+      z-index: 4;
+    }
+    #status {
+      position: fixed;
+      right: var(--wom-space-3);
+      top: var(--wom-space-3);
+      max-width: min(44ch, 40vw);
+      padding: 7px 11px;
+      border-right: 3px solid var(--wom-moss);
+      border-radius: var(--wom-radius-md);
+      background: linear-gradient(180deg, rgba(250, 244, 230, .93), rgba(241, 230, 205, .88));
+      box-shadow: var(--wom-shadow-soft), inset 0 0 0 1px rgba(76, 90, 50, .18);
+      color: #3a3226;
+      font-family: var(--wom-font-text);
+      font-size: calc(var(--wom-text-hud) * var(--wom-sub-scale));
+      line-height: 1.4;
+      z-index: 4;
+    }
 
     /* Dev readout (?dev / ?perf). Never shown without the flag. */
-    #wom-dev { position: fixed; left: 12px; bottom: 12px; font: 11px/1.4 ui-monospace, monospace;
-               color: #d9f7ff; background: rgba(0,0,0,.62); padding: 4px 8px; border-radius: 4px;
-               pointer-events: none; z-index: 10; }
+    #wom-dev {
+      position: fixed;
+      right: var(--wom-space-3);
+      bottom: var(--wom-space-3);
+      padding: 5px 9px;
+      border-radius: var(--wom-radius-sm);
+      background: rgba(35, 29, 23, .82);
+      box-shadow: inset 0 0 0 1px rgba(250, 244, 230, .18);
+      color: #e8d9b8;
+      font: 11px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace;
+      pointer-events: none;
+      z-index: 10;
+    }
 
     /* Touch controls: only present when touch is the input (?touch or a
        coarse-pointer device), so a desktop never sees them. */
     #touch { position: fixed; inset: 0; pointer-events: none; z-index: 5; }
-    .stick-base { position: absolute; width: 120px; height: 120px; margin: -60px 0 0 -60px;
-                  border-radius: 50%; background: rgba(255,255,255,.18);
-                  box-shadow: inset 0 0 0 2px rgba(255,255,255,.45); opacity: 0; }
+    .stick-base {
+      position: absolute;
+      width: 120px;
+      height: 120px;
+      margin: -60px 0 0 -60px;
+      border-radius: 50%;
+      background: rgba(250, 244, 230, .20);
+      box-shadow: inset 0 0 0 2px rgba(250, 244, 230, .50);
+      opacity: 0;
+    }
     .stick-base.active { opacity: 1; }
-    .stick-knob { position: absolute; left: 50%; top: 50%; width: 52px; height: 52px; margin: -26px 0 0 -26px;
-                  border-radius: 50%; background: rgba(255,255,255,.75); }
-    .touch-btn { position: absolute; min-width: 64px; min-height: 64px; border-radius: 50%;
-                 border: 0; background: rgba(255,255,255,.72); color: #123; font-size: 12px;
-                 pointer-events: auto; touch-action: none; }
+    .stick-knob {
+      position: absolute;
+      left: 50%;
+      top: 50%;
+      width: 52px;
+      height: 52px;
+      margin: -26px 0 0 -26px;
+      border-radius: 50%;
+      background: rgba(250, 244, 230, .80);
+      box-shadow: var(--wom-shadow-soft);
+    }
+    .touch-btn {
+      position: absolute;
+      display: grid;
+      place-items: center;
+      width: 64px;
+      height: 64px;
+      min-width: 64px;
+      min-height: 64px;
+      padding: 0;
+      border-radius: 50%;
+      border: 1px solid rgba(138, 63, 34, .35);
+      background: linear-gradient(180deg, rgba(250, 244, 230, .90), rgba(229, 213, 181, .88));
+      color: #3a2e20;
+      font-family: var(--wom-font-text);
+      font-size: 12px;
+      font-weight: 600;
+      line-height: 1.1;
+      box-shadow: var(--wom-shadow-soft);
+      pointer-events: auto;
+      touch-action: none;
+    }
     .touch-jump { right: 20px; bottom: 96px; }
     .touch-use { right: 96px; bottom: 40px; }
     .touch-raise { right: 20px; bottom: 176px; }
@@ -90,56 +428,212 @@
     /* #67: wall mode, next to the hotbar button. */
     .touch-buildmode { left: 100px; bottom: 40px; }
 
+    /* =====================================================================
+       Menu: warm cards with clear headings, one shared focus ring.
+       ===================================================================== */
+    #menu {
+      position: fixed;
+      inset: 0;
+      display: grid;
+      place-items: center;
+      padding: var(--wom-space-4);
+      background:
+        radial-gradient(900px 600px at 18% 8%, rgba(241, 230, 205, .32), transparent 62%),
+        linear-gradient(180deg, rgba(58, 44, 30, .74), rgba(26, 19, 12, .84));
+      z-index: 20;
+    }
+    #menu[hidden] { display: none; }
+    .panel {
+      position: relative;
+      width: min(560px, 94vw);
+      max-height: calc(100vh - 32px);
+      overflow: auto;
+      display: grid;
+      gap: var(--wom-space-3);
+      padding: var(--wom-space-4);
+      border-radius: var(--wom-radius-lg);
+      background: linear-gradient(180deg, #fbf4e3, #efe0c4);
+      box-shadow: var(--wom-shadow-deep), inset 0 0 0 1px rgba(138, 63, 34, .22);
+      color: var(--wom-ink);
+      font-family: var(--wom-font-text);
+      scrollbar-color: rgba(138, 63, 34, .45) transparent;
+    }
+    .panel::before {
+      content: '';
+      position: absolute;
+      inset: 0;
+      border-radius: inherit;
+      pointer-events: none;
+      background: radial-gradient(620px 220px at 16% 0%, rgba(255, 255, 255, .55), transparent 72%);
+    }
+    .menu-head { display: grid; gap: var(--wom-space-1); }
+    .panel h1 {
+      margin: 0;
+      font: 600 24px/1.15 var(--wom-font-display);
+      color: var(--wom-terracotta-deep);
+      letter-spacing: .01em;
+    }
+    .menu-subtitle { margin: 0; color: #5d5342; font-size: 13px; }
+    .menu-card {
+      display: grid;
+      gap: var(--wom-space-2);
+      padding: var(--wom-space-3);
+      border-radius: var(--wom-radius-md);
+      background: rgba(255, 251, 240, .62);
+      box-shadow: inset 0 0 0 1px rgba(138, 63, 34, .16);
+    }
+    .menu-card > h2,
+    .menu-card > summary {
+      margin: 0;
+      font: 600 15px/1.25 var(--wom-font-display);
+      color: var(--wom-terracotta-deep);
+    }
+    .menu-card > summary { cursor: pointer; }
+    .menu-card > summary::marker { color: var(--wom-terracotta); }
+    .menu-card p,
+    .menu-card .hint-small { margin: 0; color: #5a5040; font-size: 12.5px; }
+    .hint-small { font-size: 12px; color: var(--wom-ink-soft); margin: var(--wom-space-1) 0 var(--wom-space-2); }
+    .row { display: grid; gap: var(--wom-space-2); }
+    .row.inline { grid-template-columns: 1fr auto; align-items: center; }
+    button {
+      font: inherit;
+      font-size: 13.5px;
+      padding: 9px 13px;
+      border-radius: var(--wom-radius-md);
+      border: 1px solid rgba(138, 63, 34, .34);
+      background: linear-gradient(180deg, #fbf4e4, #ecdcbe);
+      color: #3a2e20;
+      cursor: pointer;
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, .65);
+      transition: background .15s linear, border-color .15s linear, transform .08s ease-out;
+    }
+    button:hover { background: linear-gradient(180deg, #fff8ea, #e6d3ae); border-color: rgba(138, 63, 34, .52); }
+    button:active { transform: translateY(1px); }
+    button.primary {
+      background: linear-gradient(180deg, #c2663b, #a34c2a);
+      border-color: #8a3f22;
+      color: #fdf6e8;
+      text-shadow: 0 1px 1px rgba(0, 0, 0, .25);
+    }
+    button.primary:hover { background: linear-gradient(180deg, #cf7346, #b2552f); }
+    button:disabled { opacity: .55; cursor: not-allowed; }
+    input, select, textarea {
+      font: inherit;
+      font-size: 13.5px;
+      padding: 8px 10px;
+      border-radius: var(--wom-radius-sm);
+      border: 1px solid rgba(138, 63, 34, .32);
+      background: #fffbf1;
+      color: #2b2620;
+    }
+    #error, .error { color: #a1281c; font-size: 12.5px; }
+    #p2p textarea {
+      width: 100%;
+      box-sizing: border-box;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 11px;
+      word-break: break-all;
+    }
+
     /* Rebind list in the menu. */
     .binds { display: grid; gap: 4px; }
-    .bind-row { display: flex; justify-content: space-between; align-items: center; gap: 8px;
-                font-size: 13px; padding: 3px 0; }
+    .bind-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      font-size: 13px;
+      padding: 3px 0;
+    }
     .bind-row button { min-width: 96px; min-height: 32px; font-size: 12px; }
-    .bind-row button.listening { background: #ffd166; }
-    .hint-small { font-size: 12px; color: #456; margin: 4px 0 8px; }
+    .bind-row button.listening { background: var(--wom-focus); }
+
     /* The menu's sky (#19): a slightly larger line, since it is the first thing
        that tells a guest what they are walking into. */
-    #menu-weather { display: grid; gap: 2px; padding: 8px 10px; border-radius: 6px;
-                    background: #eef3f8; box-shadow: inset 0 0 0 1px #cbd8e6; }
+    #menu-weather {
+      display: grid;
+      gap: 2px;
+      padding: var(--wom-space-2) var(--wom-space-3);
+      border-radius: var(--wom-radius-md);
+      background: linear-gradient(180deg, #f4ead2, #eadbb9);
+      box-shadow: inset 0 0 0 1px rgba(138, 63, 34, .20);
+    }
     /* `display: grid` above beats the browser's own [hidden] rule, so the block
        would show its empty paragraphs before the menu painted anything. */
     #menu-weather[hidden] { display: none; }
-    .menu-weather-line { margin: 0; font-size: 14px; font-weight: 600; color: #234; }
-    #menu-weather .hint-small { margin: 2px 0 0; }
-    .error { color: #a11; font-size: 13px; }
-    #p2p textarea { width: 100%; box-sizing: border-box; font-family: ui-monospace, monospace;
-                    font-size: 11px; word-break: break-all; }
-    #consent, #net-consent, #first-start { border: 0; border-radius: 10px; max-width: 480px;
-               padding: 18px 20px; box-shadow: 0 12px 40px rgba(0,0,0,.35); }
-    #consent::backdrop, #net-consent::backdrop, #first-start::backdrop { background: rgba(0,0,0,.55); }
+    .menu-weather-line { margin: 0; font-size: 14px; font-weight: 600; color: #4a3d2c; }
+    #menu-weather .hint-small { margin: 0; }
 
     .people { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
     .people li { display: flex; align-items: center; gap: 10px; }
     .people .who { flex: 1; }
-    .people .what { color: #456; font-size: 12px; }
+    .people .what { color: var(--wom-ink-soft); font-size: 12px; }
 
-    #hint { position: fixed; left: 12px; top: 12px; color: #123; background: rgba(255,255,255,.8);
-            padding: 6px 10px; border-radius: 6px; max-width: 46ch; }
-    #status { position: fixed; right: 12px; top: 12px; color: #123; background: rgba(255,255,255,.8);
-              padding: 6px 10px; border-radius: 6px; }
+    /* Consent and first-start dialogs, in the same warm material. */
+    #consent, #net-consent, #first-start {
+      border: 0;
+      border-radius: var(--wom-radius-lg);
+      width: min(480px, 92vw);
+      max-width: 480px;
+      padding: var(--wom-space-4);
+      background: linear-gradient(180deg, #fbf4e3, #efe0c4);
+      color: var(--wom-ink);
+      box-shadow: var(--wom-shadow-deep);
+      font-family: var(--wom-font-text);
+    }
+    #consent::backdrop, #net-consent::backdrop, #first-start::backdrop { background: rgba(24, 16, 9, .62); }
+    dialog h2 {
+      margin: 0 0 var(--wom-space-2);
+      font: 600 20px/1.2 var(--wom-font-display);
+      color: var(--wom-terracotta-deep);
+    }
+    dialog p { margin: 0 0 var(--wom-space-2); font-size: 13px; color: #4a4132; }
 
-    /* Start menu: solo, host or join a room. */
-    #menu { position: fixed; inset: 0; display: grid; place-items: center; background: rgba(12,28,44,.62); }
-    #menu[hidden] { display: none; }
-    .panel { background: #f7fbfd; color: #123; border-radius: 10px; padding: 22px 24px; width: min(420px, 88vw);
-             box-shadow: 0 12px 40px rgba(0,0,0,.35); display: grid; gap: 12px; }
-    .panel h1 { margin: 0; font-size: 20px; }
-    .panel p { margin: 0; color: #456; font-size: 13px; }
-    .row { display: grid; gap: 8px; }
-    .row.inline { grid-template-columns: 1fr auto; }
-    button { font: inherit; padding: 8px 12px; border-radius: 7px; border: 1px solid #9db6c6;
-             background: #eaf3f8; color: #123; cursor: pointer; }
-    button:hover { background: #ddeef7; }
-    button.primary { background: #1f6f9c; border-color: #17557a; color: #fff; }
-    button.primary:hover { background: #2380b5; }
-    input { font: inherit; padding: 8px 10px; border-radius: 7px; border: 1px solid #9db6c6; background: #fff; color: #123; }
-    #error { color: #a1281c; font-size: 12px; }
-    .sep { border-top: 1px solid #dbe6ee; }
+    /* Visible focus, from the token: keyboard players always see where they are.
+       `:focus` (not only :focus-visible) on the menu, because a focus ring that
+       only appears for one input device is a ring the other players never get. */
+    :where(button, input, select, textarea, summary):focus-visible {
+      outline: var(--wom-focus-width) solid var(--wom-focus);
+      outline-offset: 2px;
+    }
+    #menu .panel :where(button, input, select, textarea, summary, a):focus {
+      outline: var(--wom-focus-width) solid var(--wom-focus);
+      outline-offset: 2px;
+    }
+    /* Screen readers get the HUD as text; the bars are decoration. */
+    #hud .bar { forced-color-adjust: none; }
+
+    /* =====================================================================
+       Accessibility (engine/a11y.ts puts these classes on <html>).
+       ===================================================================== */
+    html.reduce-motion .fill { transition: none; }
+    html.reduce-motion * {
+      animation-duration: .001ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: .001ms !important;
+    }
+    /* Colour-blind palettes: the health/hunger/thirst bars are the only place
+       where colour alone carries meaning, so each gets a distinguishable hue. */
+    html.cb-deuteranopia #health-meter { --meter: #0072b2; }
+    html.cb-deuteranopia #hunger-meter { --meter: #e69f00; }
+    html.cb-deuteranopia #thirst-meter { --meter: #56b4e9; }
+    html.cb-protanopia #health-meter { --meter: #004488; }
+    html.cb-protanopia #hunger-meter { --meter: #ddaa33; }
+    html.cb-protanopia #thirst-meter { --meter: #88ccee; }
+    html.cb-tritanopia #health-meter { --meter: #d55e00; }
+    html.cb-tritanopia #hunger-meter { --meter: #cc79a7; }
+    html.cb-tritanopia #thirst-meter { --meter: #009e73; }
+    /* Subtitle scale from the a11y config (sub-75 .. sub-200). One variable
+       scales the HUD, the hint, the menu weather note and the prompt chips, so
+       the whole readable layer grows together instead of only one line. */
+    html.sub-75 { --wom-sub-scale: .75; }
+    html.sub-100 { --wom-sub-scale: 1; }
+    html.sub-125 { --wom-sub-scale: 1.25; }
+    html.sub-150 { --wom-sub-scale: 1.5; }
+    html.sub-175 { --wom-sub-scale: 1.75; }
+    html.sub-200 { --wom-sub-scale: 2; }
+    #weather, #why, #deaths, #nav { font-size: calc(var(--wom-text-hud) * var(--wom-sub-scale)); }
+    .quiet { font-size: calc(var(--wom-text-small) * var(--wom-sub-scale)); }
   </style>
   <!-- Three.js comes from dist/three.module.js (copied by the build), not a CDN. -->
   <script type="importmap">
@@ -155,31 +649,78 @@
   <div id="status">Laden…</div>
 
   <div id="hud" role="group" aria-label="Toestand van je speler">
-    <div class="bar" role="meter" aria-label="Leven" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100" id="health-meter"><div class="fill" id="health-fill"></div><div class="label" aria-hidden="true"><span>Leven</span><span id="health">100</span></div></div>
-    <div class="bar" role="meter" aria-label="Honger" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="hunger-meter"><div class="fill" id="hunger-fill"></div><div class="label" aria-hidden="true"><span>Honger</span><span id="hunger">0%</span></div></div>
-    <div class="bar" role="meter" aria-label="Dorst" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="thirst-meter"><div class="fill" id="thirst-fill"></div><div class="label" aria-hidden="true"><span>Dorst</span><span id="thirst">0%</span></div></div>
-    <div class="bar" role="meter" aria-label="Natheid" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="wet-meter"><div class="fill" id="wet-fill"></div><div class="label" aria-hidden="true"><span>Nat</span><span id="wet">0%</span></div></div>
-    <div id="weather">lente · helder · 20°</div>
-    <div id="hotbar" role="status" aria-label="Hotbar"></div>
-    <div id="why" role="status"></div>
-    <div id="deaths" role="status"></div>
-    <div id="nav"></div>
+    <div class="hud-card meters">
+      <div class="bar" role="meter" aria-label="Leven" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100" id="health-meter">
+        <span class="ico" aria-hidden="true"><svg viewBox="0 0 16 16"><path d="M8 13.6 2.2 8.1a3.5 3.5 0 0 1 5.8-5 3.5 3.5 0 0 1 5.8 5Z"/></svg></span>
+        <div class="track"><div class="fill" id="health-fill"></div><div class="label" aria-hidden="true"><span>Leven</span><span id="health">100</span></div></div>
+      </div>
+      <div class="bar" role="meter" aria-label="Honger" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="hunger-meter">
+        <span class="ico" aria-hidden="true"><svg viewBox="0 0 16 16"><path d="M2.4 7.6h11.2a5.6 5.6 0 0 1-11.2 0Z"/><path d="M5.6 5.4c0-1.1 1-1.9 2.4-1.9s2.4.8 2.4 1.9" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg></span>
+        <div class="track"><div class="fill" id="hunger-fill"></div><div class="label" aria-hidden="true"><span>Honger</span><span id="hunger">0%</span></div></div>
+      </div>
+      <div class="bar" role="meter" aria-label="Dorst" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="thirst-meter">
+        <span class="ico" aria-hidden="true"><svg viewBox="0 0 16 16"><path d="M8 1.6S3.2 7.1 3.2 9.9a4.8 4.8 0 0 0 9.6 0C12.8 7.1 8 1.6 8 1.6Z"/></svg></span>
+        <div class="track"><div class="fill" id="thirst-fill"></div><div class="label" aria-hidden="true"><span>Dorst</span><span id="thirst">0%</span></div></div>
+      </div>
+      <div class="bar" role="meter" aria-label="Natheid" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="wet-meter">
+        <span class="ico" aria-hidden="true"><svg viewBox="0 0 16 16"><path d="M4.6 9.8h6.8a2.4 2.4 0 0 0 .2-4.8 3.7 3.7 0 0 0-7-.5 2.3 2.3 0 0 0 0 5.3Z"/><path d="M5.4 11.6v1.6M8 11.9v1.9M10.6 11.6v1.6" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg></span>
+        <div class="track"><div class="fill" id="wet-fill"></div><div class="label" aria-hidden="true"><span>Nat</span><span id="wet">0%</span></div></div>
+      </div>
+    </div>
+    <div class="hud-card quiet">
+      <div id="weather">lente · helder · 20°</div>
+      <div id="why" role="status"></div>
+      <div id="deaths" role="status"></div>
+      <div id="nav"></div>
+    </div>
+  </div>
+
+  <div id="hotbar" role="status" aria-label="Hotbar">
+    <span id="hotbar-line" class="sr-only">[hout] steen klei gereedschap</span>
+    <ol class="hotbar-slots" aria-hidden="true">
+      <li class="slot is-active" data-index="0"><span class="slot-key">1</span><span class="slot-label">hout</span></li>
+      <li class="slot" data-index="1"><span class="slot-key">2</span><span class="slot-label">steen</span></li>
+      <li class="slot" data-index="2"><span class="slot-key">3</span><span class="slot-label">klei</span></li>
+      <li class="slot" data-index="3"><span class="slot-key">4</span><span class="slot-label">gereedschap</span></li>
+    </ol>
+  </div>
+
+  <!-- World prompts (#116): world-anchored dot → line → chip. Purely visual:
+       a screen reader keeps getting the same information from the HUD. -->
+  <div id="prompt-layer" aria-hidden="true">
+    <div id="prompt" hidden data-kind="drink" data-accent="water">
+      <span class="prompt-dot"></span>
+      <span class="prompt-line"></span>
+      <div class="prompt-chip">
+        <span class="prompt-key">E</span>
+        <span class="prompt-label">Drink water</span>
+        <span class="prompt-secondary" hidden><span class="prompt-key">E</span><span class="prompt-secondary-label">Doven</span></span>
+      </div>
+    </div>
   </div>
 
   <div id="menu">
     <div class="panel">
-      <h1>World of Macedonia</h1>
-      <div id="menu-weather" hidden>
+      <header class="menu-head">
+        <h1>World of Macedonia</h1>
+        <p class="menu-subtitle">Een survival-sandbox op een geterravormd eiland. Houd dorst en honger in de gaten en kijk uit voor de dieren.</p>
+      </header>
+
+      <div id="menu-weather" class="menu-card" hidden>
         <p id="menu-weather-line" class="menu-weather-line"></p>
         <p id="menu-weather-note" class="hint-small"></p>
         <p id="menu-weather-why" class="hint-small"></p>
       </div>
-      <p>Een survival-sandbox op een geterravormd eiland. Houd dorst en honger in de gaten en kijk uit voor de dieren.</p>
-      <div class="row">
-        <button class="primary" id="start-solo">Alleen spelen</button>
-      </div>
-      <div class="sep"></div>
-      <div class="row">
+
+      <section class="menu-card" aria-labelledby="kop-alleen">
+        <h2 id="kop-alleen">Alleen</h2>
+        <div class="row">
+          <button class="primary" id="start-solo">Alleen spelen</button>
+        </div>
+      </section>
+
+      <section class="menu-card" aria-labelledby="kop-samen">
+        <h2 id="kop-samen">Samen spelen</h2>
         <p>Samen spelen gaat via een kamercode: de host opent de kamer, de gast vult dezelfde code in.</p>
         <div class="row inline">
           <input id="room" placeholder="kamercode" autocomplete="off">
@@ -187,16 +728,16 @@
         </div>
         <button id="start-join">Meedoen</button>
         <div id="error" hidden></div>
-      </div>
-      <div class="sep"></div>
-      <details id="people" hidden>
+      </section>
+
+      <details id="people" class="menu-card" hidden>
         <summary>Wie doen er mee</summary>
         <p id="people-summary" class="hint-small"></p>
         <ul id="people-list" class="people"></ul>
         <p id="people-note" class="hint-small" hidden></p>
       </details>
-      <div class="sep"></div>
-      <details id="p2p">
+
+      <details id="p2p" class="menu-card">
         <summary>Over het netwerk spelen (P2P)</summary>
         <p class="hint-small">
           Het spel zelf gaat rechtstreeks en versleuteld tussen jullie twee
@@ -221,8 +762,8 @@
         </div>
         <div id="p2p-error" class="error" hidden></div>
       </details>
-      <div class="sep"></div>
-      <details id="beeld-settings">
+
+      <details id="beeld-settings" class="menu-card">
         <summary>Beeld</summary>
         <p class="hint-small">Regen en sneeuw zijn deeltjes die elke frame opnieuw getekend worden. Op een zwakke
         machine kun je ze minder maken of uitzetten; het weer zelf blijft hetzelfde, je voelt de kou nog
@@ -236,8 +777,8 @@
           </select>
         </div>
       </details>
-      <div class="sep"></div>
-      <details id="audio-settings">
+
+      <details id="audio-settings" class="menu-card">
         <summary>Geluid</summary>
         <p class="hint-small">Springen, landen, lopen, drinken en eten klinken. Met <strong>M</strong> demp je tijdens het spelen.</p>
         <div class="row">
@@ -249,14 +790,14 @@
           <button id="mute-toggle" aria-pressed="false">Geluid uit</button>
         </div>
       </details>
-      <div class="sep"></div>
-      <details id="settings">
+
+      <details id="settings" class="menu-card">
         <summary>Besturing</summary>
         <p class="hint-small">Klik een actie en druk daarna op de toets die je wilt gebruiken. Gamepad en aanraking blijven gewoon werken.</p>
         <div id="bindlist" class="binds"></div>
       </details>
-      <div class="sep"></div>
-      <details id="online-settings">
+
+      <details id="online-settings" class="menu-card">
         <summary>Samen spelen</summary>
         <p class="hint-small">Samen spelen over het internet vraagt je openbare adres op bij een openbare STUN-server. Dat adres gaat naar die server en naar je medespeler; er is geen account en er wordt niets opgeslagen. Haal het vinkje weg om de toestemming te vergeten — de volgende keer vraagt het spel het weer.</p>
         <label class="row"><input type="checkbox" id="online-choice-menu"> Meedoen met andere spelers</label>
@@ -308,6 +849,3 @@
   <script type="module" src="./web/main.js"></script>
 </body>
 </html>
-
-
-
