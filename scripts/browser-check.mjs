@@ -869,7 +869,40 @@ async function main() {
     await sleep(300);
     const viewBack = await solo.eval('window.__womStats().terrain');
     check(viewBack.chunks === terrain.chunks, 'terug op vol tekent weer alle chunks');
+    // ---- wereldvulling (#117) --------------------------------------------
+    // Deterministische decoratie: aanwezig, gevarieerd, met dezelfde LOD als het
+    // terrein en zonder per frame opnieuw te meshen.
     await solo.eval('window.__womViewDistance(null)');
+    const scatter = await solo.eval('window.__womScatter()');
+    const kinds = Object.keys(scatter.perKind);
+    check(scatter.total > 1500, `de wereld is gevuld (${scatter.total} props)`);
+    check(kinds.length === 15, `met vijftien soorten decoratie (${kinds.length})`);
+    check(scatter.perKind.grass > 500 && scatter.perKind.flowerWhite > 50
+      && scatter.perKind.flowerGold > 50 && scatter.perKind.reed > 20,
+      `gras, twee bloemkleuren en riet zijn er echt (${scatter.perKind.grass}/${scatter.perKind.flowerWhite}/${scatter.perKind.flowerGold}/${scatter.perKind.reed})`);
+    check(scatter.perKind.rockSmall > 10 && scatter.perKind.rock > 10 && scatter.perKind.rockLarge > 10,
+      'en drie rotsmaten');
+    check(scatter.drawn > 0 && scatter.drawn < scatter.total && scatter.drawnMeshes === 16,
+      `alleen de zichtbare chunks tekenen decoratie (${scatter.drawn} van ${scatter.total}, ${scatter.drawnMeshes} meshes)`);
+    check(scatter.triangles > 10000 && scatter.triangles < 120000,
+      `binnen het driehoeksbudget (${scatter.triangles})`);
+    await solo.eval('window.__womViewDistance(2)');
+    await sleep(300);
+    const scatterShort = await solo.eval('window.__womScatter()');
+    check(scatterShort.drawn < scatter.drawn && scatterShort.triangles < scatter.triangles
+      && scatterShort.drawnMeshes < 16,
+      `decoratie volgt de LOD van het terrein (${scatterShort.drawn}/${scatterShort.triangles})`);
+    await solo.eval('window.__womViewDistance(null)');
+    await sleep(300);
+    const bird0 = (await solo.eval('window.__womScatter()')).ambient;
+    await sleep(700);
+    const bird1 = (await solo.eval('window.__womScatter()')).ambient;
+    check(bird1.birds === 5 && Math.hypot(bird1.x - bird0.x, bird1.z - bird0.z) > 0.1,
+      `de ambient-vogels bewegen (${bird1.birds}, ${Math.hypot(bird1.x - bird0.x, bird1.z - bird0.z).toFixed(2)} m)`);
+    const scatterTri1 = (await solo.eval('window.__womScatter()')).triangles;
+    await sleep(500);
+    const scatterTri2 = (await solo.eval('window.__womScatter()')).triangles;
+    check(scatterTri1 === scatterTri2, 'en de decoratie wordt niet per frame opnieuw gemesht');
 
     // Walking must actually move the player.
     await solo.send('Page.bringToFront');
@@ -2275,6 +2308,12 @@ async function main() {
     check(joined, 'de gast ontvangt de wereld van de host over de datachannel');
     const slotsHost = await p2pHost.eval('window.__womStats().slots.length');
     check(slotsHost === 2, `de host ziet twee spelers (${slotsHost})`);
+    // #117: decoratie is deterministisch uit de seed; er gaan geen bytes voor over
+    // de lijn, maar host en gast moeten exact hetzelfde zien.
+    const hostScatter = await p2pHost.eval('window.__womScatter()');
+    const guestScatter = await p2pGuest.eval('window.__womScatter()');
+    check(JSON.stringify(hostScatter.perKind) === JSON.stringify(guestScatter.perKind),
+      'host en gast zien dezelfde wereldvulling');
 
     // Gameplay bytes: walk the guest and watch the host's copy of slot 1 move.
     const guestSlotBefore = await p2pHost.eval(

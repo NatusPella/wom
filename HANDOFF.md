@@ -798,6 +798,32 @@ de wereld tikt door.
 Bewust niet: hostwissel over P2P (handmatige codes) en als de dedicated server
 wegvalt is er niets om over te nemen.
 
+### Wereldvulling (#117)
+
+De wereld is gevuld met deterministische decoratie: rotsen (drie maten),
+graspollen, twee bloemkleuren, riet aan de oever, dode takken,
+paddenstoelenclusters, kiezels, drie boomvormen en twee struikvormen, plus vijf
+ambient-vogels die presentatie-only cirkelen. Alles komt uit een hash van
+celcoördinaten en seed (`game/scatter.ts`, cellen van 4 m) en volgt de grond bij
+een terraform; er gaat geen byte over de lijn en er is geen `Math.random` of klok
+in de pure laag.
+
+`game/scatter-mesh.ts` bouwt per terrein-chunk één samengevoegde mesh met
+vertexkleuren, met een detail- en een grove LOD. `game/world-game.ts` hangt die
+renderables aan dezelfde culling en hetzelfde LOD-niveau als het terrein, zodat
+"kort" minder decoratie tekent. Meting (seed 1337): **3029 props**; bij spawn
+**1315 getekend in 16 chunk-meshes / 32.192 driehoeken**; op zichtniveau "kort"
+**482 / 8 / 12.628**. Host en gast rekenen byte-identieke geometrie uit dezelfde
+seed.
+
+Dev-hook `__womScatter()` geeft `total`, `perKind`, `drawn`, `drawnMeshes`,
+`triangles` en de eerste `ambient`-vogel.
+
+Getest: `game/scatter_test.ts` (determinisme, dichtheid, water-/hellingregels,
+LOD-subset, terraform-herbouw, identieke geometrie tussen twee clients) en de
+browsercontrole: aantallen, variatie, LOD, bewegende vogels, stabiele
+driehoektelling en dezelfde vulling bij host en gast.
+
 ### Terrein-look (#37)
 
 Het terrein had al een palet per hoogte (gras, strand, zeebodem, aarde op
@@ -995,10 +1021,10 @@ Een release is een vaste procedure, niet iets wat iemand toevallig doet:
 
 Een sessie is klaar met v1 als:
 
-- `npm run check`, `npm run test` (58 testbestanden) en `npm run build:web` groen
+- `npm run check`, `npm run test` (59 testbestanden) en `npm run build:web` groen
   zijn.
 - `node scripts/browser-check.mjs` **drie keer achter elkaar** groen eindigt
-  (292 controles).
+  (302 controles).
 - Elke wijziging aan `Sim` of `contracts/sim.ts` een determinisme-test heeft;
   elke wijziging aan de staat `STATE_VERSION` én `PROTO_VERSION` omhoog doet
   (ADR 0009) met een migratie en een lezer voor de oude vorm.
@@ -1023,9 +1049,9 @@ slijtage, een inventory-UI en een echte dedicated server.
 
 ## Checks voor je begint
 
-`npm run check` + `npm run test` moeten groen zijn (58 testbestanden), en
+`npm run check` + `npm run test` moeten groen zijn (59 testbestanden), en
 `node scripts/browser-check.mjs` hoort te eindigen met "ALLE BROWSERCONTROLES OK"
-(292 controles; het script print het aantal zelf, dus de docs kunnen niet
+(302 controles; het script print het aantal zelf, dus de docs kunnen niet
 stilletjes achterlopen). Het script zoekt `chromium` op de `PATH`; staat die er
 niet, zet dan `CHROME` naar je browser, bijvoorbeeld
 `CHROME="C:\Program Files\Google\Chrome\Application\chrome.exe"` op Windows.
@@ -1036,6 +1062,7 @@ lijkt maar het niet is. Hetzelfde geldt voor een machine die krap bij geheugen
 zit: dan start Chromium wel, maar vallen de audio- en springcontroles om. Kijk
 eerst naar `free -m` en `ps aux | grep chrom` voor je code gaat zoeken. De controle gebruikt bewust `127.0.0.1` en niet
 `localhost` (zie `scripts/browser-check.mjs`).
+
 
 
 

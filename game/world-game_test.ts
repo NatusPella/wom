@@ -138,7 +138,11 @@ function check(cond: boolean, msg: string) {
   await world.load();
   let allGrounded = true;
   for (const item of world.renderables()) {
-    if (item.materialKey === 'water' || item.materialKey === 'terrain') continue;
+    // #117: decoratie is één samengevoegde geometry per chunk (dus geen eigen
+    // matrix), en de ambient-vogels horen juist in de lucht; die twee vallen
+    // buiten deze "los voorwerp op de grond"-regel.
+    if (item.materialKey === 'water' || item.materialKey === 'terrain'
+      || item.materialKey === 'scatter' || item.materialKey === 'bird') continue;
     const m = item.matrix;
     if (!m) { allGrounded = false; continue; }
     const x = m[12];
