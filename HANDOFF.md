@@ -711,6 +711,22 @@ adres.
 Getest: `web/net-consent_test.ts` (geven en vergeten), en de browsercontrole:
 vinkje aan/uit, onthouden, herroepen in het menu en daarna opnieuw vragen.
 
+### Eerste-startvraag (#98)
+
+Bij de eerste start vraagt het spel één keer **"Meedoen met andere spelers?"**
+met eerlijke uitleg: je openbare adres gaat naar je medespeler en naar een
+openbare STUN-server, er is geen account en er wordt niets opgeslagen. **Meedoen**
+zet de Samen-spelen-knoppen aan; **Alleen spelen** zet ze uit met een hint erbij.
+De keuze staat in `wom-online-choice-v1` en is later in het menu te wijzigen met
+de schakelaar "Meedoen met andere spelers".
+
+Dit is een andere vraag dan de toestemming (#97): eerst *of* je meedoet, en pas
+bij het verbinden *wat* er naar buiten gaat. Een directe `?mode=...`-link slaat
+de vraag over, want dan heb je zelf al gekozen.
+
+Getest: `web/online-choice_test.ts` en de browsercontrole (tien checks: de vraag,
+alleen, onthouden, de schakelaar, herladen en meedoen).
+
 ### Terrein-look (#37)
 
 Het terrein had al een palet per hoogte (gras, strand, zeebodem, aarde op
@@ -882,10 +898,10 @@ hierboven staat (M1–M4, 55 testbestanden, 258 browsercontroles, drie groene ru
 
 Een sessie is klaar met v1 als:
 
-- `npm run check`, `npm run test` (55 testbestanden) en `npm run build:web` groen
+- `npm run check`, `npm run test` (56 testbestanden) en `npm run build:web` groen
   zijn.
 - `node scripts/browser-check.mjs` **drie keer achter elkaar** groen eindigt
-  (266 controles).
+  (276 controles).
 - Elke wijziging aan `Sim` of `contracts/sim.ts` een determinisme-test heeft;
   elke wijziging aan de staat `STATE_VERSION` én `PROTO_VERSION` omhoog doet
   (ADR 0009) met een migratie en een lezer voor de oude vorm.
@@ -910,9 +926,9 @@ slijtage, een inventory-UI en een echte dedicated server.
 
 ## Checks voor je begint
 
-`npm run check` + `npm run test` moeten groen zijn (55 testbestanden), en
+`npm run check` + `npm run test` moeten groen zijn (56 testbestanden), en
 `node scripts/browser-check.mjs` hoort te eindigen met "ALLE BROWSERCONTROLES OK"
-(266 controles; het script print het aantal zelf, dus de docs kunnen niet
+(276 controles; het script print het aantal zelf, dus de docs kunnen niet
 stilletjes achterlopen). Het script zoekt `chromium` op de `PATH`; staat die er
 niet, zet dan `CHROME` naar je browser, bijvoorbeeld
 `CHROME="C:\Program Files\Google\Chrome\Application\chrome.exe"` op Windows.
@@ -923,6 +939,7 @@ lijkt maar het niet is. Hetzelfde geldt voor een machine die krap bij geheugen
 zit: dan start Chromium wel, maar vallen de audio- en springcontroles om. Kijk
 eerst naar `free -m` en `ps aux | grep chrom` voor je code gaat zoeken. De controle gebruikt bewust `127.0.0.1` en niet
 `localhost` (zie `scripts/browser-check.mjs`).
+
 
 
 
