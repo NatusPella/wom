@@ -932,6 +932,9 @@ promptregels lezen die tokens; er is geen tweede kleurentabel in JavaScript.
   op `:focus`, zodat elke inputsoort hem ziet. Een browsercontrole moet in
   headless Chrome `Emulation.setFocusEmulationEnabled` aanzetten, anders matcht
   `:focus` daar nooit.
+- **Telefoons.** Op een smal scherm met touch schuiven de HUD-kaarten en de
+  hotbar boven de duimknoppen (250 px) en wordt de hotbar een kolom rechts; op
+  een desktop verandert er niets.
 
 **Samen spelen.** Puur presentatie: elke client schildert zijn eigen HUD, menu en
 prompts uit de staat die hij al heeft. Er gaat niets extra over de lijn en de

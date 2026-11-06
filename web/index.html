@@ -427,6 +427,19 @@
     .touch-slot { left: 24px; bottom: 40px; }
     /* #67: wall mode, next to the hotbar button. */
     .touch-buildmode { left: 100px; bottom: 40px; }
+    /* Telefoons: de duimknoppen bezitten de onderrand. Zet de HUD-kaarten en de
+       hotbar daarboven, en de hotbar verticaal rechts, zodat de kaarten elkaar
+       en de knoppen niet bedekken. Op een desktop verandert dit niets. */
+    @media (max-width: 700px) {
+      html.touch-ui #hud { left: var(--wom-space-2); bottom: 250px; width: min(var(--wom-hud-width), 58vw); }
+      html.touch-ui #hotbar {
+        left: auto;
+        right: var(--wom-space-2);
+        bottom: 250px;
+        transform: none;
+      }
+      html.touch-ui #hotbar .hotbar-slots { flex-direction: column; }
+    }
 
     /* =====================================================================
        Menu: warm cards with clear headings, one shared focus ring.
