@@ -871,8 +871,11 @@ async function start(): Promise<void> {
         guestSession.setInput(encodeInput({ buttons: buttons(), yaw: yawToCm(), pitch: pitchToCm(), slot: hotbarSlot, mode: shiftHeld || wallToggle }));
       } else {
         sim.applyInput(localSlot, encodeInput({ buttons: buttons(), yaw: yawToCm(), pitch: pitchToCm(), slot: hotbarSlot, mode: shiftHeld || wallToggle }));
-        sim.step(FIXED_DT);
-        hostSession?.tick(FIXED_DT);
+        // #126: in host-modus stapt HostSession.tick de sim zelf. De host deed
+        // hier ook nog een directe sim.step, waardoor needs, dieren en weer
+        // twee keer zo snel liepen als in solo en op de dedicated server.
+        if (hostSession) hostSession.tick(FIXED_DT);
+        else sim.step(FIXED_DT);
       }
       guestSession?.tick(FIXED_DT);
       if (guestSession && !endedTold) {
@@ -2090,6 +2093,7 @@ start().catch((error: unknown) => {
   console.error('wom: start mislukt', error);
   hudStatus.textContent = 'Starten mislukte. Zie de console.';
 });
+
 
 
 
