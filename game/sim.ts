@@ -1093,15 +1093,17 @@ export class TerrainSim implements Sim {
     const player = this.players.get(slot);
     if (!player) return '';
     const fire = nearestBurning(this.fires, Math.round(player.x), Math.round(player.z));
-    const wet = wetExplanation(this.weather, player.wetness, this.warmthAt(slot));
-    if (wet !== null) return wet;
-    // #73: een roofdier dichtbij is urgenter dan welk advies ook.
+    // #142: een roofdier dichtbij is urgenter dan de natheidsmelding. De
+    // waarschuwing stond achter de natheidsregel en was bij natte kleren dus
+    // onbereikbaar, terwijl een beet geen uitleg nodig heeft.
     const beast = this.nearestPredatorInReach(player);
     if (beast !== null) {
       return hasAxe(player.tool) || hasPick(player.tool)
         ? 'wolf: hij jaagt op je - sla met E'
         : 'wolf: vlucht, of maak eerst een bijl';
     }
+    const wet = wetExplanation(this.weather, player.wetness, this.warmthAt(slot));
+    if (wet !== null) return wet;
     // Near a burning fire the fire advice comes first: that is where the player
     // is standing, and "make an axe" would be advice for somewhere else.
     if (fire !== null) {

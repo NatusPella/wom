@@ -421,7 +421,12 @@ async function start(): Promise<void> {
   // Only the owner of the world restores it: a guest's world belongs to the host.
   if (!guestSession) {
     const restored = loadInto(sim, saves);
-    if (restored) hudStatus.textContent = `${hudStatus.textContent} — wereld hersteld`;
+    if (restored) {
+      hudStatus.textContent = `${hudStatus.textContent} — wereld hersteld`;
+      // #143: het gekozen hotbarvak hoort bij de speler, niet bij de pagina.
+      const restoredPlayer = sim.playerAt(localSlot);
+      if (restoredPlayer) hotbarSlot = Math.max(0, Math.min(HOTBAR_SLOTS - 1, restoredPlayer.hotbar));
+    }
   }
 
   paintParticipants(hostSession, config.room ?? '');
@@ -484,6 +489,9 @@ async function start(): Promise<void> {
     if (guestSession && guestSession.assignedSlot >= 0 && guestSession.assignedSlot !== localSlot) {
       localSlot = guestSession.assignedSlot;
       world.setLocalSlot(localSlot);
+      // #143: ook een gast neemt het hotbarvak van zijn lichaam over.
+      const own = sim.playerAt(localSlot);
+      if (own) hotbarSlot = Math.max(0, Math.min(HOTBAR_SLOTS - 1, own.hotbar));
     }
     const player = sim.playerAt(localSlot);
     return player
@@ -506,7 +514,9 @@ async function start(): Promise<void> {
   window.addEventListener('keydown', (event) => {
     if (event.key.length !== 1) return;
     const digit = event.key.charCodeAt(0) - 48;
-    if (digit >= 1 && digit <= 5) hotbarSlot = digit - 1;
+    // #143: de hotbar heeft HOTBAR_SLOTS vakken; cijfer 5 bestaat niet en mocht
+    // de HUD laten afwijken van de sim (die naar 0 maskeert).
+    if (digit >= 1 && digit <= HOTBAR_SLOTS) hotbarSlot = digit - 1;
   });
 
   // ---- gamepad and touch ---------------------------------------------------
@@ -1044,7 +1054,10 @@ async function start(): Promise<void> {
     // need a new particle budget, and rebuilding the sky every frame would make
     // this a hot path for nothing. Wetness is rounded too, but finely: it is the
     // one value that changes while the weather stands still.
-    const key = `${weather.light.toFixed(2)}|${gloom.toFixed(2)}|${falling.kind}|${falling.intensity.toFixed(2)}|${wetGround.wetness.toFixed(2)}`;
+    // #140: `light` staat 's nachts vast op 0,2, dus zonder de dagfractie bleef
+    // de zonsondergang de hele nacht staan. De fractie is fijn genoeg om de zon
+    // te laten zakken en grof genoeg om niet elke frame de hemel te herbouwen.
+    const key = `${weather.light.toFixed(2)}|${weather.dayFraction.toFixed(2)}|${gloom.toFixed(2)}|${falling.kind}|${falling.intensity.toFixed(2)}|${wetGround.wetness.toFixed(2)}`;
     if (key !== lastSky) {
       lastSky = key;
       appliedSky = { precipitation: falling.kind, intensity: Number(falling.intensity.toFixed(2)) };
@@ -1073,7 +1086,10 @@ async function start(): Promise<void> {
     // twee redenen (#55). De sim-regel (vuur, bijl, beschutting) is de meest
     // concrete en staat daarom altijd tweede; de gladheid valt af als de kou al
     // een reden geeft. De volledige tekst blijft bereikbaar via title/aria-label.
-    const parts = [needExplanation(weather), sim.statusLine(localSlot), slipExplanation(weather)]
+    // #141: gladheid hoort niet achteraan te vallen. De volgorde is bewust:
+    // eerst wat er met het lichaam aan de hand is (statusLine), dan waarom de
+    // besturing anders voelt (gladheid), dan pas het weeradvies.
+    const parts = [sim.statusLine(localSlot), slipExplanation(weather), needExplanation(weather)]
       .filter(Boolean);
     const why = parts.slice(0, 2).join(' - ');
     const full = parts.join(' - ');
@@ -2093,6 +2109,7 @@ start().catch((error: unknown) => {
   console.error('wom: start mislukt', error);
   hudStatus.textContent = 'Starten mislukte. Zie de console.';
 });
+
 
 
 

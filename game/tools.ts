@@ -88,14 +88,16 @@ export function isBroken(tool: number, usesLeft: number): boolean {
  */
 export function toolExplanation(tool: number, wood: number, usesLeft: number = TOOL_USES): string | null {
   if (tool === Tool.NONE) {
-    if (canCraftAxe(tool, wood)) return 'bijl: C maakt er een van twee hout';
+    // #159: geen hardcoded toets hier: craften is herbindbaar, dus de hint
+    // noemt de actie en laat de toets aan het menu en de promptlaag.
+    if (canCraftAxe(tool, wood)) return 'bijl: maak er een van twee hout';
     return null;
   }
   if (usesLeft <= TOOL_WEAR_WARNING) {
     const name = tool === Tool.PICK ? 'pikhouweel' : 'bijl';
     return `${name}: nog ${usesLeft} gebruiken, daarna breekt hij`;
   }
-  if (canCraftPick(tool, wood)) return 'pikhouweel: C maakt er een van twee hout';
+  if (canCraftPick(tool, wood)) return 'pikhouweel: maak er een van twee hout';
   return null;
 }
 
