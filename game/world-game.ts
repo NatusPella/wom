@@ -32,6 +32,16 @@ import {
   buildTerrainGeometry,
   buildWaterGeometry,
 } from './terrain-data.ts';
+// #117: de wereldvulling is puur afgeleid van seed en hoogte; deze twee modules
+// maken er decoratie-renderables en ambient leven van.
+import {
+  AMBIENT_BIRD_COUNT,
+  SCATTER_KINDS,
+  ambientBirds,
+  emptyScatterCounts,
+  type ScatterCounts,
+} from './scatter.ts';
+import { buildBirdGeometry, buildScatterChunk, type ScatterChunkGeometry } from './scatter-mesh.ts';
 
 /** Renderable ids are grouped so the backend can cache them by identity. */
 const TERRAIN_ID = 0;
@@ -50,6 +60,10 @@ const PLAYER_BASE_ID = 1000;
 const FIRE_BASE_ID = 2000;
 /** #39: blokken staan boven de vuren in de id-ruimte. */
 const BLOCK_BASE_ID = 3000;
+/** #117: decoratie per terrein-chunk; een eigen id-groep, los van de blokken. */
+const SCATTER_CHUNK_ID_BASE = 10_000;
+/** #117: de ambient-vogels staan boven de decoratie in de id-ruimte. */
+const AMBIENT_BIRD_ID_BASE = 15_000;
 
 /** A capsule-ish body: a box is enough for the low-poly look and cheap. */
 function buildBox(width: number, height: number, depth: number, colour: [number, number, number]): GeometryData {
@@ -202,6 +216,24 @@ export function playerMaterialKey(alive: boolean, wetness: number): string {
   return `player-wet-${shade}`;
 }
 
+/**
+ * #117: wat de wereldvulling in de wereld zette en wat er nu van getekend wordt.
+ * `total`/`perKind` gelden de hele wereld; `drawn` volgt dezelfde chunk-culling en
+ * LOD als het terrein, dus een verre chunk telt alleen zijn grote props.
+ */
+export interface ScatterStats {
+  total: number;
+  perKind: ScatterCounts;
+  /** Props in de chunks die nu getekend worden (dus na LOD). */
+  drawn: number;
+  /** Aantal decoratie-renderables in beeld (één per chunk). */
+  drawnMeshes: number;
+  /** Driehoeken van die decoratie, voor de browsercheck en de meting. */
+  triangles: number;
+  /** De eerste vogel van de ambient-flock, als bewijs dat hij beweegt. */
+  ambient: { birds: number; x: number; y: number; z: number };
+}
+
 export interface GameWorldOptions {
   /** Player slot the local camera controls; that body is hidden. */
   localSlot?: number;
@@ -232,6 +264,8 @@ export class GameWorld implements WorldProvider {
     step: number;
     geometries: Map<number, GeometryData>;
   }> = [];
+  /** #117: decoratie per terrein-chunk, puur uit seed en hoogte. */
+  private scatterChunks: ScatterChunkGeometry[] = [];
   private water: GeometryData;
   /** Heightmap snapshot the current terrain mesh was built from. */
   private heightsSeen: Uint8Array;
@@ -258,6 +292,8 @@ export class GameWorld implements WorldProvider {
   private playerGeometry: GeometryData;
   private fireGeometry: GeometryData;
   private blockGeometry: GeometryData;
+  /** #117: één geometry voor de hele ambient-flock; de vlucht is een matrix. */
+  private birdGeometry: GeometryData;
 
   constructor(sim: TerrainSim, options: GameWorldOptions = {}) {
     this.sim = sim;
@@ -267,6 +303,8 @@ export class GameWorld implements WorldProvider {
     this.buildTerrainChunksSync();
     this.water = buildWaterGeometry();
     this.heightsSeen = this.heightSignature();
+    // #117: de decoratie hangt aan de hoogtemap; bouw hem één keer na het terrein.
+    this.rebuildScatterChunks();
 
     // One body per species (#35). The geometry is shared by every animal of that
     // species, so a new animal costs no meshing; the look table is keyed by name
@@ -287,6 +325,8 @@ export class GameWorld implements WorldProvider {
     this.fireGeometry = buildBox(0.8, 0.5, 0.8, [1, 1, 1]);
     // #39: één kubus van 1 m, precies op het terrein-raster.
     this.blockGeometry = buildBox(1, 1, 1, [1, 1, 1]);
+    // #117: de vogels delen één klein lichaam, net als de dieren.
+    this.birdGeometry = buildBirdGeometry();
 
     this.rebuild();
   }
@@ -300,6 +340,45 @@ export class GameWorld implements WorldProvider {
    */
   get terrainMeshCount(): number {
     return this.meshCount;
+  }
+
+  /**
+   * #117: wat de wereldvulling in de wereld zette en wat er nu van getekend
+   * wordt. `total` en `perKind` gelden de hele wereld; `drawn`, `drawnMeshes` en
+   * `triangles` volgen dezelfde chunk-culling en LOD als het terrein. `ambient`
+   * geeft de eerste vogel, zodat een check kan zien dat de vlucht echt beweegt.
+   */
+  scatterStats(): ScatterStats {
+    const perKind = emptyScatterCounts();
+    let total = 0;
+    let drawn = 0;
+    let drawnMeshes = 0;
+    let triangles = 0;
+    const spec = viewSpec(this.viewLevel);
+    this.scatterChunks.forEach((chunk, index) => {
+      total += chunk.detailCount;
+      for (const kind of SCATTER_KINDS) perKind[kind] += chunk.perKind[kind];
+      if (this.chunkDistance(chunk.x, chunk.z) > spec.maxChunkM) return;
+      const sparse = (this.terrainChunks[index]?.step ?? 1) === 2;
+      drawn += sparse ? chunk.sparseCount : chunk.detailCount;
+      triangles += sparse ? chunk.sparseTriangles : chunk.detailTriangles;
+      drawnMeshes++;
+    });
+    const bird = ambientBirds(
+      this.sim.map.seed,
+      this.clock,
+      this.sim.map,
+      WORLD_SIZE / 2,
+      WORLD_SIZE / 2,
+    )[0]!;
+    return {
+      total,
+      perKind,
+      drawn,
+      drawnMeshes,
+      triangles,
+      ambient: { birds: AMBIENT_BIRD_COUNT, x: bird.x, y: bird.y, z: bird.z },
+    };
   }
 
   /** The slot this client controls; the camera follows it. */
@@ -372,6 +451,21 @@ export class GameWorld implements WorldProvider {
     });
   }
 
+  /**
+   * #117: bouw de decoratie per terrein-chunk opnieuw. De props komen puur uit
+   * seed + hoogte, dus na een terreinwijziging (waar de hoogte echt verandert)
+   * moeten ze mee; anders zou een rots boven de oude grond zweven.
+   */
+  private rebuildScatterChunks(): void {
+    this.scatterChunks = this.chunkCoords().map(({ x, z }) => buildScatterChunk(
+      this.sim.map.seed,
+      this.sim.map,
+      x,
+      z,
+      TERRAIN_CHUNK_CELLS,
+    ));
+  }
+
   /** Afstand van de speler tot het midden van een chunk, in meters. */
   private chunkDistance(x: number, z: number): number {
     const player = this.sim.playerAt(this.localSlot);
@@ -405,6 +499,7 @@ export class GameWorld implements WorldProvider {
     if (!this.mesher) {
       this.meshQueue = [];
       this.buildTerrainChunksSync();
+      this.rebuildScatterChunks();
       this.heightsSeen = this.heightSignature();
       this.meshCount++;
       return;
@@ -414,6 +509,9 @@ export class GameWorld implements WorldProvider {
     // Een nieuwe aanvraag maakt oud wachtend werk waardeloos (#100).
     this.meshQueue = [];
     const snapshot = heights.slice();
+    // #117: de decoratie hangt aan de hoogtes van dit moment, niet aan de
+    // mesh die later binnenkomt; bouw hem dus meteen bij de aanvraag.
+    this.rebuildScatterChunks();
     this.heightsSeen = this.heightSignature();
     const coords = this.chunkCoords();
     const jobs: Array<Promise<{ x: number; z: number; step: number; geometry: GeometryData }>> = [];
@@ -461,6 +559,8 @@ export class GameWorld implements WorldProvider {
     if (this.disposed) return;
     this.disposed = true;
     this.items = [];
+    // #117: de decoratie-geometrie is per chunk opgebouwd; laat hem vrij.
+    this.scatterChunks = [];
     this.mesher?.dispose();
     this.mesher = null;
   }
@@ -507,6 +607,20 @@ export class GameWorld implements WorldProvider {
       { id: WATER_ID, lod: 0, geometry: this.water, materialKey: 'water' },
     ];
 
+    // #117: de decoratie volgt dezelfde chunks, culling en LOD als het terrein.
+    // De LOD komt van de terrein-chunk (met zijn hysteresis), zodat decoratie en
+    // grond samen omschakelen en een verre chunk alleen zijn grote props toont.
+    this.scatterChunks.forEach((chunk, index) => {
+      if (this.chunkDistance(chunk.x, chunk.z) > spec.maxChunkM) return;
+      const step = this.terrainChunks[index]?.step ?? 1;
+      items.push({
+        id: SCATTER_CHUNK_ID_BASE + index,
+        lod: step - 1,
+        geometry: step === 1 ? chunk.detail : chunk.sparse,
+        materialKey: 'scatter',
+      });
+    });
+
     // A guest draws the blended frame; a host (or solo player) draws the sim's
     // own state, which is already exact.
     // #36: mushrooms only exist in autumn, so the rest of the year they are not
@@ -541,6 +655,25 @@ export class GameWorld implements WorldProvider {
     for (const fire of this.sim.fireStates) items.push(this.fireRenderable(fire));
     // #39: blokken zijn wereldstaat, dus host en gast tekenen dezelfde.
     for (const block of this.sim.blockStates) items.push(this.blockRenderable(block));
+    // #117: ambient leven is presentatie, geen wereldstaat. De vogels cirkelen op
+    // de presentatieklok, dus host en gast mogen ze op hun eigen frame zien; hun
+    // baan is wel een pure functie van seed en tijd (zie scatter.ts).
+    const birds = ambientBirds(
+      this.sim.map.seed,
+      this.clock,
+      this.sim.map,
+      WORLD_SIZE / 2,
+      WORLD_SIZE / 2,
+    );
+    birds.forEach((bird, index) => {
+      items.push({
+        id: AMBIENT_BIRD_ID_BASE + index,
+        lod: 0,
+        geometry: this.birdGeometry,
+        materialKey: 'bird',
+        matrix: transformAt(bird.x, bird.y, bird.z, bird.yaw),
+      });
+    });
     this.items = items;
   }
 
@@ -648,6 +781,12 @@ export class GameWorld implements WorldProvider {
       player: PLAYER_COLOR,
       'player-dead': [0.35, 0.20, 0.20],
       fire: FIRE_COLOR,
+      // #117: decoratie draagt zijn kleur per vertex, dus het palet is wit. Het
+      // staat iets boven 1 omdat de engine zijn grijze korreltextuur (basis 0.82)
+      // met de vertexkleur vermenigvuldigt; zo houdt de decoratie de warme kleur.
+      scatter: [1.22, 1.22, 1.22],
+      // #117: de ambient-vogels: donker tegen de lucht, net als echte vogels.
+      bird: [0.17, 0.17, 0.21],
       ...Object.fromEntries(Object.entries(BLOCK_COLORS).map(([kind, colour]) => [`block-${kind}`, colour])),
     };
     // Animal colours come from the same species list the renderable indexes, so a
