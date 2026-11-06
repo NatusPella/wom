@@ -178,6 +178,14 @@ nog buiten scope stond"** met #66-#78 in vier mijlpalen; de volgorde, de
 afhankelijkheden en de Samen-spelen-regel staan in
 `.specs-fire/intents/uitbouw-v1/brief.md`.
 
+**Wat daarna komt: GDE-praktijken.** Na v1.0.0 neemt wom vijf bewezen praktijken
+uit GDE Groningen over: één toestemmingsscherm, een eerste-startvraag
+("meedoen?"), adaptieve zichtafstand op frame-tijd, gespreid meshen en een
+hostwissel. Dat is **epic #103 "GDE-praktijken overnemen"** met #97-#102; de
+volgorde en de Samen-spelen-regel staan in
+`.specs-fire/intents/gde-overnemen/brief.md`. Een broker, openbare sessielijst of
+automatisch zoeken valt bewust af (privacy).
+
 ### Gladheid (#25)
 
 Op natte of bevroren grond is de besturing niet meer onmiddellijk: de speler
@@ -874,6 +882,7 @@ lijkt maar het niet is. Hetzelfde geldt voor een machine die krap bij geheugen
 zit: dan start Chromium wel, maar vallen de audio- en springcontroles om. Kijk
 eerst naar `free -m` en `ps aux | grep chrom` voor je code gaat zoeken. De controle gebruikt bewust `127.0.0.1` en niet
 `localhost` (zie `scripts/browser-check.mjs`).
+
 
 
 
