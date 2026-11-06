@@ -52,7 +52,6 @@ import { HOTBAR_SLOTS, hotbarLine } from '../game/items.ts';
 import { HostSession, GuestSession } from '../net/session.ts';
 import { hostRoom, joinRoom } from './transport-channel.ts';
 import { kickedNotice, kickNotice, participantRows, participantsSummary } from './participants.ts';
-import { WORLD_SIZE } from '../game/terrain-data.ts';
 
 /**
  * `menu` is the real entry point: nothing is simulated until the player picks
@@ -448,7 +447,9 @@ async function start(): Promise<void> {
     const player = sim.playerAt(localSlot);
     return player
       ? { x: player.x / 100, y: player.y / 100, z: player.z / 100 }
-      : { x: WORLD_SIZE / 2, y: 14, z: WORLD_SIZE / 2 };
+      // #118: er is geen vaste rand meer; tot de eerste spawn staat de camera op
+      // het oude centrum van het starteiland.
+      : { x: 96, y: 14, z: 96 };
   }
 
   // ---- input plumbing ------------------------------------------------------

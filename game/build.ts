@@ -4,7 +4,6 @@
 // Deze module heeft de getallen en de cel-rekenkunde; de sim en de HUD lezen
 // dezelfde functies, zodat "de knop doet niets" altijd dezelfde reden heeft.
 
-import { TERRAIN_CELLS } from './terrain-data.ts';
 
 /** Hout per blok: bouwen is een besteding, geen onbeperkte editor. */
 export const BLOCK_COST = 1;
@@ -43,11 +42,10 @@ export interface Cell {
   bz: number;
 }
 
-/** De cel onder een positie in centimeters, geklemd binnen de wereld. */
+/** De cel onder een positie in centimeters. Geen wereldrand (ADR 0013): de cel
+ *  mag negatief of ver weg zijn, net als de procedurele wereld. */
 export function cellOf(xCm: number, zCm: number): Cell {
-  const bx = Math.min(TERRAIN_CELLS - 1, Math.max(0, Math.floor(xCm / 100)));
-  const bz = Math.min(TERRAIN_CELLS - 1, Math.max(0, Math.floor(zCm / 100)));
-  return { bx, bz };
+  return { bx: Math.floor(xCm / 100), bz: Math.floor(zCm / 100) };
 }
 
 /**
@@ -69,4 +67,5 @@ export function blockExplanation(wood: number): string | null {
   if (wood < BLOCK_COST) return null;
   return 'bouw: Z plaatst een blok, X breekt het';
 }
+
 

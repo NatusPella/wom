@@ -1,6 +1,6 @@
 # ADR 0013 — Eindeloze wereld met procedurele chunks en deltas
 
-**Status:** voorgesteld (epic #119, werkitem #118)
+**Status:** geaccepteerd (epic #119, werkitem #118)
 **Datum:** 2026-11-06
 
 ## Context
@@ -49,3 +49,4 @@ deltas; een gast genereert dezelfde chunks zelf.
    de kern van een sandbox.
 4. **Wereld in de browser genereren en alleen een seed delen.** Dan verschillen
    bewerkingen tussen host en gast; de sim-first-regel verbiedt dat.
+
