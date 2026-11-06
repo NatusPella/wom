@@ -124,3 +124,7 @@ De browsercontrole is de enige die "het werkt" mag zeggen: ze kiest het menu,
 loopt, springt, terraformt, leest de HUD, en draait daarna host + gast in twee
 tabs om te bewijzen dat de invoer van de gast het lichaam op de host beweegt.
 
+## Licentie
+
+GPL-3.0-only. De volledige tekst staat in [LICENSE](LICENSE).
+

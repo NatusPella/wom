@@ -1,7 +1,8 @@
 {
   "name": "wom",
   "private": true,
-  "version": "0.0.0",
+  "version": "1.0.0",
+  "license": "GPL-3.0-only",
   "type": "module",
   "scripts": {
     "check": "tsc --noEmit",
@@ -15,3 +16,4 @@
     "typescript": "^5.9.0"
   }
 }
+
