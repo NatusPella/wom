@@ -748,6 +748,23 @@ fps-belofte.
 Getest: `game/view-distance_test.ts` (grenzen en hysteresis) en de
 browsercontrole: forcering, minder chunks en driehoeken, en terug naar vol.
 
+### Gespreid meshen (#100)
+
+De mesher levert per chunk een resultaat (32 stuks: 16 chunks × 2 LOD-niveaus).
+Die komen niet allemaal in het frame waarin de worker klaar is, maar in een
+wachtrij die de update-lus met een budget van vier per frame leegmaakt. De oude
+mesh blijft zichtbaar tot een chunk aan de beurt is, dus de wereld knippert niet
+grijs. Een nieuwe terraform maakt oud wachtend werk waardeloos: de wachtrij wordt
+geleegd en de nieuwste hoogtemap wint.
+
+`world.terrainQueueLength` en `__womStats().meshQueue` tonen de wachtrij. Meting
+in de browsercontrole: één R-druk levert een wachtrij op (de check zag er
+minstens 24 van de 32) die over de volgende frames leegloopt. Dat bewijst dat het
+werk verdeeld wordt; een fps-winst is hier niet gemeten en wordt ook niet beloofd.
+
+Getest: `game/world-game_test.ts` (wachtrij, budget en leegloop) en de
+browsercontrole (wachtrij na een terraform en daarna leeg).
+
 ### Terrein-look (#37)
 
 Het terrein had al een palet per hoogte (gras, strand, zeebodem, aarde op
@@ -922,7 +939,7 @@ Een sessie is klaar met v1 als:
 - `npm run check`, `npm run test` (57 testbestanden) en `npm run build:web` groen
   zijn.
 - `node scripts/browser-check.mjs` **drie keer achter elkaar** groen eindigt
-  (282 controles).
+  (284 controles).
 - Elke wijziging aan `Sim` of `contracts/sim.ts` een determinisme-test heeft;
   elke wijziging aan de staat `STATE_VERSION` én `PROTO_VERSION` omhoog doet
   (ADR 0009) met een migratie en een lezer voor de oude vorm.
@@ -949,7 +966,7 @@ slijtage, een inventory-UI en een echte dedicated server.
 
 `npm run check` + `npm run test` moeten groen zijn (57 testbestanden), en
 `node scripts/browser-check.mjs` hoort te eindigen met "ALLE BROWSERCONTROLES OK"
-(282 controles; het script print het aantal zelf, dus de docs kunnen niet
+(284 controles; het script print het aantal zelf, dus de docs kunnen niet
 stilletjes achterlopen). Het script zoekt `chromium` op de `PATH`; staat die er
 niet, zet dan `CHROME` naar je browser, bijvoorbeeld
 `CHROME="C:\Program Files\Google\Chrome\Application\chrome.exe"` op Windows.
@@ -960,6 +977,7 @@ lijkt maar het niet is. Hetzelfde geldt voor een machine die krap bij geheugen
 zit: dan start Chromium wel, maar vallen de audio- en springcontroles om. Kijk
 eerst naar `free -m` en `ps aux | grep chrom` voor je code gaat zoeken. De controle gebruikt bewust `127.0.0.1` en niet
 `localhost` (zie `scripts/browser-check.mjs`).
+
 
 
 
