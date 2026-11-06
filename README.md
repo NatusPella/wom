@@ -104,6 +104,7 @@ presentatie, het weer en de kou blijven hetzelfde.
 - **Uitvoerbare contracten**: `contracts/` (TypeScript; `npm run check` = `tsc --noEmit`).
 - **Epics**: `epics/` — één GitHub-issue-body per epic.
 - **Stand, definitie van klaar en wat nog op echte hardware moet**: `HANDOFF.md`.
+- **Wijzigingen per versie en de releasechecklist**: `CHANGELOG.md` en de checklist in `HANDOFF.md`.
 
 ## Spelen en naspelen
 
@@ -144,6 +145,7 @@ tabs om te bewijzen dat de invoer van de gast het lichaam op de host beweegt.
 ## Licentie
 
 GPL-3.0-only. De volledige tekst staat in [LICENSE](LICENSE).
+
 
 
 

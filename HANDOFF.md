@@ -957,6 +957,32 @@ http://localhost:8123; of de exe dubbelklikken.
 
 De release-notes staan in de GitHub-release zelf; de inhoud is gelijk aan wat
 hierboven staat (M1–M4, 55 testbestanden, 258 browsercontroles, drie groene runs).
+De wijzigingen per versie staan in **`CHANGELOG.md`**; dat is de bron voor de
+release-notes.
+
+## Releasechecklist
+
+Een release is een vaste procedure, niet iets wat iemand toevallig doet:
+
+1. **Bord**: alle werkitems voor de versie zijn gemerged en gesloten, `main` is
+   schoon en gelijk aan `origin`, en er staat niets meer in de kolom "bezig".
+2. **Versie**: `package.json`, `package-lock.json` en `desktop/package.json`
+   hebben dezelfde versie; die volgt SemVer (`0.x` tot 1.0.0, daarna `x.y.z`).
+3. **Changelog**: `CHANGELOG.md` heeft een sectie met de datum en alles wat er
+   sinds de vorige versie veranderd is; Samen-spelen-wijzigingen staan er
+   expliciet in.
+4. **Checks**: `npm run check`, `npm run test`, `npm run build:web` en de
+   browsercontrole zijn groen — drie opeenvolgende browserruns, niet één.
+   HANDOFF-tellers (testbestanden, controles) kloppen met de output.
+5. **Akkoord**: tag en GitHub-release gebeuren pas na expliciet akkoord van de
+   eigenaar. Geen publicatie, geen zichtbaarheidswijziging.
+6. **Tag en release**: geannoteerde tag op de release-commit, release met de
+   notes uit `CHANGELOG.md`, en daarna de workflow **"Windows-exe en web-zip"**
+   met die tag draaien; controleer dat de web-zip en de portable exe op de
+   release staan.
+7. **Na de release**: de sectie **Release** hierboven bijwerken met de tag, de
+   datum en de assetnamen; `CHANGELOG.md` van `[Unreleased]` naar de versie
+   verplaatsen.
 
 ## Definition of done (v1)
 
